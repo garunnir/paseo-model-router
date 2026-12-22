@@ -25,19 +25,21 @@ export async function countMonths(exec: Exec, repo: string = GAME_REPO): Promise
   }
 }
 
-/** Oldest first. A month that cannot be read is left out and logged; the others still show. */
-export async function readMonths(dir: string = MONTHS_DIR): Promise<MonthRecord[]> {
+/** Oldest first. A month that cannot be read is named in `unreadable`; the others still show. */
+export async function readMonths(dir: string = MONTHS_DIR): Promise<{ months: MonthRecord[]; unreadable: string[] }> {
   const names = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return [];
     throw err;
   });
   const months: MonthRecord[] = [];
+  const unreadable: string[] = [];
   for (const name of names.filter((n) => /^\d{4}-\d{2}\.json$/.test(n)).sort()) {
     try {
       months.push(MonthRecordSchema.parse(JSON.parse(await readFile(path.join(dir, name), "utf8"))));
     } catch (err) {
+      unreadable.push(name);
       console.error(`[model-router] month record ${name} skipped:`, err);
     }
   }
-  return months;
+  return { months, unreadable };
 }

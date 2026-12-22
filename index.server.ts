@@ -184,7 +184,7 @@ export default function contribute(server: PluginServerContext) {
     return sendWithProfile({ agentId, profile: row.profile, text, messageId });
   });
 
-  server.handle(staffRecordRpc, async () => ({ months: await readMonths() }));
+  server.handle(staffRecordRpc, () => readMonths());
 
   // Per-model documents go to every session of that model, queue workers and background helpers included.
   const stopModelRules = server.addHook("agent.open.before", async ({ request }, { paseo }) => {

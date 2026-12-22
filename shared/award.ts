@@ -24,8 +24,8 @@ export type MonthRecord = z.infer<typeof MonthRecordSchema>;
 export const staffRecordRpc = defineRpc({
   name: "staff.record",
   input: z.object({}),
-  /** Oldest month first. */
-  output: z.object({ months: z.array(MonthRecordSchema) }),
+  /** Oldest month first. `unreadable`: file names left out. */
+  output: z.object({ months: z.array(MonthRecordSchema), unreadable: z.array(z.string()) }),
 });
 
 export interface StaffScore {

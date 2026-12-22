@@ -46,8 +46,9 @@ test("a broken month file does not hide the others", async () => {
     await writeFile(path.join(dir, "2026-12.json"), JSON.stringify(record([row("gemini-4-neon", 1, 9)])));
     await writeFile(path.join(dir, "2027-01.json"), "{");
     await writeFile(path.join(dir, "2027-02.json.tmp"), "{}");
-    assert.deepEqual((await readMonths(dir)).map((m) => m.month), ["2026-12"]);
-    assert.deepEqual(await readMonths(path.join(dir, "missing")), []);
+    const read = await readMonths(dir);
+    assert.deepEqual([read.months.map((m) => m.month), read.unreadable], [["2026-12"], ["2027-01.json"]]);
+    assert.deepEqual(await readMonths(path.join(dir, "missing")), { months: [], unreadable: [] });
   } finally {
     console.error = originalError;
     await rm(dir, { recursive: true, force: true });

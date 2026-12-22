@@ -94,7 +94,10 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
     .filter((award) => award.winner !== null)
     .map((award) => ({ month: award.month, key: award.winner!.key, name: staffCard(roster, award.winner!.key).name }))
     .reverse();
-  const latestAward = awards[0];
+  // The badge is for the last closed month only: a month nobody won leaves everyone without one.
+  const lastClosed = months.findLast((month) => month.final)?.month;
+  const latestAward = awards.find((award) => award.month === lastClosed);
+  const unreadable = record.data?.unreadable ?? [];
 
   return (
     <ScrollView style={page} contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 16 }}>
@@ -108,6 +111,9 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
       ) : null}
       {record.isError ? (
         <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>이달의 직원 기록을 불러오지 못했습니다.</Text>
+      ) : null}
+      {unreadable.length > 0 ? (
+        <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{`읽지 못한 월 기록: ${unreadable.join(", ")}`}</Text>
       ) : null}
       {awards.length > 0 ? (
         <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>
