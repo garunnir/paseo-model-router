@@ -1,9 +1,12 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { RosterScreen } from "./client/roster-screen.tsx";
-import { ROSTER_SCREEN, RosterSidebarItem, StaffPill, StaffRowBadge } from "./client/staff-surfaces.tsx";
-import { StaffPicker } from "./client/staff-picker.tsx";
-import { installStaffButtonStyle } from "./client/web.ts";
-import { ModelRouterSettingsScreen } from "./client/settings-screen.tsx";
+import { limitModelRows } from "./client/web/model-rows.ts";
+import { ModelRouterSettingsScreen } from "./client/settings/settings-screen.tsx";
+import { RosterScreen } from "./client/staff/roster-screen.tsx";
+import { ROSTER_SCREEN, RosterSidebarItem } from "./client/staff/roster-sidebar-item.tsx";
+import { StaffPicker } from "./client/staff/staff-picker.tsx";
+import { StaffPill } from "./client/staff/staff-pill.tsx";
+import { StaffRowBadge } from "./client/staff/staff-row-badge.tsx";
+import { installStaffButtonStyle } from "./client/web/staff-button.ts";
 
 export default function contribute(client: PluginClientContext) {
   const stopSettings = client.addSettingsScreen({
@@ -29,6 +32,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSidebarHeaderItem({ id: ROSTER_SCREEN, title: "직원 명부", Component: RosterSidebarItem }),
     client.addWorkspaceRowBadgeItem({ id: "staff", title: "담당 직원", icon: "Users", Component: StaffRowBadge }),
     installStaffButtonStyle(),
+    () => limitModelRows(null),
     client.addComposerItem({ id: "staff", Component: StaffPicker }),
     client.addComposerPillItem({ id: "staff", title: "담당 직원", Component: StaffPill }),
     client.addCommandCenterItem({

@@ -5,14 +5,15 @@ import { type PluginComposerItemProps, type PluginHostProps, useComposer } from 
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { EffectiveProfileRow } from "../shared/route.ts";
-import { staffKeyOfLabel } from "../shared/staff/find-staff.ts";
-import { staffCard, staffKeys } from "../shared/staff/staff-card.ts";
-import { staffKey } from "../shared/staff/staff-key.ts";
+import type { EffectiveProfileRow } from "../../shared/route.ts";
+import { staffKeyOfLabel } from "../../shared/staff/find-staff.ts";
+import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
+import { staffKey } from "../../shared/staff/staff-key.ts";
+import { useProfileModelsOnly, useProfileRows, useRoster } from "../profile-queries.ts";
+import { applyProfile, isInToolbar, openModelList, STAFF_BUTTON_ID, watchModelLabel } from "../web/staff-button.ts";
 import { Portrait } from "./portrait.tsx";
-import { StaffCards, StaffPanel } from "./staff-cards.tsx";
-import { useProfileModelsOnly, useProfileRows, useRoster } from "./staff-data.tsx";
-import { applyProfile, isInToolbar, openModelList, STAFF_BUTTON_ID, watchModelLabel } from "./web.ts";
+import { StaffCards } from "./staff-cards.tsx";
+import { StaffPanel } from "./staff-panel.tsx";
 
 export const showsStaffButton = (layout: PluginHostProps["layout"]) => layout.platform === "web" && !layout.compact;
 

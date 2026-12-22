@@ -1,0 +1,86 @@
+import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
+import { Loading, ScrollView, SettingsAction, useToast } from "@getpaseo/plugin/client/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Text, View } from "react-native";
+import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
+import type { RouterSettings } from "../../shared/policy.ts";
+import { PREVIEW_KEY, useProfileRows } from "../profile-queries.ts";
+import { AdvancedSection } from "./advanced-section.tsx";
+import { FloorsSection } from "./floors-section.tsx";
+import type { PolicyForm } from "./policy-form.ts";
+import { PreviewSection } from "./preview-section.tsx";
+import { PrioritySection } from "./priority-section.tsx";
+import { ProvidersSection } from "./providers-section.tsx";
+
+export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps) {
+  const settings = useSettings(routerSettings);
+  const preview = useProfileRows(10_000);
+  const fetchPreview = useRpc(previewRouteRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [refreshing, setRefreshing] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const page = { flex: 1, backgroundColor: theme.colors.surface0 } as const;
+
+  if (settings.status === "error" || settings.status === "invalid") {
+    return (
+      <View style={{ ...page, padding: layout.compact ? 16 : 24, gap: 12 }}>
+        <Text style={{ color: theme.colors.statusDanger, fontSize: 15, fontWeight: "600" }}>
+          설정을 불러오지 못했습니다: {settings.error}
+        </Text>
+        <SettingsAction
+          label="설정 초기화"
+          hint="기본 라우팅 정책으로 되돌립니다."
+          actionLabel="초기화"
+          onPress={() => void settings.reset()}
+        />
+      </View>
+    );
+  }
+  if (settings.status !== "ready" || preview.isLoading) {
+    return (
+      <View style={page}>
+        <Loading />
+      </View>
+    );
+  }
+
+  const save = async (patch: Partial<RouterSettings>): Promise<boolean> => {
+    const ok = await settings.save({ ...settings.values, ...patch }, settings.revision);
+    if (ok) await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
+    else toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
+    return ok;
+  };
+  const reset = async () => {
+    if (!(await settings.reset())) return;
+    await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
+    toast.show("Model Router 설정을 초기화했습니다.", { variant: "info" });
+  };
+  const refreshUsage = async () => {
+    setRefreshing(true);
+    try {
+      queryClient.setQueryData(PREVIEW_KEY, await fetchPreview({ refresh: true }));
+      toast.show("실시간 사용량을 새로고침했습니다.", { variant: "success" });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "사용량 새로고침 실패");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const form: PolicyForm = { theme, values: settings.values, saving: settings.saving, preview: preview.data, save };
+  return (
+    <ScrollView
+      scrollEnabled={!dragging}
+      style={page}
+      contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 20, paddingBottom: 40 }}
+    >
+      <PreviewSection {...form} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
+      <PrioritySection {...form} onDragging={setDragging} />
+      <FloorsSection {...form} />
+      <ProvidersSection {...form} />
+      <AdvancedSection {...form} onReset={() => void reset()} />
+    </ScrollView>
+  );
+}
