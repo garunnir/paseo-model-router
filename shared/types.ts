@@ -56,7 +56,7 @@ export const RouterSettingsSchema = z.object({
   lightDowngradeAgyClaudeToSonnet: z.boolean().default(true),
   createGuardMode: GuardModeSchema.default("block-only"),
   midSessionSwitch: MidSessionSwitchSchema.default("handover"),
-  /** Model pickers list only the models of the agent profiles (server/picker-models.ts). */
+  /** Model pickers show only the models of the agent profiles (server/picker-models.ts). */
   profileModelsOnly: z.boolean().default(true),
   injectAgentTool: z.boolean().default(true),
   injectSystemPromptHint: z.boolean().default(true),
