@@ -2,6 +2,7 @@ import {
   DEFAULT_ROUTER_SETTINGS,
   inferDefaultEnabled,
   inferDefaultRoles,
+  isOrchestratorOnly,
   listQuotaPools,
   quotaPoolKey,
   type EffectiveProfileRow,
@@ -327,6 +328,19 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       continue;
     }
 
+    // Before the quota check, so that it is not the emergency fallback either.
+    if (role !== "orchestrator" && isOrchestratorOnly(rule.roles)) {
+      skipped.push({
+        profileId: profile.id,
+        name: profile.name,
+        provider: profile.provider,
+        model,
+        minRemainingPct: quota.minRemainingPct,
+        reason: "orchestrator only: the user's own chat, not handed out",
+      });
+      continue;
+    }
+
     const modeId = input.readOnly
       ? readOnlyModeForProvider(profile.provider, profile.modeId)
       : input.unattended
@@ -379,11 +393,15 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   const callerModelLower = (input.callerModel ?? "").toLowerCase();
   const callerFam = callerProv ? modelFamily(callerProv, input.callerModel ?? null) : null;
 
+  // Role-tagged profiles always precede the fallback ones. The user's chat falls back to the primary profiles first.
+  const fallbackRank = (c: EvaluatedCandidate): number =>
+    c.matchesRole ? 0 : role === "orchestrator" && c.rule.roles.includes("primary") ? 1 : 2;
+
   const sortForRole = (list: EvaluatedCandidate[]): EvaluatedCandidate[] => {
     const copy = [...list];
     copy.sort((a, b) => {
-      // Role-tagged profiles always precede non-matching fallback profiles.
-      if (a.matchesRole !== b.matchesRole) return a.matchesRole ? -1 : 1;
+      const rank = fallbackRank(a) - fallbackRank(b);
+      if (rank !== 0) return rank;
 
       if (role === "advisor" && callerFam) {
         const aDiffFam = a.family !== callerFam ? 0 : 1;
@@ -509,6 +527,8 @@ export interface PlanRerouteInput {
   /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
   requireModel?: boolean;
   readOnly?: boolean;
+  /** "orchestrator" when the session being moved is the user's own chat. Default "primary". */
+  role?: "primary" | "orchestrator";
   nowMs?: number;
 }
 
@@ -530,7 +550,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     disabledProviders: input.disabledProviders,
     usage: input.usage,
     settings: input.settings,
-    role: "primary",
+    role: input.role ?? "primary",
     count: 5,
     callerProvider: input.provider,
     callerModel: reqModel,

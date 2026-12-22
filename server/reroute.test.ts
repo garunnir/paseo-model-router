@@ -153,3 +153,28 @@ test("planReroute never escalates a readOnly (plan) session into a non-plan targ
   });
   assert.equal(plan.kind, "no-target");
 });
+
+test("planReroute for the user's chat moves to an orchestrator first, else as a primary request would", () => {
+  const profiles: RouterProfile[] = [
+    PROFILES[1],
+    { id: "claude_opus", name: "Claude Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto", thinkingOptionId: "high" },
+    PROFILES[0],
+  ];
+  const settings = (orchestrator: string): RouterSettings => ({
+    ...DEFAULT_ROUTER_SETTINGS,
+    quotaThresholdsByPool: { "antigravity:3p": { weekly: 20 } },
+    entries: profiles.map((p) => ({ profileId: p.id, enabled: true, roles: [p.id === orchestrator ? "orchestrator" : "primary"] })),
+  });
+  const move = (orchestrator: string, role?: "orchestrator") => {
+    const plan = planReroute({
+      profiles, usage: USAGE, settings: settings(orchestrator), provider: "antigravity", model: "claude-opus-5-5",
+      requireOtherPool: true, requireModel: true, role,
+    });
+    return plan.kind === "move" ? plan.target.profileId : plan.kind;
+  };
+  assert.equal(move("claude_opus", "orchestrator"), "claude_opus");
+  // The only orchestrator is the exhausted chat itself: priority order of the primary profiles.
+  assert.equal(move("agy_claude", "orchestrator"), "agy_neon");
+  // A reroute that is not the user's chat never lands on an orchestrator-only profile.
+  assert.equal(move("claude_opus"), "agy_neon");
+});

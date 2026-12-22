@@ -4,18 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_ROUTER_SETTINGS,
+  DelegateRoleSchema,
   migrateRouterSettingsV1,
-  RouterRoleSchema,
   RouterSettingsSchema,
+  type DelegateRole,
   type RouterProfile,
-  type RouterRole,
   type RouterSettings,
 } from "../shared/types.ts";
 import { selectModels } from "./router.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
 
 interface CliArgs {
-  role: RouterRole;
+  role: DelegateRole;
   count: number;
   refresh: boolean;
   unattended: boolean;
@@ -46,7 +46,7 @@ function parseArgs(argv: string[]): CliArgs {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--role" && argv[i + 1]) {
-      const parsed = RouterRoleSchema.safeParse(argv[++i]);
+      const parsed = DelegateRoleSchema.safeParse(argv[++i]);
       if (parsed.success) args.role = parsed.data;
     } else if (a === "--count" && argv[i + 1]) {
       const n = Number(argv[++i]);

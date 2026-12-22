@@ -77,6 +77,7 @@ const ROLE_META: readonly { role: ProfileRole; label: string }[] = [
   { role: "primary", label: "기본" },
   { role: "light", label: "경량" },
   { role: "advisor", label: "어드바이저" },
+  { role: "orchestrator", label: "오케스트레이터" },
 ];
 
 function formatDecisionLine(decision: RouteDecision): string {
@@ -376,11 +377,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     ? `${String(fetchedAt.getHours()).padStart(2, "0")}:${String(fetchedAt.getMinutes()).padStart(2, "0")} 기준`
     : null;
 
-  const decisionRows: readonly { key: "primary" | "light" | "advisor"; label: string }[] = [
-    { key: "primary", label: "기본" },
-    { key: "light", label: "경량" },
-    { key: "advisor", label: "어드바이저" },
-  ];
+  const decisionRows: readonly { key: ProfileRole; label: string }[] = ROLE_META.map(({ role, label }) => ({ key: role, label }));
 
   return (
     <ScrollView
@@ -441,7 +438,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
         <SettingsCard>
           <View style={[cardPad, divider]}>
             <Text style={muted}>
-              위에서부터 하한을 통과한 첫 모델이 선택됩니다. ≡ 를 끌어 순서를 바꾸고, 역할 칩으로 쓰임새를 지정하세요.
+              위에서부터 하한을 통과한 첫 모델이 선택됩니다. ≡ 를 끌어 순서를 바꾸고, 역할 칩으로 쓰임새를 지정하세요. 오케스트레이터는 나와 대화하는 자리이며, 그 칩만 켠 모델은 다른 에이전트에게 배정되지 않습니다.
             </Text>
           </View>
           {preview && preview.effectiveRows.length === 0 ? (

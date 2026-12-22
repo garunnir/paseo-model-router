@@ -1,10 +1,20 @@
 import { z } from "zod";
 
-export const ProfileRoleSchema = z.enum(["primary", "light", "advisor"]);
+/** `orchestrator` = the user's own chat. The other three are roles work is handed out in. */
+export const ProfileRoleSchema = z.enum(["primary", "light", "advisor", "orchestrator"]);
 export type ProfileRole = z.infer<typeof ProfileRoleSchema>;
 
-export const RouterRoleSchema = z.enum(["primary", "light", "advisor", "diverse"]);
+/** What `pick_model` and the CLI may be asked for. */
+export const DelegateRoleSchema = z.enum(["primary", "light", "advisor", "diverse"]);
+export type DelegateRole = z.infer<typeof DelegateRoleSchema>;
+
+/** Every seat the router fills. Only the router itself asks for `orchestrator` (mid-session move of the user's chat). */
+export const RouterRoleSchema = z.enum([...DelegateRoleSchema.options, "orchestrator"]);
 export type RouterRole = z.infer<typeof RouterRoleSchema>;
+
+/** Tagged `orchestrator` and nothing else: no other role's request gets this profile, not even as a fallback. */
+export const isOrchestratorOnly = (roles: readonly ProfileRole[]): boolean =>
+  roles.length > 0 && roles.every((role) => role === "orchestrator");
 
 export const GuardModeSchema = z.enum(["block-only", "auto-fallback"]);
 export type GuardMode = z.infer<typeof GuardModeSchema>;
@@ -186,6 +196,7 @@ export const PreviewSnapshotSchema = z.object({
     primary: RouteDecisionSchema,
     light: RouteDecisionSchema,
     advisor: RouteDecisionSchema,
+    orchestrator: RouteDecisionSchema,
   }),
 });
 export type PreviewSnapshot = z.infer<typeof PreviewSnapshotSchema>;
