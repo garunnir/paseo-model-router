@@ -1,0 +1,8 @@
+{
+  "id": "model-router",
+  "name": "Model Router",
+  "description": "Quota- and priority-aware model router with Paseo Settings UI, pick_model agent tool, provider guard, and session-queue CLI.",
+  "requirements": {
+    "paseo": ">=0.20.3"
+  }
+}

@@ -1,0 +1,9 @@
+# Model Router
+
+Priority- and quota-aware model router for Paseo.
+
+- **Settings UI** (`Settings → Plugins → Model Router`): reorder Paseo `agentProfiles`, toggle per-profile routing & roles (`primary`, `light`, `advisor`), set separate remaining-quota floors for short (5h / session, < 1 day) and long (weekly, per-model weekly, 30-day) windows — a global default per kind plus optional per-pool overrides (`antigravity` split into `3p` and `gemini`; settings v1 → v2 migrates the old single floor into both kinds); optional mid-session handover (`midSessionSwitch: "handover"`, default) — after a turn, an interactive root agent whose quota pool is at/below its floor is continued in a new tab on another pool (Paseo keeps a running agent's provider fixed; subagents, background helpers and `sq.run` queue workers are skipped), block providers (e.g. `codex`), configure `agent.create.before` guard mode, and preview live routing decisions.
+- **Agent tool (`pick_model`)**: injected into opened agents so subagent, advisor, arena, handover, and schedule calls pick the right provider/model/mode deterministically from live usage.
+- **Create guard (`agent.create.before`)**: hard-blocks forbidden providers and optionally auto-falls back when a requested model's quota is at or below threshold.
+- **CLI (`server/cli.ts`)**: standalone Node entry sharing the exact same routing core for `session-queue` `{auto}` just-in-time resolution.
+- **Per-model documents (`rules/<model id>.md`)**: appended to the system prompt of every session that runs that model (any provider, any project, queue workers included) and of no other. Add a file to add a model; edits apply to the next session open without a plugin reload. After a mid-session model switch the old document stays until the session is reopened (Reload agent).
