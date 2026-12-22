@@ -40,6 +40,9 @@ export const pickerModelsSubscription = defineSubscription({
   event: z.object({ models: z.array(z.object({ provider: z.string(), model: z.string().nullable() })).nullable() }),
 });
 
+/** Says that Paseo's config was written, so profiles and providers may have changed. */
+export const configWrittenSubscription = defineSubscription({ name: "config.written", input: z.object({}), event: z.object({}) });
+
 /** Sends `text` to a running chat and moves it to the profile's provider with it. */
 export const sendToStaffRpc = defineRpc({
   name: "staff.send",

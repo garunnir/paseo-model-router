@@ -31,14 +31,14 @@ const DEFAULT_SPECIALTY: Readonly<Record<string, string>> = {
   "gemini-carbon": "검토",
 };
 
-/** "anthropic/claude-opus-5-5-fast" and "claude-opus-5-5" are both "claude-opus-5-5"; "gpt-6.3-astra" is "gpt-astra-6-3". */
+/** "anthropic/claude-opus-5-5-fast" and "claude-opus-5-5" are both "claude-opus-5-5"; "gpt-6.3-astra" is "gpt-astra-6-3", "deepseek-v4.1-flash" is "deepseek-flash-4-1". */
 export function staffKey(model: string | null | undefined): string | null {
   const id = (model ?? "").trim().toLowerCase();
-  const [family, ...rest] = id.slice(id.lastIndexOf("/") + 1).split(/[-_:.\s]+/).filter(Boolean);
+  const [family, ...rest] = id.slice(id.lastIndexOf("/") + 1).split(/[-_:.\s[\]]+/).filter(Boolean);
   if (!family || family === "default") return null;
   const line = rest.find((token) => !/^v?\d/.test(token));
   // Six digits and more are a release date, not a version.
-  const version = rest.filter((token) => /^\d{1,5}$/.test(token));
+  const version = rest.map((token) => token.replace(/^v(?=\d)/, "")).filter((token) => /^\d{1,5}$/.test(token));
   return [family, ...(line ? [line] : []), ...version].join("-");
 }
 
@@ -122,8 +122,12 @@ function isNewer(a: string, b: string): boolean {
 
 /** The employee a model label such as "Opus 5.6" or "Gemini Neon" (no version) names; null when unclear. */
 export function staffKeyOfLabel(label: string, keys: readonly string[]): string | null {
-  const words = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const labelVersion = words.filter((word) => /^\d+$/.test(word)).join("-");
+  const words = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((word) => word.replace(/^v(?=\d)/, ""));
+  // The first run of numbers: "DeepSeek V4.1 Flash 1214" is version 4.1 of build 1214.
+  const start = words.findIndex((word) => /^\d+$/.test(word));
+  const after = words.slice(Math.max(start, 0));
+  const end = after.findIndex((word) => !/^\d+$/.test(word));
+  const labelVersion = start < 0 ? "" : after.slice(0, end < 0 ? undefined : end).join("-");
   const matches = keys.filter((key) => {
     const { line, version } = splitKey(key);
     return words.includes(lineWord(line)) && (!labelVersion || version.join("-") === labelVersion);
