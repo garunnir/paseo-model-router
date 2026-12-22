@@ -24,6 +24,21 @@ describe("picker models", () => {
     const providers = { claude: { shownModels: ["a"] }, codex: { shownModels: [] }, plain: {} };
     assert.deepEqual(shownModelChanges(providers, new Map([["claude", ["a"]]]), false), [["claude", []]]);
   });
+  it("tries again when switching off failed", async () => {
+    const calls: boolean[] = [];
+    let on = true;
+    let broken = false;
+    const sync = startPickerSync(async () => on, async (v) => {
+      calls.push(v);
+      if (broken) throw new Error("expected by this test");
+    }, { intervalMs: 1e6, stamp: () => "1" });
+    await settle();
+    on = false; broken = true; sync.changed(); await settle();
+    broken = false; sync.changed(); await settle();
+    sync.changed(); await settle();
+    sync.stop();
+    assert.deepEqual(calls, [true, false, false]);
+  });
   it("leaves the user's checkmarks alone when it was off from the start", async () => {
     const calls: boolean[] = [];
     const sync = startPickerSync(async () => false, async (v) => void calls.push(v), { intervalMs: 1e6, stamp: () => "1" });

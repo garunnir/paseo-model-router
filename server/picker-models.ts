@@ -82,11 +82,13 @@ export function startPickerSync(
       const now = stamp();
       const on = await wanted();
       if (on === null || now === null || (now === seen && on === applied)) return;
-      // Recorded first: a failing sync waits for the next change instead of retrying every tick.
+      // Recorded first: a failing sync waits for the next change instead of retrying every tick. Switching off does retry:
+      // nothing would clear the checkmarks later.
       seen = now;
       const turnedOff = !on && applied === true; // Off since the start: the checkmarks are the user's own.
-      applied = on;
+      if (!turnedOff) applied = on;
       if (on || turnedOff) await sync(on);
+      applied = on;
     } catch (err) {
       console.error("[model-router] picker model sync failed:", err);
     } finally {

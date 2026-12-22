@@ -21,19 +21,21 @@ export function useRoster(): Roster {
 }
 
 /** Same query as the router settings screen: profiles in priority order with their remaining quota. */
-export function useProfileRows() {
+export function useProfileRows(refetchInterval: number | false = false) {
   const fetchPreview = useRpc(previewRouteRpc);
   return useQuery({
     queryKey: ["model-router", "preview"],
     queryFn: () => fetchPreview({ refresh: false }),
     staleTime: 60_000,
+    refetchInterval,
   });
 }
 
 /** Keeps Paseo's model lists on the profiles' models while the setting is on. Mounted with every composer. */
 export function useProfileModelsOnly() {
   const settings = useSettings(routerSettings);
-  const rows = useProfileRows().data?.effectiveRows;
+  // Asked again while a composer stays open, or the model of a new profile would stay hidden in it.
+  const rows = useProfileRows(15_000).data?.effectiveRows;
   const on = settings.status === "ready" ? settings.values.profileModelsOnly : null;
   useEffect(() => {
     if (on === false) limitModelRows(null);
