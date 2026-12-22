@@ -6,17 +6,21 @@ import { Loading, ScrollView, TextInput, useToast } from "@getpaseo/plugin/clien
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type EffectiveProfileRow, type ProfileRole, rosterSettings } from "../shared/settings.ts";
+import { type MonthRecord, monthLabel, scoreLine, winnerOf } from "../shared/award.ts";
 import { type StaffCard, staffCard, staffKey, staffKeys, StaffMemberSchema, type StaffMember } from "../shared/staff.ts";
 import { Portrait } from "./portrait.tsx";
-import { QuotaLines, useProfileRows } from "./staff-data.tsx";
+import { QuotaLines, useMonthRecords, useProfileRows } from "./staff-data.tsx";
 import { canPickPicture, pickPortrait } from "./web.ts";
 
 const ROLE_LABEL: Record<ProfileRole, string> = { primary: "기본", light: "경량", advisor: "어드바이저" };
 const MAX_WORK_LINES = 4;
+/** The running month, and the one before it until the 8th closes it. */
+const SHOWN_MONTHS = 2;
 
 export function RosterScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const settings = useSettings(rosterSettings);
   const preview = useProfileRows();
+  const record = useMonthRecords();
   const toast = useToast();
   const working = useAgents({
     hosts: [host.id],
@@ -84,6 +88,19 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
   const rows = preview.data?.effectiveRows ?? [];
   const cards = staffKeys(roster, rows.map((row) => row.profile.model)).map((key) => staffCard(roster, key));
 
+  const months = record.data?.months ?? [];
+  const awards = months
+    .map((month) => ({ month: month.month, winner: winnerOf(month) }))
+    .filter((award) => award.winner !== null)
+    .map((award) => ({ month: award.month, key: award.winner!.key, name: staffCard(roster, award.winner!.key).name }))
+    .reverse();
+  // The badge is for the last closed month only: a month nobody won leaves everyone without one.
+  const lastClosed = months.findLast((month) => month.final)?.month;
+  const unreadable = record.data?.unreadable ?? [];
+  const maybeNewer = unreadable.some((name) => !lastClosed || name.slice(0, 7) > lastClosed);
+  const latestAward = maybeNewer ? undefined : awards.find((award) => award.month === lastClosed);
+  const withGaps = months.filter((month) => month.gaps.length > 0);
+
   return (
     <ScrollView style={page} contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 16 }}>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
@@ -94,6 +111,22 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
       {preview.isError ? (
         <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>할당량을 불러오지 못했습니다.</Text>
       ) : null}
+      {record.isError ? (
+        <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>이달의 직원 기록을 불러오지 못했습니다.</Text>
+      ) : null}
+      {unreadable.length > 0 ? (
+        <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{`읽지 못한 월 기록: ${unreadable.join(", ")}`}</Text>
+      ) : null}
+      {withGaps.map((month) => (
+        <Text key={month.month} style={{ color: theme.colors.statusDanger, fontSize: 13 }}>
+          {`${monthLabel(month.month)} 기록 누락 ${month.gaps.length}건, 확정 보류: ${month.gaps.slice(0, 3).join(" · ")}`}
+        </Text>
+      ))}
+      {awards.length > 0 ? (
+        <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>
+          {`🏆 이달의 직원 — ${awards.map((award) => `${monthLabel(award.month)} ${award.name}`).join(" · ")}`}
+        </Text>
+      ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
         {cards.map((card) => (
           <StaffCardView
@@ -101,6 +134,8 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
             card={card}
             theme={theme}
             compact={layout.compact}
+            months={months.slice(-SHOWN_MONTHS)}
+            award={latestAward?.key === card.key ? latestAward.month : null}
             rows={rows.filter((row) => staffKey(row.profile.model) === card.key)}
             work={working.find((group) => group.key === card.key)?.items ?? []}
             onUpdate={(patch) => update(card.key, patch)}
@@ -112,10 +147,13 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
   );
 }
 
-function StaffCardView({ card, theme, compact, rows, work, onUpdate, onOpenAgent }: {
+function StaffCardView({ card, theme, compact, months, award, rows, work, onUpdate, onOpenAgent }: {
   card: StaffCard;
   theme: PluginTheme;
   compact: boolean;
+  months: readonly MonthRecord[];
+  /** The month this employee won, when it is the latest award. */
+  award: string | null;
   rows: readonly EffectiveProfileRow[];
   work: readonly AgentRef[];
   onUpdate(patch: Partial<StaffMember>): Promise<boolean>;
@@ -160,6 +198,24 @@ function StaffCardView({ card, theme, compact, rows, work, onUpdate, onOpenAgent
             style={{ opacity: uploading ? 0.5 : 1 }}
           >
             <Portrait face={card} size={112} />
+            {award ? (
+              <View
+                accessibilityLabel={`${monthLabel(award)} 이달의 직원`}
+                style={{
+                  position: "absolute",
+                  top: -6,
+                  right: -6,
+                  paddingHorizontal: 7,
+                  paddingVertical: 3,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  backgroundColor: theme.colors.surface0,
+                }}
+              >
+                <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "700" }}>{`🏆 ${Number(award.slice(5))}월`}</Text>
+              </View>
+            ) : null}
           </Pressable>
           {card.portrait ? (
             <Pressable accessibilityRole="button" hitSlop={6} onPress={() => void onUpdate({ portrait: null })}>
@@ -194,6 +250,10 @@ function StaffCardView({ card, theme, compact, rows, work, onUpdate, onOpenAgent
           </Text>
         </View>
       </View>
+      {months.map((month) => {
+        const line = scoreLine(month, card.key);
+        return line ? <Text key={month.month} style={muted}>{line}</Text> : null;
+      })}
       {rows.length > 0 ? <QuotaLines rows={rows} theme={theme} /> : <Text style={muted}>등록된 프로필 없음</Text>}
       <View style={{ gap: 4 }}>
         {work.length === 0 ? <Text style={muted}>지금 하는 일 없음</Text> : null}

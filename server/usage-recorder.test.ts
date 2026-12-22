@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startUsageRecorder } from "./usage-recorder.ts";
+import { startRepeating } from "./usage-recorder.ts";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -11,7 +11,8 @@ test("repeats after a failure, never overlaps, and stops", async () => {
   const originalError = console.error;
   console.error = () => {};
   try {
-    const stop = startUsageRecorder(
+    const stop = startRepeating(
+      "test",
       async () => {
         runs++;
         maxActive = Math.max(maxActive, ++active);
