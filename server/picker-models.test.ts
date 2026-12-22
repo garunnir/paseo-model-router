@@ -1,12 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { listFor, startPickerSync, wantedModels } from "./picker-models.ts";
+import { shownModelChanges, startPickerSync, wantedModels } from "./picker-models.ts";
 
-const discovered = [
-  { id: "old", label: "Old", isDefault: true },
-  { id: "a", label: "A", contextWindowMaxTokens: 1, thinkingOptions: [{ id: "low", label: "Low" }, { id: "high", label: "High" }], defaultThinkingOptionId: "high" },
-  { id: "b", label: "B" },
-];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe("picker models", () => {
@@ -20,21 +15,23 @@ describe("picker models", () => {
     ]);
     assert.deepEqual([...wanted], [["claude", ["b", "a"]], ["codex", ["x"]]]);
   });
-  it("lists only the wanted models, with one default and only fields the config accepts", () => {
-    assert.deepEqual(listFor(["a", "b"], [], discovered), [
-      { id: "a", label: "A", isDefault: true, thinkingOptions: [{ id: "low", label: "Low" }, { id: "high", label: "High", isDefault: true }] },
-      { id: "b", label: "B" },
-    ]);
+  it("sets the shown models of providers with a profile, and only where they differ", () => {
+    const providers = { claude: { shownModels: ["a"] }, codex: { shownModels: ["x"] }, other: { shownModels: ["mine"] }, lean: { extends: "claude" } };
+    const wanted = new Map([["claude", ["b", "a"]], ["codex", ["x"]], ["new", ["n"]], ["lean", ["a"]]]);
+    assert.deepEqual(shownModelChanges(providers, wanted, true), [["claude", ["b", "a"]], ["new", ["n"]]]);
   });
-  it("keeps the current default, and a current model that discovery does not know", () => {
-    const current = [{ id: "a", label: "A" }, { id: "new", label: "New", isDefault: true }];
-    assert.deepEqual(listFor(["a", "new"], current, discovered)?.map((m) => [m.id, m.isDefault ?? false]), [["a", false], ["new", true]]);
+  it("shows every model again when switched off", () => {
+    const providers = { claude: { shownModels: ["a"] }, codex: { shownModels: [] }, plain: {} };
+    assert.deepEqual(shownModelChanges(providers, new Map([["claude", ["a"]]]), false), [["claude", []]]);
   });
-  it("gives no list when a wanted model is unknown", () => {
-    assert.equal(listFor(["a", "typo"], [], discovered), null);
-    assert.equal(listFor(["a"], [], []), null);
+  it("leaves the user's checkmarks alone when it was off from the start", async () => {
+    const calls: boolean[] = [];
+    const sync = startPickerSync(async () => false, async (v) => void calls.push(v), { intervalMs: 1e6, stamp: () => "1" });
+    await settle();
+    sync.stop();
+    assert.deepEqual(calls, []);
   });
-  it("syncs at start, on a profile change and on a switch, and leaves the full lists alone while off", async () => {
+  it("syncs at start, on a profile change and on a switch, and stays quiet while off", async () => {
     const calls: boolean[] = [];
     let on: boolean | null = null;
     let stamp: string | null = "1";

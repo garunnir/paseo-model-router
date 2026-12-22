@@ -47,6 +47,7 @@ declare const document: {
   createElement(tag: "canvas"): DomCanvas;
   createElement(tag: "style"): { id: string; textContent: string; remove(): void };
   querySelector(selector: string): DomNode | null;
+  getElementById(id: string): { textContent: string | null; remove(): void } | null;
   head: { appendChild(node: unknown): void };
   body: { appendChild(node: unknown): void };
   documentElement: DomNode;
@@ -131,7 +132,32 @@ ${TOOLBAR}:has(${SHOWN_SLOT} ${testId(STAFF_BUTTON_ID)}) ${MODEL_BUTTON} { posit
 ${TOOLBAR} ${SHOWN_SLOT}:has(${testId(STAFF_BUTTON_ID)}) { order: -1; }
 :root[${APPLYING}] ${testId("combobox-desktop-container")} { opacity: 0; }`;
   document.head.appendChild(style);
-  return () => style.remove();
+  return () => {
+    style.remove();
+    document.getElementById(PICKER_STYLE_ID)?.remove();
+  };
+}
+
+const PICKER_STYLE_ID = "model-router-picker-models";
+
+/**
+ * Hides every other model of the providers in `profiles` from Paseo's model lists: the "All models" fold, the rows in it and
+ * search hits. The provider settings and the profile editor use other test IDs. Null shows everything.
+ */
+export function limitModelRows(profiles: readonly { provider: string; model: string | null }[] | null): void {
+  if (Platform.OS !== "web") return;
+  const models = (profiles ?? []).flatMap(({ provider, model }) => (model ? [{ provider, model }] : []));
+  const css = [...new Set(models.map((m) => m.provider))].map((provider) => {
+    const kept = models.filter((m) => m.provider === provider).map((m) => `:not(${testId(`model-row-${provider}-${m.model}`)})`);
+    return `${testId(`model-fold-${provider}`)}, [data-testid^="model-row-${provider}-"]${kept.join("")} { display: none !important; }`;
+  }).join("\n");
+  const present = document.getElementById(PICKER_STYLE_ID);
+  if (present?.textContent === css) return;
+  present?.remove();
+  const style = document.createElement("style");
+  style.id = PICKER_STYLE_ID;
+  style.textContent = css;
+  document.head.appendChild(style);
 }
 
 async function appear(selector: string): Promise<DomNode> {

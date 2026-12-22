@@ -9,12 +9,13 @@ import type { EffectiveProfileRow } from "../shared/settings.ts";
 import { staffCard, staffKey, staffKeyOfLabel, staffKeys } from "../shared/staff.ts";
 import { Portrait } from "./portrait.tsx";
 import { StaffCards, StaffPanel } from "./staff-cards.tsx";
-import { useProfileRows, useRoster } from "./staff-data.tsx";
+import { useProfileModelsOnly, useProfileRows, useRoster } from "./staff-data.tsx";
 import { applyProfile, isInToolbar, openModelList, STAFF_BUTTON_ID, watchModelLabel } from "./web.ts";
 
 export const showsStaffButton = (layout: PluginHostProps["layout"]) => layout.platform === "web" && !layout.compact;
 
 export function StaffPicker({ theme, layout }: PluginComposerItemProps) {
+  useProfileModelsOnly();
   const composer = useComposer();
   const roster = useRoster();
   const rows = useProfileRows().data?.effectiveRows ?? [];

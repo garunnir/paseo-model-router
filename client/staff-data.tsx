@@ -1,15 +1,18 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Text, View } from "react-native";
 import {
   type EffectiveProfileRow,
   previewRouteRpc,
   QUOTA_WINDOW_KINDS,
   rosterSettings,
+  routerSettings,
 } from "../shared/settings.ts";
 import { staffRecordRpc } from "../shared/award.ts";
 import { EMPTY_ROSTER, isAtFloor, isUsable, type Roster } from "../shared/staff.ts";
+import { limitModelRows } from "./web.ts";
 
 /** The saved roster; line names without pictures until it has loaded. */
 export function useRoster(): Roster {
@@ -25,6 +28,17 @@ export function useProfileRows() {
     queryFn: () => fetchPreview({ refresh: false }),
     staleTime: 60_000,
   });
+}
+
+/** Keeps Paseo's model lists on the profiles' models while the setting is on. Mounted with every composer. */
+export function useProfileModelsOnly() {
+  const settings = useSettings(routerSettings);
+  const rows = useProfileRows().data?.effectiveRows;
+  const on = settings.status === "ready" ? settings.values.profileModelsOnly : null;
+  useEffect(() => {
+    if (on === false) limitModelRows(null);
+    else if (on && rows) limitModelRows(rows.map((row) => row.profile));
+  }, [on, rows]);
 }
 
 /** Monthly regression counts, oldest month first. */
