@@ -691,6 +691,13 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       {/* 4. Providers */}
       <SettingsSection title="프로바이더">
         <SettingsCard>
+          <SettingsSwitch
+            label="선택창에 프로필 모델만 표시"
+            hint="프로필이 바뀌면 목록도 따라갑니다. 새 모델로 프로필을 만들 때는 잠시 끄세요. 프로필 편집 화면도 같은 목록을 씁니다."
+            value={values.profileModelsOnly}
+            disabled={settings.saving}
+            onValueChange={(profileModelsOnly) => void handleSave({ ...values, profileModelsOnly })}
+          />
           {knownProviders.map((provId) => {
             const isBlocked = blockedSet.has(provId.toLowerCase());
             const off = disabledInConfig.has(provId.toLowerCase());
