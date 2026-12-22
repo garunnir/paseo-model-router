@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { profileFor } from "../shared/eligibility.ts";
-import { DEFAULT_ROUTER_SETTINGS } from "../shared/policy.ts";
-import type { RouterProfile } from "../shared/route.ts";
-import { applyThroughComposer } from "../shared/staff/apply-profile.ts";
-import { findStaff, staffKeyOfLabel } from "../shared/staff/find-staff.ts";
-import { RosterSchema } from "../shared/staff/roster.ts";
-import { staffCard, staffKeys } from "../shared/staff/staff-card.ts";
-import { staffKey } from "../shared/staff/staff-key.ts";
-import type { NormalizedUsageProvider } from "../shared/usage.ts";
-import { buildEffectiveRows } from "./router.ts";
-import { selectStaff, staffPrompt } from "./staff.ts";
+import { profileFor } from "../../shared/eligibility.ts";
+import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
+import type { RouterProfile } from "../../shared/route.ts";
+import { applyThroughComposer } from "../../shared/staff/apply-profile.ts";
+import { findStaff, staffKeyOfLabel } from "../../shared/staff/find-staff.ts";
+import { RosterSchema } from "../../shared/staff/roster.ts";
+import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
+import { staffKey } from "../../shared/staff/staff-key.ts";
+import type { NormalizedUsageProvider } from "../../shared/usage.ts";
+import { buildEffectiveRows } from "../routing/profile-rows.ts";
+import { selectStaff } from "./select-staff.ts";
+import { staffPrompt } from "./staff-prompt.ts";
 
 const profile = (id: string, provider: string, model: string): RouterProfile => ({
   id, name: id, provider, model, modeId: null, thinkingOptionId: null,

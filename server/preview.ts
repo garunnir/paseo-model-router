@@ -1,0 +1,52 @@
+// What the screens show: the profiles with their quota, and whom each seat would get right now.
+
+import type { PaseoApi } from "@getpaseo/client";
+import type { RouterSettings } from "../shared/policy.ts";
+import type { PreviewSnapshot } from "../shared/route.ts";
+import { fetchDaemonState } from "./paseo/daemon-state.ts";
+import type { SettingsCache } from "./paseo/settings-cache.ts";
+import { buildEffectiveRows } from "./routing/profile-rows.ts";
+import { computePoolRemaining } from "./routing/quota-floors.ts";
+import { selectModels } from "./routing/select-models.ts";
+
+export async function previewRoute(
+  policy: SettingsCache<RouterSettings>,
+  paseo: PaseoApi,
+  refresh: boolean,
+): Promise<PreviewSnapshot> {
+  const settings = await policy.readOrDefault();
+  const state = await fetchDaemonState(paseo, refresh);
+  const nowMs = Date.now();
+  const common = {
+    profiles: state.profiles,
+    disabledProviders: state.disabledProviders,
+    usage: state.usage,
+    settings,
+    nowMs,
+  };
+
+  return {
+    fetchedAt: new Date(nowMs).toISOString(),
+    knownProviders: state.knownProviders,
+    disabledProviders: Array.from(state.disabledProviders).sort(),
+    effectiveRows: buildEffectiveRows(
+      state.profiles,
+      state.disabledProviders,
+      state.usage,
+      settings,
+      nowMs,
+    ),
+    poolRemaining: computePoolRemaining(
+      state.knownProviders,
+      state.usage,
+      settings,
+      nowMs,
+    ),
+    decisions: {
+      primary: selectModels({ ...common, role: "primary", count: 1 }),
+      light: selectModels({ ...common, role: "light", count: 1 }),
+      advisor: selectModels({ ...common, role: "advisor", count: 1 }),
+      orchestrator: selectModels({ ...common, role: "orchestrator", count: 1 }),
+    },
+  };
+}

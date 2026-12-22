@@ -1,6 +1,7 @@
-import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { shownModelChanges, startPickerSync, wantedModels } from "./picker-models.ts";
+import { describe, it } from "node:test";
+import { startPickerSync } from "./picker-sync.ts";
+import { shownModelChanges, wantedModels } from "./shown-models.ts";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 

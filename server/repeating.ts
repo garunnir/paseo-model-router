@@ -1,8 +1,3 @@
-// Runs the token-free usage ledger (Z:/Work/tools/usage-ledger/record.py) shortly after load, then hourly.
-// Hosted here because Paseo is the source of the quota %, so the ledger can only record while the daemon runs.
-
-export const RECORDER_SCRIPT = "Z:\\Work\\tools\\usage-ledger\\record.py";
-
 export interface RecorderTiming {
   firstDelayMs: number;
   intervalMs: number;
@@ -10,7 +5,7 @@ export interface RecorderTiming {
 
 const DEFAULT_TIMING: RecorderTiming = { firstDelayMs: 20_000, intervalMs: 60 * 60 * 1000 };
 
-/** Also runs the monthly count (month-record.ts). The next run is scheduled only after the previous one settles, so runs never overlap. Returns stop(). */
+/** The next run is scheduled only after the previous one settles, so runs never overlap. Returns stop(). */
 export function startRepeating(
   label: string,
   run: () => Promise<unknown>,

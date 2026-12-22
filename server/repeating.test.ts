@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startRepeating } from "./usage-recorder.ts";
+import { startRepeating } from "./repeating.ts";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

@@ -1,18 +1,8 @@
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import {
-  DEFAULT_ROUTER_SETTINGS,
-  type DelegateRole,
-  DelegateRoleSchema,
-  migrateRouterSettingsV1,
-  type RouterSettings,
-  RouterSettingsSchema,
-} from "../shared/policy.ts";
+import { type DelegateRole, DelegateRoleSchema } from "../shared/policy.ts";
 import { PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
-import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
-import { selectModels } from "./router.ts";
-import { normalizeUsageReports } from "./usage-matcher.ts";
+import { loadSettings } from "./paseo/policy-file.ts";
+import { selectModels } from "./routing/select-models.ts";
+import { fetchUsageViaCli } from "./usage/usage-via-cli.ts";
 
 interface CliArgs {
   role: DelegateRole;
@@ -72,90 +62,6 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
   return args;
-}
-
-/** `settings: null` = a policy file is there but cannot be read: the defaults must not stand in for it. */
-function loadSettings(paseoHome: string): { settings: RouterSettings | null; source: string } {
-  const candidates = [
-    path.join(paseoHome, "plugin-settings", "model-router", "policy.json"),
-    path.join(paseoHome, "plugin-settings", "paseo-model-router", "policy.json"),
-  ];
-  for (const file of candidates) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      return { settings: null, source: file };
-    }
-    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      const obj = raw as Record<string, unknown>;
-      const wrapped = "values" in obj || "version" in obj;
-      const values = wrapped ? obj.values : raw;
-      const version = wrapped ? obj.version : 1;
-      if ((version !== 1 && version !== 2) || !values || typeof values !== "object" || Array.isArray(values)) {
-        return { settings: null, source: file };
-      }
-      const parsed = RouterSettingsSchema.safeParse(
-        version < 2 ? migrateRouterSettingsV1(values) : values,
-      );
-      if (parsed.success) {
-        return { settings: parsed.data, source: file };
-      }
-    }
-    return { settings: null, source: file };
-  }
-  return { settings: DEFAULT_ROUTER_SETTINGS, source: "defaults" };
-}
-
-function fetchUsageViaCli(paseoHome: string, refresh: boolean): {
-  usage: ReturnType<typeof normalizeUsageReports>;
-  warnings: string[];
-} {
-  const warnings: string[] = [];
-  const bin = resolvePaseoBin();
-  const runUsage = (withRefresh: boolean, timeoutMs: number): unknown | null => {
-    const cliArgs = ["usage", "--json", "--home", paseoHome];
-    if (withRefresh) cliArgs.push("--refresh");
-    const env: Record<string, string | undefined> = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (!/^PASEO_/i.test(k)) env[k] = v;
-    }
-    const isCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
-    const stdout = isCmd
-      ? execFileSync("cmd.exe", ["/d", "/s", "/c", bin, ...cliArgs], {
-          encoding: "utf8",
-          timeout: timeoutMs,
-          env,
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
-        })
-      : execFileSync(bin, cliArgs, {
-          encoding: "utf8",
-          timeout: timeoutMs,
-          env,
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
-        });
-    return JSON.parse(stdout);
-  };
-
-  if (refresh) {
-    try {
-      const raw = runUsage(true, 15_000);
-      return { usage: normalizeUsageReports(raw), warnings };
-    } catch {
-      warnings.push("paseo usage --refresh failed or timed out; fell back to cached usage.");
-    }
-  }
-
-  try {
-    const raw = runUsage(false, 8_000);
-    return { usage: normalizeUsageReports(raw), warnings };
-  } catch (err) {
-    warnings.push(`paseo usage failed: ${err instanceof Error ? err.message : String(err)}`);
-    return { usage: [], warnings };
-  }
 }
 
 function main() {

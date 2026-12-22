@@ -1,8 +1,8 @@
-import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { CREATED_MODEL_KEY, openingModel, readModelRules, rulesFileName } from "./model-rules.ts";
 
-const RULES = new URL("../rules/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const RULES = new URL("../../rules/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const created = { [CREATED_MODEL_KEY]: "claude-opus-5-6" };
 
 describe("model rules", () => {

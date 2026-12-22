@@ -3,6 +3,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
 
 /** Absolute because the daemon evaluates the plugin as a bundle. Read on every open, so an edit needs no plugin reload. */
 export const RULES_DIR = "Z:\\Work\\Project\\paseo-model-router\\rules";
@@ -46,4 +47,21 @@ export async function readModelRules(model: string | null, dir: string = RULES_D
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   }
+}
+
+/** Goes to every session of a model, queue workers and background helpers included. */
+export function addModelRules(server: PluginServerContext): () => void {
+  return server.addHook("agent.open.before", async ({ request }, { paseo }) => {
+    if (request.purpose === "history") return;
+    try {
+      const stored = (await paseo.agents.ref(request.agentId).refresh())?.agent ?? null;
+      const rules = await readModelRules(openingModel(request, stored));
+      if (!rules) return;
+      return { ...request, appendSystemPrompt: [...(request.appendSystemPrompt ?? []), rules] };
+    } catch (err) {
+      // A throw here would stop the session from opening.
+      console.error("[model-router] model rules skipped:", err);
+      return;
+    }
+  });
 }

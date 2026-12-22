@@ -1,8 +1,8 @@
 // A short connection to the local daemon for what the plugin API cannot do, or not outside a hook.
 
-import { execCommand } from "@getpaseo/plugin/server";
 import { createHostClient } from "@getpaseo/client/node";
-import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
+import { execCommand } from "@getpaseo/plugin/server";
+import { resolvePaseoBin } from "./paseo-bin.ts";
 
 type HostClient = ReturnType<typeof createHostClient>;
 

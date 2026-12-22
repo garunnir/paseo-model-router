@@ -1,112 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, migrateRouterSettingsV1, type RouterSettings, RouterSettingsSchema } from "../shared/policy.ts";
-import type { RouterProfile } from "../shared/route.ts";
-import { computePoolRemaining, evaluateQuotaThreshold, selectModels } from "./router.ts";
-import { matchQuotaWindows, normalizeUsageReports } from "./usage-matcher.ts";
-
-const PROFILES: RouterProfile[] = [
-  {
-    id: "agy_claude",
-    name: "Claude Opus 5.5 (Antigravity)",
-    provider: "antigravity",
-    model: "claude-opus-5-5",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-  },
-  {
-    id: "direct_claude",
-    name: "Claude Opus 5.5",
-    provider: "claude",
-    model: "claude-opus-5-5",
-    modeId: "bypassPermissions",
-    thinkingOptionId: "high",
-  },
-  {
-    id: "agy_neon",
-    name: "Gemini 4 Neon (Antigravity)",
-    provider: "antigravity",
-    model: "gemini-4-neon",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-  },
-  {
-    id: "agy_carbon",
-    name: "Gemini 4 Carbon",
-    provider: "antigravity",
-    model: "gemini-4-carbon",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-  },
-  {
-    id: "codex_luna",
-    name: "Codex Luna",
-    provider: "codex",
-    model: "gpt-6-luna",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-  },
-  {
-    id: "opencode_neon",
-    name: "Gemini 4 Neon (OpenCode)",
-    provider: "opencode",
-    model: "google-ai-plan/gemini-4-neon",
-    modeId: "build",
-    thinkingOptionId: "default",
-  },
-];
-
-function makeCliUsage(opts: {
-  agy3p5h: number;
-  agy3pWk: number;
-  agyGem5h: number;
-  agyGemWk: number;
-  claude5h: number;
-  claudeWk: number;
-  codex30d?: number;
-}) {
-  return normalizeUsageReports([
-    {
-      sourceId: "claude",
-      fetchedAt: "2026-12-11T03:00:00.000Z",
-      report: {
-        status: "available",
-        windows: [
-          { id: "five_hour", label: "Session", remainingPct: opts.claude5h, usedPct: 100 - opts.claude5h },
-          { id: "weekly", label: "Weekly", remainingPct: opts.claudeWk, usedPct: 100 - opts.claudeWk },
-          { id: "weekly_model_fable", label: "Weekly · Fable", remainingPct: 100, usedPct: 0 },
-        ],
-      },
-    },
-    {
-      sourceId: "antigravity",
-      fetchedAt: "2026-12-11T03:00:00.000Z",
-      refresh: "manual",
-      report: {
-        status: "available",
-        windows: [
-          { id: "3p-5h", label: "Claude and GPT · 5h", remainingPct: opts.agy3p5h },
-          { id: "3p-weekly", label: "Claude and GPT · Weekly", remainingPct: opts.agy3pWk },
-          { id: "gemini-5h", label: "Gemini · 5h", remainingPct: opts.agyGem5h },
-          { id: "gemini-weekly", label: "Gemini · Weekly", remainingPct: opts.agyGemWk },
-        ],
-      },
-    },
-    {
-      sourceId: "codex",
-      fetchedAt: "2026-12-11T03:00:00.000Z",
-      report: {
-        status: "available",
-        windows: [{ id: "2592000s", label: "30-day", remainingPct: opts.codex30d ?? 95 }],
-      },
-    },
-  ]);
-}
-
-const NOW = Date.parse("2026-12-11T03:10:00.000Z");
+import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../../shared/policy.ts";
+import type { RouterProfile } from "../../shared/route.ts";
+import { selectModels } from "./select-models.ts";
+import { makeCliUsage, NOW, PROFILES } from "./test-fixtures.ts";
 
 test("picks AGY Claude #1 when 3p windows > 3%", () => {
   const usage = makeCliUsage({
@@ -270,26 +167,6 @@ test("emergency fallback still respects requested role over an earlier non-match
   assert.equal(res.picks[0].emergencyFallback, true);
 });
 
-test("SDK listUsage shape normalizes identically to CLI usage shape", () => {
-  const sdkUsage = normalizeUsageReports({
-    providers: [
-      {
-        providerId: "antigravity",
-        status: "available",
-        fetchedAt: "2026-12-11T03:00:00.000Z",
-        windows: [
-          { id: "3p-5h", label: "3p 5h", usedPct: 30 },
-          { id: "gemini-5h", label: "Gem 5h", usedPct: 80 },
-        ],
-      },
-    ],
-  });
-  const claudeEval = matchQuotaWindows("antigravity", "claude-opus-5-5", sdkUsage, NOW);
-  const gemEval = matchQuotaWindows("antigravity", "gemini-4-neon", sdkUsage, NOW);
-  assert.equal(claudeEval.minRemainingPct, 70);
-  assert.equal(gemEval.minRemainingPct, 20);
-});
-
 test("custom settings entry order overrides config.json order", () => {
   const usage = makeCliUsage({
     agy3p5h: 80,
@@ -430,59 +307,6 @@ test("per-pool weekly floor skips antigravity:3p without affecting antigravity:g
   assert.ok(res.skipped.some((s) => s.profileId === "direct_claude" && s.reason.includes("weekly quota <= 20%")));
 });
 
-test("5h and weekly floors are independent: a high 5h floor does not touch weekly windows", () => {
-  const usage = makeCliUsage({
-    agy3p5h: 25,
-    agy3pWk: 8,
-    agyGem5h: 90,
-    agyGemWk: 90,
-    claude5h: 100,
-    claudeWk: 100,
-  });
-  // 5h floor 30 trips AGY 3p (25%); weekly floor 5 leaves its 8% weekly alone.
-  const settings: RouterSettings = {
-    ...DEFAULT_ROUTER_SETTINGS,
-    quotaThresholds: { fiveHour: 30, weekly: 5 },
-  };
-  const quota = matchQuotaWindows("antigravity", "claude-opus-5-5", usage, NOW);
-  assert.deepEqual(quota.remaining, { fiveHour: 25, weekly: 8 });
-  const violation = evaluateQuotaThreshold(quota, "antigravity", "claude-opus-5-5", settings);
-  assert.deepEqual(violation?.kinds, ["fiveHour"]);
-  assert.ok(violation?.reason.startsWith("5h quota <= 30%"));
-
-  // Swap: weekly floor 10 trips (8%), 5h floor 3 does not (25%).
-  const swapped = evaluateQuotaThreshold(quota, "antigravity", "claude-opus-5-5", {
-    ...DEFAULT_ROUTER_SETTINGS,
-    quotaThresholds: { fiveHour: 3, weekly: 10 },
-  });
-  assert.deepEqual(swapped?.kinds, ["weekly"]);
-});
-
-test("pool override inherits the global default for the kind it leaves unset", () => {
-  const usage = makeCliUsage({
-    agy3p5h: 0,
-    agy3pWk: 18,
-    agyGem5h: 90,
-    agyGemWk: 90,
-    claude5h: 100,
-    claudeWk: 18,
-  });
-  const settings: RouterSettings = {
-    ...DEFAULT_ROUTER_SETTINGS,
-    quotaThresholds: { fiveHour: 3, weekly: 3 },
-    quotaThresholdsByPool: { "antigravity:3p": { weekly: 20 }, claude: { weekly: 20 } },
-  };
-  const agyQuota = matchQuotaWindows("antigravity", "claude-opus-5-5", usage, NOW);
-  const agyViolation = evaluateQuotaThreshold(agyQuota, "antigravity", "claude-opus-5-5", settings);
-  assert.deepEqual(agyViolation?.kinds, ["weekly", "fiveHour"]);
-  assert.deepEqual(agyViolation?.thresholds, { fiveHour: 3, weekly: 20 });
-
-  const claudeQuota = matchQuotaWindows("claude", "claude-opus-5-5", usage, NOW);
-  const claudeViolation = evaluateQuotaThreshold(claudeQuota, "claude", "claude-opus-5-5", settings);
-  assert.deepEqual(claudeViolation?.kinds, ["weekly"]);
-  assert.ok(claudeViolation?.reason.includes("weekly quota <= 20%"));
-});
-
 test("floors are soft: falls back to highest-remaining candidate when every pool is below its floor", () => {
   const usage = makeCliUsage({
     agy3p5h: 100,
@@ -506,43 +330,6 @@ test("floors are soft: falls back to highest-remaining candidate when every pool
   assert.equal(res.picks[0].profileId, "agy_neon");
   assert.equal(res.picks[0].emergencyFallback, true);
   assert.ok(res.warnings.some((w) => w.includes("5h/weekly quota floors")));
-});
-
-test("computePoolRemaining splits 5h and weekly per pool; 30-day windows count as weekly", () => {
-  const usage = makeCliUsage({
-    agy3p5h: 40,
-    agy3pWk: 12,
-    agyGem5h: 100,
-    agyGemWk: 81.5,
-    claude5h: 70,
-    claudeWk: 3,
-  });
-  const map = computePoolRemaining(
-    ["antigravity", "claude", "codex", "opencode"],
-    usage,
-    DEFAULT_ROUTER_SETTINGS,
-    NOW,
-  );
-  assert.deepEqual(map["antigravity:3p"], { fiveHour: 40, weekly: 12 });
-  assert.deepEqual(map["antigravity:gemini"], { fiveHour: 100, weekly: 81.5 });
-  assert.deepEqual(map.claude, { fiveHour: 70, weekly: 3 });
-  assert.deepEqual(map.codex, { fiveHour: null, weekly: 95 });
-  assert.deepEqual(map.opencode, { fiveHour: null, weekly: null });
-});
-
-test("v1 settings migrate: global floor -> both kinds, pool weekly -> max(global, pool)", () => {
-  const migrated = RouterSettingsSchema.parse(
-    migrateRouterSettingsV1({
-      entries: [],
-      minRemainingPct: 5,
-      weeklyMinRemainingPctByPool: { codex: 20, claude: 2 },
-      blockedProviders: ["codex"],
-    }),
-  );
-  assert.deepEqual(migrated.quotaThresholds, { fiveHour: 5, weekly: 5 });
-  assert.deepEqual(migrated.quotaThresholdsByPool, { codex: { weekly: 20 }, claude: { weekly: 5 } });
-  assert.equal("minRemainingPct" in migrated, false);
-  assert.deepEqual(migrated.blockedProviders, ["codex"]);
 });
 
 const ORCHESTRATOR_USAGE = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 80, claudeWk: 80 });
@@ -590,28 +377,4 @@ test("the orchestrator seat: tagged profiles first, then primary ones, then the 
   // No orchestrator has quota left: the seat goes where a primary request would.
   const claudeOut = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 0, claudeWk: 0 });
   assert.equal(pick(claudeOut)[0].profileId, "agy_claude");
-});
-
-test("CLI refuses broken policy envelopes and inaccessible paths before querying usage", (t) => {
-  const home = fs.mkdtempSync(path.resolve(".policy-test-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const dir = path.join(home, "plugin-settings", "model-router");
-  fs.mkdirSync(dir, { recursive: true });
-  const check = () => {
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "server/cli.ts", "--home", home], {
-      encoding: "utf8", env: { ...process.env, PASEO_BIN: path.join(home, "unused") },
-    });
-    assert.equal(result.status, 1, result.stderr);
-    const output = JSON.parse(result.stdout);
-    assert.deepEqual(output.picks, []);
-    assert.match(output.warnings[0], /policy .* could not be read/);
-  };
-  for (const body of ['{"version":2,"values":null}', '{"version":2}', '[]', '{']) {
-    fs.writeFileSync(path.join(dir, "policy.json"), body);
-    check();
-  }
-  const policy = path.join(dir, "policy.json");
-  fs.unlinkSync(policy);
-  fs.mkdirSync(policy);
-  check();
 });

@@ -1,5 +1,5 @@
-import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { DISALLOWED_TOOLS_ENV, withDisallowedTools } from "./disallowed-tools.ts";
 
 const env = { [DISALLOWED_TOOLS_ENV]: "Workflow,Agent(web-fetch)" };

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { type MonthRecord, monthScores, scoreLine, winnerOf } from "../shared/staff/award.ts";
+import { type MonthRecord, monthScores, scoreLine, winnerOf } from "../../shared/staff/award.ts";
 import { readMonths } from "./month-record.ts";
 
 const row = (model: string, regressed: number, sessions: number, more = {}) => ({ model, sessions, regressed, pending: 0, large: 0, continued: 0, ...more });

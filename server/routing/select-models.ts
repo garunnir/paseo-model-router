@@ -1,16 +1,18 @@
-import { inferDefaultEnabled, inferDefaultRoles } from "../shared/default-rules.ts";
+// The choice itself: who gets the work.
+
 import {
   DEFAULT_ROUTER_SETTINGS,
   isOrchestratorOnly,
   type ProfileRule,
-  type QuotaThresholds,
   type RouterRole,
   type RouterSettings,
-} from "../shared/policy.ts";
-import { listQuotaPools, quotaPoolKey } from "../shared/quota-pools.ts";
-import type { EffectiveProfileRow, RouteDecision, RoutePick, RouterProfile, RouteSkipped } from "../shared/route.ts";
-import type { NormalizedUsageProvider, QuotaRemaining, QuotaWindowKind } from "../shared/usage.ts";
-import { matchQuotaPool, matchQuotaWindows, type QuotaEvaluation } from "./usage-matcher.ts";
+} from "../../shared/policy.ts";
+import type { RouteDecision, RoutePick, RouterProfile, RouteSkipped } from "../../shared/route.ts";
+import type { NormalizedUsageProvider } from "../../shared/usage.ts";
+import { matchQuotaWindows, type QuotaEvaluation } from "../usage/remaining.ts";
+import { resolveEffectiveRules } from "./profile-rows.ts";
+import { modelFamily, readOnlyModeForProvider, unattendedModeForProvider } from "./provider-traits.ts";
+import { evaluateQuotaThreshold, formatWindowsSummary } from "./quota-floors.ts";
 
 export interface SelectModelsInput {
   profiles: readonly RouterProfile[];
@@ -26,185 +28,6 @@ export interface SelectModelsInput {
   unattended?: boolean;
   readOnly?: boolean;
   nowMs?: number;
-}
-
-export function readOnlyModeForProvider(provider: string, fallback: string | null): string | null {
-  switch (provider.toLowerCase()) {
-    case "claude":
-      return "plan";
-    default:
-      return fallback;
-  }
-}
-
-export function unattendedModeForProvider(provider: string, fallback: string | null): string | null {
-  switch (provider.toLowerCase()) {
-    case "claude":
-      return "auto";
-    case "antigravity":
-      return "full-access";
-    case "opencode":
-      return "build";
-    case "codex":
-      return "full-access";
-    default:
-      return fallback;
-  }
-}
-
-export function modelFamily(provider: string, model: string | null): string {
-  const hay = `${provider}/${model ?? ""}`.toLowerCase();
-  if (hay.includes("claude") || hay.includes("opus") || hay.includes("sonnet") || hay.includes("fable") || hay.includes("haiku")) {
-    return "claude";
-  }
-  if (hay.includes("gemini") || hay.includes("neon") || hay.includes("carbon")) {
-    return "gemini";
-  }
-  if (hay.includes("gpt") || hay.includes("codex") || hay.includes("luna")) {
-    return "openai";
-  }
-  return provider.toLowerCase();
-}
-
-export function resolveEffectiveRules(
-  profiles: readonly RouterProfile[],
-  settings: RouterSettings,
-): Array<{ profile: RouterProfile; rule: ProfileRule }> {
-  const byId = new Map(profiles.map((p) => [p.id, p]));
-  const seen = new Set<string>();
-  const ordered: Array<{ profile: RouterProfile; rule: ProfileRule }> = [];
-
-  for (const entry of settings.entries) {
-    const profile = byId.get(entry.profileId);
-    if (!profile || seen.has(profile.id)) continue;
-    seen.add(profile.id);
-    ordered.push({
-      profile,
-      rule: {
-        profileId: profile.id,
-        enabled: entry.enabled,
-        roles: entry.roles.length > 0 ? [...entry.roles] : inferDefaultRoles(profile),
-      },
-    });
-  }
-
-  for (const profile of profiles) {
-    if (seen.has(profile.id)) continue;
-    seen.add(profile.id);
-    ordered.push({
-      profile,
-      rule: {
-        profileId: profile.id,
-        enabled: inferDefaultEnabled(profile, settings.blockedProviders),
-        roles: inferDefaultRoles(profile),
-      },
-    });
-  }
-
-  return ordered;
-}
-
-/** Effective floors for one pool: pool override per kind, else the global default. */
-export function resolveQuotaThresholds(
-  provider: string,
-  model: string | null | undefined,
-  settings: RouterSettings,
-): QuotaThresholds {
-  const map = settings.quotaThresholdsByPool ?? {};
-  const poolKey = quotaPoolKey(provider, model);
-  const provKey = provider.toLowerCase();
-  const overrides = [map[poolKey], provKey !== poolKey ? map[provKey] : undefined];
-  const pick = (kind: QuotaWindowKind): number => {
-    for (const o of overrides) {
-      const v = o?.[kind];
-      if (typeof v === "number" && Number.isFinite(v)) return v;
-    }
-    return settings.quotaThresholds[kind];
-  };
-  return { fiveHour: pick("fiveHour"), weekly: pick("weekly") };
-}
-
-export const QUOTA_KIND_TEXT: Record<QuotaWindowKind, string> = { fiveHour: "5h", weekly: "weekly" };
-
-export function formatQuotaViolation(
-  kinds: readonly QuotaWindowKind[],
-  thresholds: QuotaThresholds,
-): string {
-  return kinds.map((k) => `${QUOTA_KIND_TEXT[k]} quota <= ${thresholds[k]}%`).join(" + ");
-}
-
-export interface QuotaThresholdViolation {
-  /** Violated kinds, weekly first (it blocks for days, 5h for hours). */
-  kinds: QuotaWindowKind[];
-  thresholds: QuotaThresholds;
-  /** Short summary without window values, e.g. "weekly quota <= 20% + 5h quota <= 3%". */
-  summary: string;
-  reason: string;
-}
-
-export function evaluateQuotaThreshold(
-  quota: QuotaEvaluation,
-  provider: string,
-  model: string | null | undefined,
-  settings: RouterSettings,
-): QuotaThresholdViolation | null {
-  if (quota.status !== "available") return null;
-  const thresholds = resolveQuotaThresholds(provider, model, settings);
-  const kinds = (["weekly", "fiveHour"] as const).filter((kind) => {
-    const actual = quota.remaining[kind];
-    return actual !== null && actual <= thresholds[kind];
-  });
-  if (kinds.length === 0) return null;
-  const summary = formatQuotaViolation(kinds, thresholds);
-  return {
-    kinds,
-    thresholds,
-    summary,
-    reason: `${summary} (${formatWindowsSummary(quota)})`,
-  };
-}
-
-export function computePoolRemaining(
-  knownProviders: readonly string[],
-  usage: readonly NormalizedUsageProvider[],
-  settings: RouterSettings,
-  nowMs?: number,
-): Record<string, QuotaRemaining> {
-  const result: Record<string, QuotaRemaining> = {};
-  for (const pool of listQuotaPools(knownProviders, settings.quotaThresholdsByPool)) {
-    const quota = matchQuotaPool(pool.key, usage, nowMs);
-    result[pool.key] =
-      quota.status === "available" ? { ...quota.remaining } : { fiveHour: null, weekly: null };
-  }
-  return result;
-}
-
-export function buildEffectiveRows(
-  profiles: readonly RouterProfile[],
-  disabledProviders: ReadonlySet<string>,
-  usage: readonly NormalizedUsageProvider[],
-  settings: RouterSettings,
-  nowMs?: number,
-): EffectiveProfileRow[] {
-  const blockedSet = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
-  return resolveEffectiveRules(profiles, settings).map(({ profile, rule }) => {
-    const prov = profile.provider.toLowerCase();
-    const quota = matchQuotaWindows(prov, profile.model, usage, nowMs);
-    return {
-      profile,
-      rule,
-      providerDisabledInConfig: disabledProviders.has(prov),
-      providerBlocked: blockedSet.has(prov),
-      quotaStatus: quota.status,
-      remaining: { ...quota.remaining },
-      thresholds: resolveQuotaThresholds(prov, profile.model, settings),
-    };
-  });
-}
-
-function formatWindowsSummary(quota: QuotaEvaluation): string {
-  if (quota.windows.length === 0) return quota.status;
-  return quota.windows.map((w) => `${w.id}=${w.remainingPct}%`).join(", ");
 }
 
 interface EvaluatedCandidate {
@@ -488,65 +311,4 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   }
 
   return { role, picks, skipped, warnings };
-}
-
-export interface PlanRerouteInput {
-  profiles: readonly RouterProfile[];
-  disabledProviders?: ReadonlySet<string> | readonly string[];
-  usage: readonly NormalizedUsageProvider[];
-  settings: RouterSettings;
-  provider: string;
-  model: string | null | undefined;
-  /** True for mid-session handover (must leave the exhausted quota pool). */
-  requireOtherPool: boolean;
-  /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
-  requireModel?: boolean;
-  readOnly?: boolean;
-  /** "orchestrator" when the session being moved is the user's own chat. Default "primary". */
-  role?: "primary" | "orchestrator";
-  nowMs?: number;
-}
-
-export type ReroutePlan =
-  | { kind: "ok" }
-  | { kind: "no-target"; violation: QuotaThresholdViolation }
-  | { kind: "move"; target: RoutePick; violation: QuotaThresholdViolation };
-
-/** Pure reroute decision shared by `agent.create.before` auto-fallback and `agent.turn.after` handover. */
-export function planReroute(input: PlanRerouteInput): ReroutePlan {
-  const reqProvider = input.provider.toLowerCase();
-  const reqModel = input.model ?? null;
-  const quota = matchQuotaWindows(reqProvider, reqModel, input.usage, input.nowMs);
-  const violation = evaluateQuotaThreshold(quota, reqProvider, reqModel, input.settings);
-  if (!violation) return { kind: "ok" };
-
-  const decision = selectModels({
-    profiles: input.profiles,
-    disabledProviders: input.disabledProviders,
-    usage: input.usage,
-    settings: input.settings,
-    role: input.role ?? "primary",
-    // Every candidate: the conditions below may turn down any number of the first ones.
-    count: input.profiles.length,
-    callerProvider: input.provider,
-    callerModel: reqModel,
-    readOnly: input.readOnly,
-    nowMs: input.nowMs,
-  });
-
-  const currentPool = quotaPoolKey(reqProvider, reqModel);
-  const target = decision.picks.find((p) => {
-    if (p.emergencyFallback) return false;
-    if (input.requireModel && !p.model) return false;
-    // Never silently escalate a read-only (`plan`) session into a writable mode on automatic reroute.
-    if (input.readOnly && p.modeId !== "plan") return false;
-    if (input.requireOtherPool) {
-      return quotaPoolKey(p.provider, p.model) !== currentPool;
-    }
-    const sameTarget =
-      p.provider.toLowerCase() === reqProvider && (p.model ?? null) === reqModel;
-    return !sameTarget;
-  });
-
-  return target ? { kind: "move", target, violation } : { kind: "no-target", violation };
 }

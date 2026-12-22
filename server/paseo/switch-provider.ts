@@ -2,8 +2,8 @@
 // so the daemon is asked the way Paseo's own app asks it (approach from paseo-bots, MIT).
 
 import type { output } from "zod";
-import type { sendToStaffRpc } from "../shared/contracts.ts";
-import type { RouterProfile } from "../shared/route.ts";
+import type { sendToStaffRpc } from "../../shared/contracts.ts";
+import type { RouterProfile } from "../../shared/route.ts";
 import { withDaemon } from "./daemon-client.ts";
 
 type SendResult = output<typeof sendToStaffRpc.output>;

@@ -58,7 +58,7 @@ export const RouterSettingsSchema = z.object({
   unknownUsagePolicy: UnknownUsagePolicySchema.default("skip"),
   createGuardMode: GuardModeSchema.default("block-only"),
   midSessionSwitch: MidSessionSwitchSchema.default("handover"),
-  /** Model pickers show only the models of the agent profiles (server/picker-models.ts). */
+  /** Model pickers show only the models of the agent profiles (server/picker/). */
   profileModelsOnly: z.boolean().default(true),
   injectAgentTool: z.boolean().default(true),
   injectSystemPromptHint: z.boolean().default(true),

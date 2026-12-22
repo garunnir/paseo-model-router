@@ -4,7 +4,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type MonthRecord, MonthRecordSchema } from "../shared/staff/award.ts";
+import { type MonthRecord, MonthRecordSchema } from "../../shared/staff/award.ts";
 
 export const GAME_REPO = "Z:\\Work\\Project\\Project_Pictureless";
 const MONTHS_DIR = path.join(GAME_REPO, "Logs", "model-eval", "months");
