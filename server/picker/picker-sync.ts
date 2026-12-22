@@ -30,7 +30,7 @@ export function startPickerSync(
 
   const run = async () => {
     const on = await wanted();
-    if (on === null) return;
+    if (on === null || stopped) return;
     const models = read();
     if (!models) throw new Error("config.json is not readable");
     const next = on ? models : null;

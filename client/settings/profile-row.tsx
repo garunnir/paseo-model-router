@@ -1,10 +1,10 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Platform, Pressable, Text, View } from "react-native";
-import { isUsable } from "../../shared/eligibility.ts";
+import { isUsable } from "../../shared/verdict.ts";
 import type { ProfileRole } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaWindowKind } from "../../shared/usage.ts";
-import { KIND_LABEL, ROLE_LABEL, ROLES } from "../labels.ts";
+import { KIND_LABEL, ROLE_LABEL, ROLES, VERDICT_TEXT } from "../labels.ts";
 import { DraggableRow } from "./drag-reorder.tsx";
 import { CARD_PADDING, FONT_BASE, FONT_SMALL, mutedText, remainingColor } from "./form-style.ts";
 import type { PriorityOrder } from "./use-priority-order.ts";
@@ -17,14 +17,6 @@ function toggleRole(roles: readonly ProfileRole[], role: ProfileRole): ProfileRo
   return next.length > 0 ? next : [role];
 }
 
-/** Shown instead of the quota when the profile cannot be routed at all. */
-function blockedTextOf(row: EffectiveProfileRow): string | null {
-  if (row.providerBlocked) return "차단된 프로바이더";
-  if (row.providerDisabledInConfig) return "Paseo에서 비활성";
-  if (row.quotaStatus !== "available") return "사용량 미확인";
-  return null;
-}
-
 export function ProfileRow({ row, index, order, saving, theme }: {
   row: EffectiveProfileRow;
   index: number;
@@ -34,7 +26,9 @@ export function ProfileRow({ row, index, order, saving, theme }: {
 }) {
   const { dragged, y } = order.offsetOf(index);
   const routable = isUsable(row);
-  const blockedText = blockedTextOf(row);
+  // A profile switched off still shows its quota: that is what the user weighs before switching it on.
+  const hasQuota = QUOTA_WINDOW_KINDS.some((kind) => row.remaining[kind] !== null);
+  const blockedText = row.verdict === "off" && hasQuota ? undefined : VERDICT_TEXT[row.verdict];
   return (
     <View
       onLayout={(e) => order.measure(row.profile.id, e.nativeEvent.layout.height)}
@@ -159,7 +153,7 @@ export function ProfileRow({ row, index, order, saving, theme }: {
         })}
         <View style={{ flex: 1 }} />
         {blockedText ? (
-          <Text style={{ ...mutedText(theme), color: row.providerBlocked ? theme.colors.statusDanger : theme.colors.foregroundMuted }}>
+          <Text style={{ ...mutedText(theme), color: row.verdict === "provider-blocked" ? theme.colors.statusDanger : theme.colors.foregroundMuted }}>
             {blockedText}
           </Text>
         ) : (

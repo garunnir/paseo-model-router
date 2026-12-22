@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { profileFor } from "../../shared/eligibility.ts";
+import { profileFor } from "../../shared/verdict.ts";
 import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { applyThroughComposer } from "../../shared/staff/apply-profile.ts";
@@ -9,7 +9,7 @@ import { RosterSchema } from "../../shared/staff/roster.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
-import { buildEffectiveRows } from "../routing/profile-rows.ts";
+import { evaluateProfiles } from "../routing/profile-rows.ts";
 import { selectStaff } from "./select-staff.ts";
 import { staffPrompt } from "./staff-prompt.ts";
 
@@ -107,7 +107,7 @@ describe("staff", () => {
     });
     const pick = (key: string, stayOn: string | null, agy: number, claude = 50, off: string[] = []) =>
       profileFor(
-        buildEffectiveRows(PROFILES, new Set(), [usage("claude", claude), usage("antigravity", agy)], {
+        evaluateProfiles(PROFILES, new Set(), [usage("claude", claude), usage("antigravity", agy)], {
           ...settings,
           entries: settings.entries.map((entry) => (off.includes(entry.profileId) ? { ...entry, enabled: false } : entry)),
         })

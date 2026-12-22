@@ -29,15 +29,16 @@ export function addChatMove(
     handingOver.add(agent.id);
     try {
       // Fail closed: do not move chats if settings failed to load.
-      const settings = await policy.readReady();
+      const settings = await policy.read();
       if (!settings || settings.midSessionSwitch !== "handover") return;
 
       const ref = paseo.agents.ref(agent.id);
-      const snapshot = await ref.refresh().catch(() => null);
-      const live = snapshot?.agent;
-      if (!live) return;
-      if (live.labels?.[QUEUE_WORKER_LABEL]) return;
-      if (live.status === "running" || live.activeTurn || live.archivedAt) return;
+      const readIdle = async () => {
+        const live = (await ref.refresh().catch(() => null))?.agent;
+        return live && live.status !== "running" && !live.activeTurn && !live.archivedAt ? live : null;
+      };
+      const live = await readIdle();
+      if (!live || live.labels?.[QUEUE_WORKER_LABEL]) return;
       const model = live.model ?? null;
 
       const isReadOnly = live.currentModeId === "plan";
@@ -91,6 +92,10 @@ export function addChatMove(
         }
         return;
       }
+
+      // Reading the usage can take seconds: the user may have gone on or picked another model by now.
+      const still = await readIdle();
+      if (!still || (still.model ?? null) !== model) return;
 
       const { target } = plan;
       const toLabel = `${target.name} (${target.provider}/${target.model})`;

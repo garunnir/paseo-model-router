@@ -4,7 +4,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
-import type { Roster } from "../../shared/staff/roster.ts";
+import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
@@ -55,10 +55,11 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
     }),
     async execute(input, context) {
       // Fail closed: the defaults know neither the OFF switches nor which profile is orchestrator only.
-      const [settings, staff] = await Promise.all([policy.readReady(), roster.readOrDefault()]);
+      const [settings, savedRoster] = await Promise.all([policy.read(), roster.read()]);
       if (!settings) {
         return { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
       }
+      const staff = savedRoster ?? EMPTY_ROSTER;
       const [state, callerRefetch] = await Promise.all([
         fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
         context.paseo.agents

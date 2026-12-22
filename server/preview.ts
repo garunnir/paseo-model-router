@@ -5,7 +5,7 @@ import type { RouterSettings } from "../shared/policy.ts";
 import type { PreviewSnapshot } from "../shared/route.ts";
 import { fetchDaemonState } from "./paseo/daemon-state.ts";
 import type { SettingsCache } from "./paseo/settings-cache.ts";
-import { buildEffectiveRows } from "./routing/profile-rows.ts";
+import { evaluateProfiles } from "./routing/profile-rows.ts";
 import { computePoolRemaining } from "./routing/quota-floors.ts";
 import { selectModels } from "./routing/select-models.ts";
 
@@ -14,7 +14,8 @@ export async function previewRoute(
   paseo: PaseoApi,
   refresh: boolean,
 ): Promise<PreviewSnapshot> {
-  const settings = await policy.readOrDefault();
+  const settings = await policy.read();
+  if (!settings) throw new Error("라우터 설정을 읽지 못했습니다.");
   const state = await fetchDaemonState(paseo, refresh);
   const nowMs = Date.now();
   const common = {
@@ -29,19 +30,10 @@ export async function previewRoute(
     fetchedAt: new Date(nowMs).toISOString(),
     knownProviders: state.knownProviders,
     disabledProviders: Array.from(state.disabledProviders).sort(),
-    effectiveRows: buildEffectiveRows(
-      state.profiles,
-      state.disabledProviders,
-      state.usage,
-      settings,
-      nowMs,
+    effectiveRows: evaluateProfiles(state.profiles, state.disabledProviders, state.usage, settings, nowMs).map(
+      ({ quota: _quota, floorReason: _reason, ...row }) => row,
     ),
-    poolRemaining: computePoolRemaining(
-      state.knownProviders,
-      state.usage,
-      settings,
-      nowMs,
-    ),
+    poolRemaining: computePoolRemaining(state.knownProviders, state.usage, settings, nowMs),
     decisions: {
       primary: selectModels({ ...common, role: "primary", count: 1 }),
       light: selectModels({ ...common, role: "light", count: 1 }),

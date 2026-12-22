@@ -1,0 +1,34 @@
+# Model Router
+
+Paseo plugin that decides which agent profile gets work. What it does for the user: `OVERVIEW.md` (keep file paths out of it).
+
+## Where things are
+
+Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` apart; both may import `shared/`, never each other.
+
+- `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, every RPC (`contracts.ts`); `staff/` = who an employee is
+- `server/routing/`: the core, pure functions. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
+- `server/usage/`: Paseo's usage reports to "% left per pool"
+- `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the `pick_model` tool
+- `server/paseo/`: everything that talks to Paseo or reads its files
+- `server/picker/`, `server/staff/`: models shown in Paseo's pickers; naming an employee, monthly counts
+- `client/settings/`, `client/staff/`: the two screens and the staff button; `client/web/`: Paseo's own page by its test IDs, nothing else touches the DOM
+
+Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing/` answers -> the hook acts.
+
+## Two rules the code relies on
+
+1. Whether a profile may work is decided once, in `evaluateProfiles`. Read `row.verdict`; do not test the switch, the block list or the floor again.
+2. An unreadable policy is `null`, never the defaults: those block Codex and know nothing of what the user switched off. Say what happens then at each read. Only `open-session.ts` uses them, for what to inject.
+
+## Used from outside: do not move or rename
+
+- `server/cli.ts` and its JSON output: the session queue in Project_Pictureless runs it from this folder
+- `rules/<model id>.md` and `server/interactive-prompt.ts`: named in the standing Paseo prompt
+- tool `pick_model` and its input; settings ids `policy`, `roster`; RPC names; metadata keys `model-router.*`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
+
+## Working here
+
+- `Z:\Work\Project\paseo-model-router` is live. The daemon loads it on `paseo plugin reload model-router`, but the queue runs `server/cli.ts` straight from disk: do larger work in a git worktree. A reload reopens every open chat before its next prompt.
+- Check: `npm test` and `npm run typecheck`. Client tests cover pure functions only; look at the screens in Paseo.
+- Topic branch, then `merge: <topic> - <result>`.

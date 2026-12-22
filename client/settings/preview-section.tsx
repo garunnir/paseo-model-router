@@ -36,7 +36,11 @@ function clockText(iso: string): string {
 }
 
 /** What each seat would get right now. */
-export function PreviewSection({ theme, preview, refreshing, onRefresh }: PolicyForm & { refreshing: boolean; onRefresh(): void }) {
+export function PreviewSection({ theme, preview, failed, refreshing, onRefresh }: PolicyForm & {
+  failed: boolean;
+  refreshing: boolean;
+  onRefresh(): void;
+}) {
   return (
     <SettingsSection
       title="지금 선택되는 모델"
@@ -73,7 +77,7 @@ export function PreviewSection({ theme, preview, refreshing, onRefresh }: Policy
                   flexShrink: 1,
                 }}
               >
-                {decision ? formatDecisionLine(decision) : "불러오는 중…"}
+                {decision ? formatDecisionLine(decision) : failed ? "불러오지 못했습니다" : "불러오는 중…"}
               </Text>
             </SettingsRow>
           );

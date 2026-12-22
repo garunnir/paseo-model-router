@@ -3,7 +3,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginComposer } from "@getpaseo/plugin/client";
 import { Pressable, Text, View } from "react-native";
-import { isAtFloor, isUsable, profileFor } from "../../shared/eligibility.ts";
+import { isUsable, profileFor } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { staffCard, type StaffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
@@ -22,7 +22,8 @@ export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
   const preview = useProfileRows();
   const rows = preview.data?.effectiveRows ?? [];
   const runningKey = staffKey(agent.model);
-  if (!preview.data) {
+  // A failed refresh keeps the old rows, but what they allow may no longer hold.
+  if (!preview.data || preview.isError) {
     return (
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
         {preview.isError ? "직원 프로필을 불러오지 못했습니다." : "불러오는 중…"}
@@ -112,7 +113,7 @@ function Candidate({ card, rows, stayOn, active, activeProvider, theme, onPick }
             {row.profile.provider === activeProvider ? "✓ " : ""}
             {row.profile.provider}
           </Text>
-          <Text style={{ fontSize: 12, color: isAtFloor(row) ? theme.colors.statusDanger : theme.colors.foreground }}>
+          <Text style={{ fontSize: 12, color: row.verdict === "at-floor" ? theme.colors.statusDanger : theme.colors.foreground }}>
             {quotaText(row)}
           </Text>
         </Pressable>

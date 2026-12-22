@@ -11,7 +11,12 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
     if (request.config.internal === true) return;
     if (request.metadata?.["model-router.bypass"] === true) return;
 
-    const settings = await policy.readOrDefault();
+    const settings = await policy.read();
+    if (!settings) {
+      // Refusing would stop every new chat, and nobody knows which providers the user blocked.
+      console.error("[model-router] policy unreadable: this agent is created unchecked.");
+      return;
+    }
     const reqProvider = request.config.provider.toLowerCase();
     const blocked = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
 

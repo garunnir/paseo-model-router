@@ -8,9 +8,7 @@ import {
   sendToStaffRpc,
   staffRecordRpc,
 } from "./shared/contracts.ts";
-import { isUsable } from "./shared/eligibility.ts";
-import { DEFAULT_ROUTER_SETTINGS } from "./shared/policy.ts";
-import { EMPTY_ROSTER } from "./shared/staff/roster.ts";
+import { isUsable } from "./shared/verdict.ts";
 import { startBackgroundJobs } from "./server/background-jobs.ts";
 import { addCreateGuard } from "./server/hooks/create-guard.ts";
 import { withDisallowedTools } from "./server/hooks/disallowed-tools.ts";
@@ -23,26 +21,27 @@ import { createSettingsCache } from "./server/paseo/settings-cache.ts";
 import { sendWithProfile } from "./server/paseo/switch-provider.ts";
 import { startPickerSync } from "./server/picker/picker-sync.ts";
 import { previewRoute } from "./server/preview.ts";
-import { buildEffectiveRows } from "./server/routing/profile-rows.ts";
+import { evaluateProfiles } from "./server/routing/profile-rows.ts";
 import { readMonths } from "./server/staff/month-record.ts";
 
 export default function contribute(server: PluginServerContext) {
   const policyStore = server.registerSettings(routerSettings);
-  const policy = createSettingsCache(policyStore, DEFAULT_ROUTER_SETTINGS);
-  const roster = createSettingsCache(server.registerSettings(rosterSettings), EMPTY_ROSTER);
+  const policy = createSettingsCache(policyStore);
+  const roster = createSettingsCache(server.registerSettings(rosterSettings));
 
   server.handle(previewRouteRpc, (input, { paseo }) => previewRoute(policy, paseo, Boolean(input.refresh)));
   server.handle(sendToStaffRpc, async ({ agentId, profileId, text, messageId }, { paseo }) => {
-    const settings = await policy.readOrDefault();
+    const settings = await policy.read();
+    if (!settings) throw new Error("라우터 설정을 읽지 못해 보내지 않았습니다.");
     const { profiles, disabledProviders, usage } = await fetchDaemonState(paseo);
-    const row = buildEffectiveRows(profiles, disabledProviders, usage, settings).find((r) => r.profile.id === profileId);
+    const row = evaluateProfiles(profiles, disabledProviders, usage, settings).find((r) => r.profile.id === profileId);
     if (!row || !isUsable(row)) throw new Error("이 프로필은 지금 쓸 수 없습니다.");
     return sendWithProfile({ agentId, profile: row.profile, text, messageId });
   });
 
   server.handle(staffRecordRpc, () => readMonths());
 
-  const pickerSync = startPickerSync(async () => (await policy.readReady())?.profileModelsOnly ?? null);
+  const pickerSync = startPickerSync(async () => (await policy.read())?.profileModelsOnly ?? null);
   const configListeners = new Set<() => void>([pickerSync.changed]);
   const stopConfigWatch = watchConfig(() => configListeners.forEach((listener) => listener()));
   server.handle(configWrittenSubscription, (_input, { push, signal }) => {

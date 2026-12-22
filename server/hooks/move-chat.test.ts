@@ -12,7 +12,7 @@ const usage = (providerId: string, id: string, remainingPct: number) => ({
 });
 
 /** A chat on Claude at its floor, with room left on Gemini. */
-function start(send: (input: any) => Promise<any>) {
+function start(send: (input: any) => Promise<any>, reads: object[] = []) {
   let turnAfter: any;
   const notes: { title: string; body: string }[] = [];
   const server = {
@@ -25,11 +25,11 @@ function start(send: (input: any) => Promise<any>) {
       listAvailable: async () => null,
       listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80)] }),
     },
-    agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6" } }) }) },
+    agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }) },
   };
   // No refresh through the paseo binary in a test.
   process.env.PASEO_BIN = "no-paseo-here";
-  addChatMove(server as any, { readReady: async () => DEFAULT_ROUTER_SETTINGS } as any, send);
+  addChatMove(server as any, { read: async () => DEFAULT_ROUTER_SETTINGS } as any, send);
   const agent = { id: "a", provider: "claude", workspaceId: "w" };
   return { notes, turnEnds: () => turnAfter({ agent, outcome: { kind: "completed" } }, { paseo }) as Promise<void> };
 }
@@ -54,6 +54,14 @@ describe("moving a chat", () => {
     });
     await Promise.all([chat.turnEnds(), chat.turnEnds()]);
     assert.equal(sends, 1);
+  });
+  it("leaves the chat alone when the user went on or picked another model meanwhile", async () => {
+    for (const meanwhile of [{ status: "running" }, { model: "claude-sonnet-5-6" }]) {
+      let sends = 0;
+      const chat = start(async () => ((sends += 1), { status: "sent" }), [{}, meanwhile]);
+      await chat.turnEnds();
+      assert.deepEqual([sends, chat.notes], [0, []]);
+    }
   });
   it("a refused move is not reported as done", async (t) => {
     const error = t.mock.method(console, "error", () => {});
