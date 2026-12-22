@@ -25,12 +25,13 @@ export function addChatMove(
     if (agent.background || agent.parentAgentId || !agent.workspaceId) return;
     if (handingOver.has(agent.id)) return;
 
-    // Fail closed: do not move chats if settings failed to load.
-    const settings = await policy.readReady();
-    if (!settings || settings.midSessionSwitch !== "handover") return;
-
+    // Claimed before the first wait, or a second turn end could slip in.
     handingOver.add(agent.id);
     try {
+      // Fail closed: do not move chats if settings failed to load.
+      const settings = await policy.readReady();
+      if (!settings || settings.midSessionSwitch !== "handover") return;
+
       const ref = paseo.agents.ref(agent.id);
       const snapshot = await ref.refresh().catch(() => null);
       const live = snapshot?.agent;
