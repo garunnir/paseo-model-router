@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, type NormalizedUsageProvider, type RouterProfile } from "../shared/types.ts";
-import { findStaff, profileFor, RosterSchema, staffCard, staffKey, staffKeyOfLabel, staffKeys } from "../shared/staff.ts";
+import { applyThroughComposer, findStaff, profileFor, RosterSchema, staffCard, staffKey, staffKeyOfLabel, staffKeys } from "../shared/staff.ts";
 import { buildEffectiveRows } from "./router.ts";
 import { selectStaff, staffPrompt } from "./staff.ts";
 
@@ -89,6 +89,20 @@ describe("staff", () => {
     assert.equal(pick("claude-opus", "claude", 50), "opus");
     assert.equal(pick("claude-opus", "antigravity", 1), "opus");
     assert.equal(pick("claude-fable", null, 50), "fable");
+  });
+  it("applies a whole profile; a composer already on the provider is not asked to change it", async () => {
+    const calls: string[] = [];
+    const call = (name: string) => async (value: unknown) => void calls.push(`${name} ${JSON.stringify(value)}`);
+    const composer = {
+      agent: { provider: "claude" },
+      setProvider: call("provider"), setModel: call("model"), setMode: call("mode"),
+      setThinking: call("thinking"), setOptions: call("options"),
+    };
+    const full = { ...profile("p", "claude", "claude-opus-5-6"), modeId: "bypass", thinkingOptionId: "high", options: { fast: true } };
+    await applyThroughComposer(composer, full);
+    assert.deepEqual(calls.splice(0), ['model "claude-opus-5-6"', 'mode "bypass"', 'thinking "high"', 'options {"fast":true}']);
+    await applyThroughComposer(composer, profile("p", "opencode", "gemini-4-neon"));
+    assert.deepEqual(calls, ['provider "opencode"', 'model "gemini-4-neon"']);
   });
   it("the prompt lists nicknames only once there are some", () => {
     assert.equal(staffPrompt(RosterSchema.parse({})), null);
