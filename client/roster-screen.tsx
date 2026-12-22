@@ -7,7 +7,7 @@ import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type EffectiveProfileRow, type ProfileRole, rosterSettings } from "../shared/settings.ts";
 import { type MonthRecord, monthLabel, scoreLine, winnerOf } from "../shared/award.ts";
-import { type StaffCard, staffCard, staffKey, staffKeys, StaffMemberSchema, type StaffMember } from "../shared/staff.ts";
+import { isUsable, type StaffCard, staffCard, staffKey, staffKeys, StaffMemberSchema, type StaffMember } from "../shared/staff.ts";
 import { Portrait } from "./portrait.tsx";
 import { QuotaLines, useMonthRecords, useProfileRows } from "./staff-data.tsx";
 import { canPickPicture, pickPortrait } from "./web.ts";
@@ -162,7 +162,7 @@ function StaffCardView({ card, theme, compact, months, award, rows, work, onUpda
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
-  const roles = [...new Set(rows.filter((row) => row.rule.enabled && !row.providerBlocked).flatMap((row) => row.rule.roles))];
+  const roles = [...new Set(rows.filter(isUsable).flatMap((row) => row.rule.roles))];
 
   const upload = async () => {
     setUploading(true);

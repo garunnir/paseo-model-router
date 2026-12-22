@@ -59,6 +59,7 @@ const KIND_SHORT = { fiveHour: "5시간", weekly: "주간" } as const;
 export function quotaText(row: EffectiveProfileRow): string {
   if (row.providerBlocked) return "차단됨";
   if (row.providerDisabledInConfig) return "Paseo에서 꺼짐";
+  if (!row.rule.enabled) return "라우터에서 꺼짐";
   const parts = QUOTA_WINDOW_KINDS.filter((kind) => row.remaining[kind] !== null).map(
     (kind) => `${KIND_SHORT[kind]} ${row.remaining[kind]}%`,
   );
