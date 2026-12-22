@@ -1,0 +1,58 @@
+// Moves a running chat to another profile together with its next message, across providers too. The plugin API cannot do this,
+// so the daemon is asked the way Paseo's own app asks it (approach from paseo-bots, MIT).
+
+import type { output } from "zod";
+import type { sendToStaffRpc } from "../../shared/contracts.ts";
+import type { RouterProfile } from "../../shared/route.ts";
+import { withDaemon } from "./daemon-client.ts";
+
+type SendResult = output<typeof sendToStaffRpc.output>;
+
+/**
+ * Switches directly first: only then does the daemon report a provider that cannot start. It refuses that while a turn
+ * runs; the message then waits in the daemon's queue (`queued`) and the turn is left to finish.
+ */
+export async function sendWithProfile({ agentId, profile, text, messageId }: {
+  agentId: string;
+  profile: Omit<RouterProfile, "id" | "name">;
+  text: string;
+  messageId: string;
+}): Promise<SendResult> {
+  return withDaemon("model-router-switch", async (daemon) => {
+    type SwitchInput = Parameters<typeof daemon.switchAgentProvider>[1];
+    const request: SwitchInput = {
+      provider: profile.provider,
+      model: profile.model,
+      modeId: profile.modeId,
+      thinkingOptionId: profile.thinkingOptionId,
+      providerOptions: profile.options ?? {},
+      text,
+      messageId,
+    };
+    const attempt = async (input: SwitchInput, done: "sent" | "queued"): Promise<SendResult> => {
+      try {
+        await daemon.switchAgentProvider(agentId, input);
+        return { status: done };
+      } catch (err) {
+        // The client throws this error only for the daemon's own refusal; anything else may still have arrived.
+        if (!(err instanceof Error) || err.name !== "AgentProviderSwitchError") throw err;
+        return { status: "refused", error: err.message };
+      }
+    };
+    const direct = await attempt(request, "sent");
+    if (direct.status !== "refused") return direct;
+    // Read from the refusal itself: the daemon returns no agent record for chats outside a project.
+    // It also remembers the refusal under the message's ID, so what follows needs another one.
+    if (direct.error?.includes("is already using provider")) {
+      await daemon.applyAgentConfig(agentId, {
+        ...(profile.model ? { modelId: profile.model } : {}),
+        ...(profile.modeId ? { modeId: profile.modeId } : {}),
+        ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
+      });
+      await daemon.sendAgentMessage(agentId, text, { messageId: `${messageId}-same` });
+      return { status: "sent" };
+    }
+    if (!direct.error?.endsWith("is running")) return direct;
+    return await attempt({ ...request, messageId: `${messageId}-queued`, activeTurnBehavior: "queue" }, "queued");
+  });
+}

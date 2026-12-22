@@ -1,0 +1,113 @@
+// The `pick_model` tool: reads the state, asks the routing core, words the answer.
+
+import { defineAgentTool } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import { DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
+import { findStaff } from "../../shared/staff/find-staff.ts";
+import type { Roster } from "../../shared/staff/roster.ts";
+import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
+import { fetchDaemonState } from "../paseo/daemon-state.ts";
+import type { SettingsCache } from "../paseo/settings-cache.ts";
+import { selectModels } from "../routing/select-models.ts";
+import { selectStaff } from "../staff/select-staff.ts";
+
+export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>) {
+  return defineAgentTool({
+    name: "pick_model",
+    title: "Pick model",
+    description:
+      "Select the best available Paseo agent profile (provider, model, modeId, thinkingOptionId) according to Model Router priority, blocked-provider rules, and live quota windows (including Antigravity 3p vs gemini split). Always call this before spawning subagents, advisors, arena candidates, handovers, or schedules.",
+    input: z.object({
+      role: DelegateRoleSchema.default("primary").describe(
+        "primary = main coding/planning; light = faster/lighter tasks; advisor = second opinion preferring a different model family; diverse = distinct models for arena/committee.",
+      ),
+      count: z
+        .number()
+        .int()
+        .min(1)
+        .max(5)
+        .default(1)
+        .describe("Number of distinct model picks to return (use >1 for arena/committee)."),
+      excludeProviders: z
+        .array(z.string())
+        .optional()
+        .describe("Optional provider IDs to exclude for this call."),
+      excludeModels: z
+        .array(z.string())
+        .optional()
+        .describe("Optional model IDs or provider/model pairs to exclude for this call."),
+      staff: z
+        .string()
+        .optional()
+        .describe(
+          "Only when the user assigned the work to an employee by nickname or model name: restricts the pick to that model version ('Opus 5.5'; 'Opus' alone = its newest version). An unknown name returns the current staff list.",
+        ),
+      refreshUsage: z
+        .boolean()
+        .optional()
+        .describe("Set true to force-refresh manual usage sources (e.g. Antigravity) before choosing."),
+      readOnly: z
+        .boolean()
+        .optional()
+        .describe(
+          "Set true for read-only auditors/reviewers: forces modeId='plan' on Claude and emits a STRICTLY READ-ONLY + git status guard warning on non-Claude providers.",
+        ),
+    }),
+    async execute(input, context) {
+      // Fail closed: the defaults know neither the OFF switches nor which profile is orchestrator only.
+      const [settings, staff] = await Promise.all([policy.readReady(), roster.readOrDefault()]);
+      if (!settings) {
+        return { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
+      }
+      const [state, callerRefetch] = await Promise.all([
+        fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
+        context.paseo.agents
+          .ref(context.agent.id)
+          .refresh()
+          .catch(() => null),
+      ]);
+      const callerModel = callerRefetch?.agent.model ?? null;
+      const cards = staffKeys(staff, state.profiles.map((p) => p.model)).map((key) => staffCard(staff, key));
+      const member = input.staff ? findStaff(cards, input.staff) : null;
+      if (input.staff && !member) {
+        const names = cards.map((c) => (c.nickname ? `${c.nickname} (${c.modelLabel})` : c.modelLabel)).join(", ");
+        return { text: `No single employee matches '${input.staff}'. Staff: ${names}.`, isError: true };
+      }
+      const request = {
+        profiles: state.profiles,
+        settings,
+        disabledProviders: state.disabledProviders,
+        usage: state.usage,
+        role: input.role,
+        count: input.count,
+        callerProvider: context.agent.provider,
+        callerModel,
+        excludeProviders: input.excludeProviders,
+        excludeModels: input.excludeModels,
+        readOnly: Boolean(input.readOnly),
+      };
+      const decision = member ? selectStaff(request, member.key) : selectModels(request);
+
+      const summary =
+        decision.picks.length > 0
+          ? decision.picks
+              .map(
+                (p, i) =>
+                  `${i + 1}. ${p.name} (${p.provider}/${p.model ?? "default"}, mode=${p.modeId ?? "default"}, thinking=${p.thinkingOptionId ?? "default"}) — ${p.reason}`,
+              )
+              .join("\n")
+          : member
+            ? `${member.name} (${member.modelLabel}) is not available: ${decision.skipped.map((s) => `${s.name}: ${s.reason}`).join("; ") || "no agent profile runs this model"}. Ask the user before giving the work to someone else.`
+            : "No eligible models available under current Model Router policy.";
+
+      const warningBlock =
+        decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
+
+      return {
+        text: `${summary}${warningBlock}`,
+        structuredContent: decision,
+        isError: decision.picks.length === 0,
+      };
+    },
+  });
+}

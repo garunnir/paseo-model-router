@@ -1,0 +1,70 @@
+// Whether a session has to leave its model, and for which one.
+
+import type { RouterSettings } from "../../shared/policy.ts";
+import { quotaPoolKey } from "../../shared/quota-pools.ts";
+import type { RoutePick, RouterProfile } from "../../shared/route.ts";
+import type { NormalizedUsageProvider } from "../../shared/usage.ts";
+import { matchQuotaWindows } from "../usage/remaining.ts";
+import { evaluateQuotaThreshold, type QuotaThresholdViolation } from "./quota-floors.ts";
+import { selectModels } from "./select-models.ts";
+
+export interface PlanRerouteInput {
+  profiles: readonly RouterProfile[];
+  disabledProviders?: ReadonlySet<string> | readonly string[];
+  usage: readonly NormalizedUsageProvider[];
+  settings: RouterSettings;
+  provider: string;
+  model: string | null | undefined;
+  /** True for mid-session handover (must leave the exhausted quota pool). */
+  requireOtherPool: boolean;
+  /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
+  requireModel?: boolean;
+  readOnly?: boolean;
+  /** "orchestrator" when the session being moved is the user's own chat. Default "primary". */
+  role?: "primary" | "orchestrator";
+  nowMs?: number;
+}
+
+export type ReroutePlan =
+  | { kind: "ok" }
+  | { kind: "no-target"; violation: QuotaThresholdViolation }
+  | { kind: "move"; target: RoutePick; violation: QuotaThresholdViolation };
+
+/** Pure reroute decision shared by `agent.create.before` auto-fallback and `agent.turn.after` handover. */
+export function planReroute(input: PlanRerouteInput): ReroutePlan {
+  const reqProvider = input.provider.toLowerCase();
+  const reqModel = input.model ?? null;
+  const quota = matchQuotaWindows(reqProvider, reqModel, input.usage, input.nowMs);
+  const violation = evaluateQuotaThreshold(quota, reqProvider, reqModel, input.settings);
+  if (!violation) return { kind: "ok" };
+
+  const decision = selectModels({
+    profiles: input.profiles,
+    disabledProviders: input.disabledProviders,
+    usage: input.usage,
+    settings: input.settings,
+    role: input.role ?? "primary",
+    // Every candidate: the conditions below may turn down any number of the first ones.
+    count: input.profiles.length,
+    callerProvider: input.provider,
+    callerModel: reqModel,
+    readOnly: input.readOnly,
+    nowMs: input.nowMs,
+  });
+
+  const currentPool = quotaPoolKey(reqProvider, reqModel);
+  const target = decision.picks.find((p) => {
+    if (p.emergencyFallback) return false;
+    if (input.requireModel && !p.model) return false;
+    // Never silently escalate a read-only (`plan`) session into a writable mode on automatic reroute.
+    if (input.readOnly && p.modeId !== "plan") return false;
+    if (input.requireOtherPool) {
+      return quotaPoolKey(p.provider, p.model) !== currentPool;
+    }
+    const sameTarget =
+      p.provider.toLowerCase() === reqProvider && (p.model ?? null) === reqModel;
+    return !sameTarget;
+  });
+
+  return target ? { kind: "move", target, violation } : { kind: "no-target", violation };
+}

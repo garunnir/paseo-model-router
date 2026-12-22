@@ -1,0 +1,105 @@
+// A quota pool is what runs out together: one per provider, but Antigravity has two.
+
+import type { NormalizedUsageWindow } from "./usage.ts";
+
+/** Listed even when Paseo reports nothing about them. */
+export const BUILTIN_PROVIDERS: readonly string[] = ["antigravity", "claude", "codex", "opencode"];
+
+export interface QuotaPoolDescriptor {
+  key: string;
+  provider: string;
+  label: string;
+}
+
+export function quotaPoolKey(provider: string, model?: string | null): string {
+  const prov = provider.toLowerCase();
+  if (prov === "antigravity") {
+    return /gemini/i.test(model ?? "") ? "antigravity:gemini" : "antigravity:3p";
+  }
+  return prov;
+}
+
+export function listQuotaPools(
+  knownProviders: readonly string[],
+  configuredPools?: Readonly<Record<string, unknown>>,
+): QuotaPoolDescriptor[] {
+  const pools: QuotaPoolDescriptor[] = [];
+  const seen = new Set<string>();
+
+  for (const rawProv of knownProviders) {
+    const prov = rawProv.toLowerCase();
+    if (prov === "antigravity") {
+      if (!seen.has("antigravity:3p")) {
+        seen.add("antigravity:3p");
+        pools.push({
+          key: "antigravity:3p",
+          provider: "antigravity",
+          label: "antigravity (Claude · GPT)",
+        });
+      }
+      if (!seen.has("antigravity:gemini")) {
+        seen.add("antigravity:gemini");
+        pools.push({
+          key: "antigravity:gemini",
+          provider: "antigravity",
+          label: "antigravity (Gemini)",
+        });
+      }
+    } else if (!seen.has(prov)) {
+      seen.add(prov);
+      pools.push({ key: prov, provider: rawProv, label: rawProv });
+    }
+  }
+
+  for (const key of Object.keys(configuredPools ?? {})) {
+    const normalized = key.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    const provider = normalized.split(":")[0] || normalized;
+    pools.push({ key: normalized, provider, label: normalized });
+  }
+
+  return pools;
+}
+
+/** The windows that limit this pool, for one model where the provider also limits models apart. */
+export function selectWindowsForPool(
+  poolKey: string,
+  windows: readonly NormalizedUsageWindow[],
+  model?: string | null,
+): NormalizedUsageWindow[] {
+  const pool = poolKey.toLowerCase();
+
+  if (pool === "antigravity:gemini") {
+    return windows.filter((w) => {
+      const id = w.id.toLowerCase();
+      const label = w.label.toLowerCase();
+      return id.startsWith("gemini-") || id === "gemini" || label.includes("gemini");
+    });
+  }
+
+  if (pool === "antigravity:3p") {
+    return windows.filter((w) => {
+      const id = w.id.toLowerCase();
+      const label = w.label.toLowerCase();
+      return (
+        id.startsWith("3p-") ||
+        id === "3p" ||
+        label.includes("claude") ||
+        label.includes("gpt")
+      );
+    });
+  }
+
+  if (pool === "claude") {
+    const mod = (model ?? "").toLowerCase();
+    const allowedIds = new Set<string>(["five_hour", "weekly"]);
+    if (/fable/.test(mod)) allowedIds.add("weekly_model_fable");
+    if (/sonnet/.test(mod)) allowedIds.add("weekly_model_sonnet");
+    if (/opus/.test(mod)) allowedIds.add("weekly_model_opus");
+    const matched = windows.filter((w) => allowedIds.has(w.id.toLowerCase()));
+    return matched.length > 0 ? matched : [...windows];
+  }
+
+  return [...windows];
+}

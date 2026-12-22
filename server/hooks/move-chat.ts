@@ -1,0 +1,118 @@
+// Mid-session move: after a turn, an interactive root agent whose quota pool is at or below its floor goes on in another
+// pool, in the same chat. Paseo gives the new provider the chat's history.
+
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { RouterSettings } from "../../shared/policy.ts";
+import { QUEUE_WORKER_LABEL } from "../interactive-prompt.ts";
+import { fetchDaemonState } from "../paseo/daemon-state.ts";
+import type { SettingsCache } from "../paseo/settings-cache.ts";
+import { sendWithProfile } from "../paseo/switch-provider.ts";
+import { planReroute } from "../routing/reroute.ts";
+
+const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
+
+export function addChatMove(
+  server: PluginServerContext,
+  policy: SettingsCache<RouterSettings>,
+  send: typeof sendWithProfile = sendWithProfile,
+): () => void {
+  const handingOver = new Set<string>();
+  const noTargetNotified = new Set<string>();
+  let lastUsageRefreshMs = 0;
+
+  return server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
+    if (outcome.kind === "canceled") return;
+    if (agent.background || agent.parentAgentId || !agent.workspaceId) return;
+    if (handingOver.has(agent.id)) return;
+
+    // Claimed before the first wait, or a second turn end could slip in.
+    handingOver.add(agent.id);
+    try {
+      // Fail closed: do not move chats if settings failed to load.
+      const settings = await policy.readReady();
+      if (!settings || settings.midSessionSwitch !== "handover") return;
+
+      const ref = paseo.agents.ref(agent.id);
+      const snapshot = await ref.refresh().catch(() => null);
+      const live = snapshot?.agent;
+      if (!live) return;
+      if (live.labels?.[QUEUE_WORKER_LABEL]) return;
+      if (live.status === "running" || live.activeTurn || live.archivedAt) return;
+      const model = live.model ?? null;
+
+      const isReadOnly = live.currentModeId === "plan";
+
+      // Refresh manual usage sources (Antigravity) at most every 5 min when the current agent is
+      // Antigravity or when a non-Antigravity agent is violated and may fall back to Antigravity.
+      const canRefresh = () => Date.now() - lastUsageRefreshMs > USAGE_REFRESH_MIN_MS;
+      const isAgy = agent.provider.toLowerCase() === "antigravity";
+      const refreshed = isAgy && canRefresh();
+      if (refreshed) lastUsageRefreshMs = Date.now();
+      // The user's own chat: it moves to an orchestrator profile first.
+      const planMove = async (refresh: boolean) => {
+        const state = await fetchDaemonState(paseo, refresh);
+        return planReroute({
+          profiles: state.profiles,
+          disabledProviders: state.disabledProviders,
+          usage: state.usage,
+          settings,
+          provider: agent.provider,
+          model,
+          requireOtherPool: true,
+          requireModel: true,
+          readOnly: isReadOnly,
+          role: "orchestrator",
+        });
+      };
+
+      let plan = await planMove(refreshed);
+      if (plan.kind !== "ok" && !refreshed && canRefresh()) {
+        lastUsageRefreshMs = Date.now();
+        plan = await planMove(true);
+      }
+
+      if (plan.kind === "ok") {
+        noTargetNotified.delete(agent.id);
+        return;
+      }
+
+      const fromLabel = `${agent.provider}/${model ?? "default"}`;
+      const reason = plan.violation.summary;
+
+      if (plan.kind === "no-target") {
+        if (!noTargetNotified.has(agent.id)) {
+          noTargetNotified.add(agent.id);
+          await server.notifications.send({
+            title: "Model Router: 넘겨줄 모델 없음",
+            body: `${fromLabel} (${reason}). 다른 할당량 풀에 여유 있는 모델이 없어 그대로 둡니다.`,
+            key: `handover-none-${agent.id}`,
+            open: { type: "agent", agentId: agent.id },
+          });
+        }
+        return;
+      }
+
+      const { target } = plan;
+      const toLabel = `${target.name} (${target.provider}/${target.model})`;
+      const moved = await send({
+        agentId: agent.id,
+        profile: target,
+        text: `Model Router: this chat moved from ${fromLabel} to you because of its quota floor (${reason}). Continue where it left off, and check the working tree before redoing anything. If the last turn already finished the work, say so in one line and wait for the user. Reply in the user's language.`,
+        messageId: `model-router-move-${agent.id}-${Date.now()}`,
+      });
+      if (moved.status === "refused") throw new Error(moved.error);
+      noTargetNotified.delete(agent.id);
+
+      await server.notifications.send({
+        title: "Model Router: 모델 전환",
+        body: `${fromLabel} (${reason}) → ${toLabel}, 같은 대화에서 이어갑니다.`,
+        key: `handover-${agent.id}`,
+        open: { type: "agent", agentId: agent.id },
+      });
+    } catch (err) {
+      console.error("[model-router] mid-session move failed:", err);
+    } finally {
+      handingOver.delete(agent.id);
+    }
+  });
+}
