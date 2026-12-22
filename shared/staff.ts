@@ -1,6 +1,7 @@
 // Staff roster: one employee per model line. The line survives version bumps and is shared by every provider that runs it.
 
 import { z } from "zod";
+import { type EffectiveProfileRow, QUOTA_WINDOW_KINDS } from "./types.ts";
 
 export const PORTRAIT_PATTERN = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 
@@ -83,4 +84,32 @@ export function findStaff(cards: readonly StaffCard[], query: string): StaffCard
         [card.key, card.modelLabel.toLowerCase(), card.key.slice(card.key.indexOf("-") + 1)].includes(wanted),
       );
   return matches.length === 1 ? matches[0] : null;
+}
+
+/** The employee a model label such as "Opus 5.6" or "GPT-6.3-Astra" names; null when unclear. */
+export function staffKeyOfLabel(label: string, keys: readonly string[]): string | null {
+  const words = label.toLowerCase().split(/[^a-z]+/);
+  const matches = keys.filter((key) => words.includes(key.slice(key.indexOf("-") + 1)));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export const isUsable = (row: EffectiveProfileRow) => !row.providerBlocked && !row.providerDisabledInConfig;
+
+export const isAtFloor = (row: EffectiveProfileRow) =>
+  QUOTA_WINDOW_KINDS.some((kind) => {
+    const left = row.remaining[kind];
+    return left !== null && left <= row.thresholds[kind];
+  });
+
+/**
+ * The profile an employee works with when the user picks them by hand; `rows` are theirs, in priority order.
+ * Quota left comes first, then the chat's own provider (`stayOn`: no history handover), then the routing switch.
+ */
+export function profileFor(rows: readonly EffectiveProfileRow[], stayOn: string | null): EffectiveProfileRow | null {
+  const score = (row: EffectiveProfileRow) =>
+    (isAtFloor(row) ? 0 : 4) + (row.profile.provider === stayOn ? 2 : 0) + (row.rule.enabled ? 1 : 0);
+  return rows.filter(isUsable).reduce<EffectiveProfileRow | null>(
+    (best, row) => (best && score(best) >= score(row) ? best : row),
+    null,
+  );
 }
