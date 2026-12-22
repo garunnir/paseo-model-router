@@ -6,8 +6,6 @@ import {
 import { z } from "zod";
 import {
   DEFAULT_ROUTER_SETTINGS,
-  HANDOVER_ROW_KIND,
-  type HandoverRow,
   previewRouteRpc,
   RouterRoleSchema,
   rosterSettings,
@@ -27,11 +25,8 @@ import { selectStaff, staffPrompt } from "./server/staff.ts";
 import { createSettingsCache, fetchDaemonState } from "./server/daemon-state.ts";
 import { INTERACTIVE_PROMPT, openAudience, QUEUE_WORKER_LABEL } from "./server/interactive-prompt.ts";
 import { CREATED_MODEL_KEY, openingModel, readModelRules } from "./server/model-rules.ts";
-import { buildHandoverPrompt, handoverTitle, lastExchange } from "./server/handover.ts";
 import { RECORDER_SCRIPT, startUsageRecorder } from "./server/usage-recorder.ts";
 
-const HANDED_OVER_KEY = "model-router.handedOverTo";
-const HANDOVER_FROM_KEY = "model-router.handoverFrom";
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
 
 const SYSTEM_PROMPT_HINT =
@@ -292,7 +287,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   // Mid-session switch: after a turn, an interactive root agent whose quota pool is at/below its floor
-  // hands over to a new tab on another pool (Paseo keeps a running agent's provider fixed).
+  // moves on to another pool in the same chat. Paseo gives the new provider the chat's history.
   const handingOver = new Set<string>();
   const noTargetNotified = new Set<string>();
   let lastUsageRefreshMs = 0;
@@ -300,10 +295,9 @@ export default function contribute(server: PluginServerContext) {
   const stopTurnAfter = server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
     if (outcome.kind === "canceled") return;
     if (agent.background || agent.parentAgentId || !agent.workspaceId) return;
-    if (agent.metadata?.[HANDED_OVER_KEY]) return;
     if (handingOver.has(agent.id)) return;
 
-    // Fail closed: do not trigger side-effecting handovers if settings failed to load.
+    // Fail closed: do not move chats if settings failed to load.
     const settings = await settingsCache.readReady();
     if (!settings || settings.midSessionSwitch !== "handover") return;
 
@@ -314,7 +308,6 @@ export default function contribute(server: PluginServerContext) {
       const live = snapshot?.agent;
       if (!live) return;
       if (live.labels?.[QUEUE_WORKER_LABEL]) return;
-      if (live.metadata?.[HANDED_OVER_KEY]) return;
       if (live.status === "running" || live.activeTurn || live.archivedAt) return;
       const model = live.model ?? null;
 
@@ -379,62 +372,24 @@ export default function contribute(server: PluginServerContext) {
       }
 
       const { target } = plan;
-      const page = await ref.timeline.refetch({ direction: "tail", limit: 60 }).catch(() => null);
-      const exchange = lastExchange(((page as { entries?: unknown[] } | null)?.entries) ?? []);
       const toLabel = `${target.name} (${target.provider}/${target.model})`;
-
-      // Claim before creating so a reload or rapid next turn cannot spawn a second tab; roll back on error.
-      await ref.setMetadata({ [HANDED_OVER_KEY]: "pending" });
-      let created;
-      try {
-        created = await paseo.workspaces.ref(agent.workspaceId).agents.create({
-          idempotencyKey: `model-router-handover-${agent.id}`,
-          config: {
-            provider: `${target.provider}/${target.model}`,
-            ...(target.modeId ? { modeId: target.modeId } : {}),
-            ...(target.thinkingOptionId ? { thinkingOptionId: target.thinkingOptionId } : {}),
-            ...(target.options ? { options: target.options as Record<string, never> } : {}),
-          },
-          title: handoverTitle(live.title ?? agent.title, target.name),
-          prompt: buildHandoverPrompt({
-            fromAgentId: agent.id,
-            fromLabel,
-            reason,
-            lastUser: exchange.user,
-            lastAssistant: exchange.assistant,
-          }),
-          metadata: {
-            [HANDOVER_FROM_KEY]: agent.id,
-            "model-router.bypass": true,
-          },
-        });
-      } catch (createErr) {
-        await ref.setMetadata({ [HANDED_OVER_KEY]: null }).catch(() => undefined);
-        throw createErr;
-      }
-
-      await ref.setMetadata({ [HANDED_OVER_KEY]: created.id }).catch(() => undefined);
+      const moved = await sendWithProfile({
+        agentId: agent.id,
+        profile: target,
+        text: `Model Router: this chat moved from ${fromLabel} to you because of its quota floor (${reason}). Continue where it left off, and check the working tree before redoing anything. If the last turn already finished the work, say so in one line and wait for the user. Reply in the user's language.`,
+        messageId: `model-router-move-${agent.id}-${Date.now()}`,
+      });
+      if (moved.status === "refused") throw new Error(moved.error);
       noTargetNotified.delete(agent.id);
-
-      const row: HandoverRow = { fromLabel, toLabel, toAgentId: created.id, reason };
-      await ref.timeline
-        .append({
-          type: "plugin",
-          id: `handover-${created.id}`,
-          kind: HANDOVER_ROW_KIND,
-          version: 1,
-          data: { ...row },
-        })
-        .catch((err) => console.error("[model-router] timeline append failed:", err));
 
       await server.notifications.send({
         title: "Model Router: 모델 전환",
-        body: `${fromLabel} (${reason}) → ${toLabel} 새 탭에서 이어갑니다.`,
+        body: `${fromLabel} (${reason}) → ${toLabel}, 같은 대화에서 이어갑니다.`,
         key: `handover-${agent.id}`,
-        open: { type: "agent", agentId: created.id },
+        open: { type: "agent", agentId: agent.id },
       });
     } catch (err) {
-      console.error("[model-router] mid-session handover failed:", err);
+      console.error("[model-router] mid-session move failed:", err);
     } finally {
       handingOver.delete(agent.id);
     }

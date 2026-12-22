@@ -12,19 +12,9 @@ export type GuardMode = z.infer<typeof GuardModeSchema>;
 export const UnknownUsagePolicySchema = z.enum(["allow", "skip"]);
 export type UnknownUsagePolicy = z.infer<typeof UnknownUsagePolicySchema>;
 
-/** off = never touch a running session; handover = after a turn, move it to a new tab on another quota pool. */
+/** off = never touch a running session; handover = after a turn, move the chat to another quota pool. */
 export const MidSessionSwitchSchema = z.enum(["off", "handover"]);
 export type MidSessionSwitch = z.infer<typeof MidSessionSwitchSchema>;
-
-/** Timeline row the plugin appends to the old agent after a handover. */
-export const HANDOVER_ROW_KIND = "handover";
-export const HandoverRowSchema = z.object({
-  fromLabel: z.string(),
-  toLabel: z.string(),
-  toAgentId: z.string(),
-  reason: z.string(),
-});
-export type HandoverRow = z.infer<typeof HandoverRowSchema>;
 
 export const ProfileRuleSchema = z.object({
   profileId: z.string().min(1),

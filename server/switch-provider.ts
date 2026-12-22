@@ -1,4 +1,4 @@
-// Moves a running chat to another provider together with its next message. The plugin API cannot do this,
+// Moves a running chat to another profile together with its next message, across providers too. The plugin API cannot do this,
 // so the daemon is asked the way Paseo's own app asks it (approach from paseo-bots, MIT).
 
 import { execCommand } from "@getpaseo/plugin/server";
@@ -15,7 +15,7 @@ type SendResult = output<typeof sendToStaffRpc.output>;
  */
 export async function sendWithProfile({ agentId, profile, text, messageId }: {
   agentId: string;
-  profile: RouterProfile;
+  profile: Omit<RouterProfile, "id" | "name">;
   text: string;
   messageId: string;
 }): Promise<SendResult> {
@@ -52,9 +52,19 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
       }
     };
     const direct = await attempt(request, "sent");
+    if (direct.status !== "refused") return direct;
     // Read from the refusal itself: the daemon returns no agent record for chats outside a project.
-    if (direct.status !== "refused" || !direct.error?.endsWith("is running")) return direct;
-    // The daemon remembers the refusal under the message's ID, so the queued message needs its own.
+    // It also remembers the refusal under the message's ID, so what follows needs another one.
+    if (direct.error?.includes("is already using provider")) {
+      await daemon.applyAgentConfig(agentId, {
+        ...(profile.model ? { modelId: profile.model } : {}),
+        ...(profile.modeId ? { modeId: profile.modeId } : {}),
+        ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
+      });
+      await daemon.sendAgentMessage(agentId, text, { messageId: `${messageId}-same` });
+      return { status: "sent" };
+    }
+    if (!direct.error?.endsWith("is running")) return direct;
     return await attempt({ ...request, messageId: `${messageId}-queued`, activeTurnBehavior: "queue" }, "queued");
   } finally {
     await daemon.close();
