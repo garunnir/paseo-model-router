@@ -23,6 +23,7 @@ import { sendWithProfile } from "./server/switch-provider.ts";
 import { EMPTY_ROSTER, findStaff, isUsable, staffCard, staffKeys } from "./shared/staff.ts";
 import { selectStaff, staffPrompt } from "./server/staff.ts";
 import { createSettingsCache, fetchDaemonState } from "./server/daemon-state.ts";
+import { withDisallowedTools } from "./server/disallowed-tools.ts";
 import { INTERACTIVE_PROMPT, openAudience, QUEUE_WORKER_LABEL } from "./server/interactive-prompt.ts";
 import { CREATED_MODEL_KEY, openingModel, readModelRules } from "./server/model-rules.ts";
 import { RECORDER_SCRIPT, startUsageRecorder } from "./server/usage-recorder.ts";
@@ -286,6 +287,9 @@ export default function contribute(server: PluginServerContext) {
     return { ...request, metadata: { ...(request.metadata ?? {}), [CREATED_MODEL_KEY]: request.config.model } };
   });
 
+  // Also after the guard: a reroute may have changed the provider or replaced its options.
+  const stopToolDiet = server.addHook("agent.create.before", async ({ request }) => withDisallowedTools(request));
+
   // Mid-session switch: after a turn, an interactive root agent whose quota pool is at/below its floor
   // moves on to another pool in the same chat. Paseo gives the new provider the chat's history.
   const handingOver = new Set<string>();
@@ -407,6 +411,7 @@ export default function contribute(server: PluginServerContext) {
     stopOpen();
     stopCreate();
     stopCreatedModel();
+    stopToolDiet();
     stopTurnAfter();
   };
 }
