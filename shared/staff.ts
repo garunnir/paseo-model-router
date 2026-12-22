@@ -135,7 +135,9 @@ export function staffKeyOfLabel(label: string, keys: readonly string[]): string 
   return matches.length === 1 ? matches[0] : null;
 }
 
-export const isUsable = (row: EffectiveProfileRow) => !row.providerBlocked && !row.providerDisabledInConfig;
+/** Off in the router means off for the staff too: cards, sends and `pick_model` never hand out such a profile. */
+export const isUsable = (row: EffectiveProfileRow) =>
+  row.rule.enabled && !row.providerBlocked && !row.providerDisabledInConfig;
 
 export const isAtFloor = (row: EffectiveProfileRow) =>
   QUOTA_WINDOW_KINDS.some((kind) => {
@@ -145,11 +147,11 @@ export const isAtFloor = (row: EffectiveProfileRow) =>
 
 /**
  * The profile an employee works with when the user picks them by hand; `rows` are theirs, in priority order.
- * Quota left comes first, then the chat's own provider (`stayOn`: no history handover), then the routing switch.
+ * Quota left comes first, then the chat's own provider (`stayOn`: no history handover).
  */
 export function profileFor(rows: readonly EffectiveProfileRow[], stayOn: string | null): EffectiveProfileRow | null {
   const score = (row: EffectiveProfileRow) =>
-    (isAtFloor(row) ? 0 : 4) + (row.profile.provider === stayOn ? 2 : 0) + (row.rule.enabled ? 1 : 0);
+    (isAtFloor(row) ? 0 : 2) + (row.profile.provider === stayOn ? 1 : 0);
   return rows.filter(isUsable).reduce<EffectiveProfileRow | null>(
     (best, row) => (best && score(best) >= score(row) ? best : row),
     null,

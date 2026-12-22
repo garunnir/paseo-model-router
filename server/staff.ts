@@ -1,41 +1,24 @@
 // Turns "have <nickname> do it" into the profiles of that employee.
 
-import type { RouteDecision, RouterProfile, RouterSettings } from "../shared/types.ts";
+import type { RouteDecision, RouterSettings } from "../shared/types.ts";
 import { staffCard, staffKey, type Roster } from "../shared/staff.ts";
-import { resolveEffectiveRules, selectModels, type SelectModelsInput } from "./router.ts";
+import { selectModels, type SelectModelsInput } from "./router.ts";
 
-/** `selectModels` for one named employee. At or below every quota floor nobody is picked: the user decides what happens then. */
+/**
+ * `selectModels` for one named employee; switched-off profiles, blocked providers and quota floors count as always.
+ * At or below every quota floor nobody is picked: the user decides what happens then.
+ */
 export function selectStaff(
   input: Omit<SelectModelsInput, "settings"> & { settings: RouterSettings },
   key: string,
 ): RouteDecision {
-  const decision = selectModels({ ...input, ...staffScope(input.profiles, input.settings, key) });
+  const decision = selectModels({
+    ...input,
+    profiles: input.profiles.filter((profile) => staffKey(profile.model) === key),
+    // The downgrade would hand Opus' work to Sonnet, another employee.
+    settings: { ...input.settings, lightDowngradeAgyClaudeToSonnet: false },
+  });
   return decision.picks.some((pick) => pick.emergencyFallback) ? { ...decision, picks: [], warnings: [] } : decision;
-}
-
-/**
- * Profiles and settings that keep `selectModels` on one employee.
- * Naming someone overrides the automatic-routing switch when all of their usable profiles are off;
- * blocked providers and quota floors still apply.
- */
-function staffScope(
-  profiles: readonly RouterProfile[],
-  settings: RouterSettings,
-  key: string,
-): { profiles: RouterProfile[]; settings: RouterSettings } {
-  const own = profiles.filter((profile) => staffKey(profile.model) === key);
-  const blocked = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
-  const rules = resolveEffectiveRules(own, settings);
-  const usable = rules.some(({ profile, rule }) => rule.enabled && !blocked.has(profile.provider.toLowerCase()));
-  return {
-    profiles: own,
-    settings: {
-      ...settings,
-      // The downgrade would hand Opus' work to Sonnet, another employee.
-      lightDowngradeAgyClaudeToSonnet: false,
-      entries: usable ? settings.entries : rules.map(({ rule }) => ({ ...rule, enabled: true })),
-    },
-  };
 }
 
 /** Nicknames for the system prompt; null while the user has named nobody. Names only, no persona. */

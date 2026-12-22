@@ -71,8 +71,8 @@ describe("staff", () => {
   it("a named employee does the work even in a role someone else usually takes", () => {
     assert.deepEqual(picksOf("claude-opus-5-5", "light"), ["agy_opus", "opus55"]);
   });
-  it("naming overrides the routing switch but not a blocked provider", () => {
-    assert.deepEqual(picksOf("claude-fable-5-2", "primary"), ["fable"]);
+  it("naming someone overrides neither the routing switch nor a blocked provider", () => {
+    assert.deepEqual(picksOf("claude-fable-5-2", "primary"), []);
   });
   it("an employee at the quota floor is reported, not used up and not replaced", () => {
     const usage = ["claude", "antigravity"].map((providerId) => ({
@@ -86,21 +86,26 @@ describe("staff", () => {
     assert.deepEqual(decision.skipped.map((s) => s.profileId), ["agy_opus", "opus55"]);
     assert.match(decision.skipped[1].reason, /quota <= 3%/);
   });
-  it("picking by hand: quota first, then the chat's provider, then the routing switch", () => {
+  it("picking by hand: quota first, then the chat's provider, never a switched-off profile", () => {
     const usage = (provider: string, left: number): NormalizedUsageProvider => ({
       providerId: provider, status: "available", fetchedAt: new Date().toISOString(),
       windows: ["weekly", "3p-weekly"].map((id) => ({ id, label: id, remainingPct: left, usedPct: 100 - left, resetsAt: null })),
     });
-    const pick = (key: string, stayOn: string | null, agy: number) =>
+    const pick = (key: string, stayOn: string | null, agy: number, claude = 50, off: string[] = []) =>
       profileFor(
-        buildEffectiveRows(PROFILES, new Set(), [usage("claude", 50), usage("antigravity", agy)], settings)
+        buildEffectiveRows(PROFILES, new Set(), [usage("claude", claude), usage("antigravity", agy)], {
+          ...settings,
+          entries: settings.entries.map((entry) => (off.includes(entry.profileId) ? { ...entry, enabled: false } : entry)),
+        })
           .filter((row) => staffKey(row.profile.model) === key),
         stayOn,
       )?.profile.id;
     assert.equal(pick("claude-opus-5-5", null, 50), "agy_opus");
     assert.equal(pick("claude-opus-5-5", "claude", 50), "opus55");
     assert.equal(pick("claude-opus-5-5", "antigravity", 1), "opus55");
-    assert.equal(pick("claude-fable-5-2", null, 50), "fable");
+    assert.equal(pick("claude-opus-5-5", "antigravity", 50, 50, ["agy_opus"]), "opus55");
+    assert.equal(pick("claude-opus-5-5", null, 50, 1, ["agy_opus"]), "opus55");
+    assert.equal(pick("claude-fable-5-2", null, 50), undefined);
   });
   it("applies a whole profile; a composer already on the provider is not asked to change it", async () => {
     const calls: string[] = [];
