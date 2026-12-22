@@ -29,6 +29,7 @@ import {
   type RouteDecision,
   type RouterSettings,
   type UnknownUsagePolicy,
+  BUILTIN_PROVIDERS,
   listQuotaPools,
   previewRouteRpc,
   QUOTA_WINDOW_KINDS,
@@ -357,7 +358,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   const cardPad = { paddingHorizontal: 14, paddingVertical: 12 } as const;
   const divider = { borderBottomWidth: 1, borderBottomColor: theme.colors.border } as const;
 
-  const knownProviders = preview?.knownProviders ?? FALLBACK_PROVIDERS;
+  const knownProviders = preview?.knownProviders ?? BUILTIN_PROVIDERS;
   const disabledInConfig = new Set(preview?.disabledProviders ?? []);
   // Active pools first; blocked / disabled pools sink to the bottom, dimmed.
   const pools = listQuotaPools(knownProviders, values.quotaThresholdsByPool)
@@ -774,5 +775,3 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     </ScrollView>
   );
 }
-
-const FALLBACK_PROVIDERS = ["antigravity", "claude", "codex", "opencode"];

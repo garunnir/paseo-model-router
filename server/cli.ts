@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_ROUTER_SETTINGS,
@@ -8,9 +7,10 @@ import {
   migrateRouterSettingsV1,
   RouterSettingsSchema,
   type DelegateRole,
-  type RouterProfile,
   type RouterSettings,
 } from "../shared/types.ts";
+import { PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
+import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
 import { selectModels } from "./router.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
 
@@ -36,7 +36,7 @@ function parseArgs(argv: string[]): CliArgs {
     unattended: false,
     readOnly: false,
     json: true,
-    home: process.env.PASEO_HOME || path.join(os.homedir(), ".paseo"),
+    home: PASEO_HOME,
     callerProvider: null,
     callerModel: null,
     excludeProviders: [],
@@ -74,26 +74,6 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-function findPaseoBin(): string {
-  if (process.env.PASEO_BIN && process.env.PASEO_BIN.trim().length > 0) {
-    return process.env.PASEO_BIN.trim();
-  }
-  if (process.platform === "win32") {
-    const known = "Z:\\Work\\paseo\\resources\\bin\\paseo.cmd";
-    if (fs.existsSync(known)) return known;
-  }
-  return "paseo";
-}
-
-function readJsonFile(filePath: string): unknown | null {
-  try {
-    if (!fs.existsSync(filePath)) return null;
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 /** `settings: null` = a policy file is there but cannot be read: the defaults must not stand in for it. */
 function loadSettings(paseoHome: string): { settings: RouterSettings | null; source: string } {
   const candidates = [
@@ -128,61 +108,12 @@ function loadSettings(paseoHome: string): { settings: RouterSettings | null; sou
   return { settings: DEFAULT_ROUTER_SETTINGS, source: "defaults" };
 }
 
-function loadConfig(paseoHome: string): {
-  profiles: RouterProfile[];
-  disabledProviders: Set<string>;
-} {
-  const configPath = path.join(paseoHome, "config.json");
-  const raw = readJsonFile(configPath);
-  const profiles: RouterProfile[] = [];
-  const disabledProviders = new Set<string>();
-
-  if (raw && typeof raw === "object") {
-    const obj = raw as Record<string, unknown>;
-    const daemon = obj.daemon && typeof obj.daemon === "object" ? (obj.daemon as Record<string, unknown>) : null;
-    const rawProfiles = Array.isArray(daemon?.agentProfiles) ? daemon.agentProfiles : [];
-    for (const p of rawProfiles) {
-      if (!p || typeof p !== "object") continue;
-      const rec = p as Record<string, unknown>;
-      if (typeof rec.id !== "string" || typeof rec.provider !== "string") continue;
-      profiles.push({
-        id: rec.id,
-        name: typeof rec.name === "string" ? rec.name : rec.id,
-        provider: rec.provider,
-        model: typeof rec.model === "string" ? rec.model : null,
-        modeId: typeof rec.modeId === "string" ? rec.modeId : null,
-        thinkingOptionId: typeof rec.thinkingOptionId === "string" ? rec.thinkingOptionId : null,
-        options:
-          rec.options && typeof rec.options === "object" && !Array.isArray(rec.options)
-            ? (rec.options as Record<string, unknown>)
-            : undefined,
-        notes: typeof rec.notes === "string" ? rec.notes : null,
-      });
-    }
-
-    const agents = obj.agents && typeof obj.agents === "object" ? (obj.agents as Record<string, unknown>) : null;
-    const providers =
-      agents?.providers && typeof agents.providers === "object"
-        ? (agents.providers as Record<string, unknown>)
-        : null;
-    if (providers) {
-      for (const [provId, cfg] of Object.entries(providers)) {
-        if (cfg && typeof cfg === "object" && (cfg as Record<string, unknown>).enabled === false) {
-          disabledProviders.add(provId.toLowerCase());
-        }
-      }
-    }
-  }
-
-  return { profiles, disabledProviders };
-}
-
 function fetchUsageViaCli(paseoHome: string, refresh: boolean): {
   usage: ReturnType<typeof normalizeUsageReports>;
   warnings: string[];
 } {
   const warnings: string[] = [];
-  const bin = findPaseoBin();
+  const bin = resolvePaseoBin();
   const runUsage = (withRefresh: boolean, timeoutMs: number): unknown | null => {
     const cliArgs = ["usage", "--json", "--home", paseoHome];
     if (withRefresh) cliArgs.push("--refresh");
@@ -239,7 +170,7 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  const { profiles, disabledProviders } = loadConfig(args.home);
+  const { profiles, disabledProviders } = readConfigFile(args.home) ?? { profiles: [], disabledProviders: [] };
   const { usage, warnings: usageWarnings } = fetchUsageViaCli(args.home, args.refresh);
 
   const decision = selectModels({

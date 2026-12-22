@@ -2,9 +2,11 @@ import { execCommand, type PluginSettings } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
 import type { output, ZodType } from "zod";
 import {
+  BUILTIN_PROVIDERS,
   type NormalizedUsageProvider,
   type RouterProfile,
 } from "../shared/settings.ts";
+import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
 
 export interface DaemonState {
@@ -55,13 +57,6 @@ export function createSettingsCache<Schema extends ZodType>(
   return { readReady, readOrDefault, stop };
 }
 
-export function resolvePaseoBin(): string {
-  if (process.env.PASEO_BIN && process.env.PASEO_BIN.trim().length > 0) {
-    return process.env.PASEO_BIN.trim();
-  }
-  return process.platform === "win32" ? "Z:\\Work\\paseo\\resources\\bin\\paseo.cmd" : "paseo";
-}
-
 export async function fetchDaemonState(
   paseo: PaseoApi,
   refreshUsage: boolean = false,
@@ -84,7 +79,7 @@ export async function fetchDaemonState(
   }));
 
   const disabledProviders = new Set<string>();
-  const providerSet = new Set<string>(["antigravity", "claude", "codex", "opencode"]);
+  const providerSet = new Set<string>(BUILTIN_PROVIDERS);
 
   for (const [provId, provCfg] of Object.entries(cfg.providers ?? {})) {
     providerSet.add(provId);

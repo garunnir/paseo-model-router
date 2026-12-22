@@ -2,11 +2,10 @@
 // first and fold the rest away; the provider settings and the profile editor still list every model, which is why this never
 // writes `models` (that replaces the list everywhere). client/web.ts hides the folded rest where the app runs as a web page.
 
-import { readFileSync, watch } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { watch } from "node:fs";
 import type { RouterProfile } from "../shared/types.ts";
 import { withDaemon } from "./daemon-client.ts";
+import { CONFIG_NAME, PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
 
 interface ProviderEntry {
   extends?: string;
@@ -49,22 +48,10 @@ export async function syncPickerModels(profileModelsOnly: boolean): Promise<void
   });
 }
 
-const PASEO_HOME = process.env.PASEO_HOME?.trim() || path.join(os.homedir(), ".paseo");
-const CONFIG_NAME = "config.json";
-
 export type ProfileModel = Pick<RouterProfile, "provider" | "model">;
 
-/** The profiles' models as saved, or null while the file is being written or missing. */
-function readProfileModels(): ProfileModel[] | null {
-  try {
-    const config = JSON.parse(readFileSync(path.join(PASEO_HOME, CONFIG_NAME), "utf8")) as {
-      daemon?: { agentProfiles?: { provider: string; model?: string }[] };
-    };
-    return (config.daemon?.agentProfiles ?? []).map((p) => ({ provider: p.provider, model: p.model ?? null }));
-  } catch {
-    return null;
-  }
-}
+const readProfileModels = (): ProfileModel[] | null =>
+  readConfigFile()?.profiles.map(({ provider, model }) => ({ provider, model })) ?? null;
 
 /** Reports a write of Paseo's config.json: Paseo has no event for a profile edit. The folder is watched, as a save may replace the file. */
 export function watchConfig(onWrite: () => void): () => void {

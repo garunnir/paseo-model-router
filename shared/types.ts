@@ -214,6 +214,9 @@ export function inferDefaultRoles(profile: Pick<RouterProfile, "provider" | "mod
   return ["primary"];
 }
 
+/** Listed even when Paseo reports nothing about them. */
+export const BUILTIN_PROVIDERS: readonly string[] = ["antigravity", "claude", "codex", "opencode"];
+
 export interface QuotaPoolDescriptor {
   key: string;
   provider: string;

@@ -2,7 +2,7 @@
 
 import { execCommand } from "@getpaseo/plugin/server";
 import { createHostClient } from "@getpaseo/client/node";
-import { resolvePaseoBin } from "./daemon-state.ts";
+import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
 
 type HostClient = ReturnType<typeof createHostClient>;
 
