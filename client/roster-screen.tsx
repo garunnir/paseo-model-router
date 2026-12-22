@@ -3,7 +3,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type AgentRef, type PluginScreenProps, useAgent, useAgents, useSettings } from "@getpaseo/plugin/client";
 import { Loading, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type EffectiveProfileRow, type ProfileRole, rosterSettings } from "../shared/settings.ts";
 import { type StaffCard, staffCard, staffKey, staffKeys, StaffMemberSchema, type StaffMember } from "../shared/staff.ts";
@@ -25,6 +25,45 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
     groupBy: (agent) => staffKey(agent.model) ?? [],
   });
 
+  // Edits run one at a time against the newest document. A stale revision (second client, picture chosen
+  // minutes after the press) is refused by the host, so reload and apply the same edit again.
+  const latest = useRef(settings);
+  latest.current = settings;
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
+  const applyEdit = async (key: string, patch: Partial<StaffMember>): Promise<boolean> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const current = latest.current;
+      if (current.status === "ready") {
+        const { staff } = current.values;
+        const nickname = patch.nickname?.trim().toLowerCase();
+        const taken =
+          nickname &&
+          staffKeys(current.values, (preview.data?.effectiveRows ?? []).map((row) => row.profile.model))
+            .filter((other) => other !== key)
+            .map((other) => staffCard(current.values, other))
+            .some((card) => [card.nickname, card.name].some((name) => name.toLowerCase() === nickname));
+        if (taken) {
+          toast.error(`'${patch.nickname?.trim()}'은(는) 다른 직원이 쓰는 이름입니다.`);
+          return false;
+        }
+        const member = StaffMemberSchema.parse({ ...staff[key], ...patch });
+        if (await current.save({ staff: { ...staff, [key]: member } }, current.revision)) return true;
+      }
+      await current.reload();
+      // Let the reloaded document render into `latest`.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    toast.error("저장하지 못했습니다. 다시 시도해 주세요.");
+    return false;
+  };
+
+  const update = (key: string, patch: Partial<StaffMember>): Promise<boolean> => {
+    const result = queue.current.then(() => applyEdit(key, patch));
+    queue.current = result.catch(() => undefined);
+    return result;
+  };
+
   const page = { flex: 1, backgroundColor: theme.colors.surface0 } as const;
   if (settings.status === "loading" || preview.isPending) {
     return (
@@ -41,24 +80,9 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
     );
   }
 
-  const { values: roster, revision } = settings;
+  const roster = settings.values;
   const rows = preview.data?.effectiveRows ?? [];
   const cards = staffKeys(roster, rows.map((row) => row.profile.model)).map((key) => staffCard(roster, key));
-
-  const update = async (key: string, patch: Partial<StaffMember>): Promise<boolean> => {
-    const nickname = patch.nickname?.trim().toLowerCase();
-    if (nickname && cards.some((card) => card.key !== key && [card.nickname, card.name].some((n) => n.toLowerCase() === nickname))) {
-      toast.error(`'${patch.nickname?.trim()}'은(는) 다른 직원이 쓰는 이름입니다.`);
-      return false;
-    }
-    const member = StaffMemberSchema.parse({ ...roster.staff[key], ...patch });
-    const saved = await settings.save({ staff: { ...roster.staff, [key]: member } }, revision);
-    if (!saved) {
-      toast.error("저장하지 못했습니다. 다시 시도해 주세요.");
-      await settings.reload();
-    }
-    return saved;
-  };
 
   return (
     <ScrollView style={page} contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 16 }}>
@@ -194,7 +218,7 @@ function WorkLine({ agent, theme, onOpen }: { agent: AgentRef; theme: PluginThem
   );
 }
 
-/** Saves on Enter or when focus leaves; a rejected value goes back to the saved one. */
+/** Saves on Enter or when focus leaves; without a draft it shows the saved value, so a rejected one falls back to it. */
 function EditableText({ value, placeholder, label, maxLength, theme, size, onSave }: {
   value: string;
   placeholder: string;
@@ -202,27 +226,23 @@ function EditableText({ value, placeholder, label, maxLength, theme, size, onSav
   maxLength: number;
   theme: PluginTheme;
   size: number;
-  onSave(value: string): Promise<boolean>;
+  onSave(value: string): Promise<unknown>;
 }) {
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
-  const saving = useRef(false);
-  useEffect(() => setDraft(value), [value]);
 
   const commit = async () => {
     setFocused(false);
-    const next = draft.trim();
-    if (next === value || saving.current) return setDraft(saving.current ? draft : value);
-    saving.current = true;
-    const saved = await onSave(next);
-    saving.current = false;
-    if (!saved) setDraft(value);
+    if (draft === null) return;
+    if (draft.trim() !== value) await onSave(draft.trim());
+    // Text typed while this was saving is a newer draft and stays.
+    setDraft((current) => (current === draft ? null : current));
   };
 
   return (
     <TextInput
       accessibilityLabel={label}
-      value={draft}
+      value={draft ?? value}
       placeholder={placeholder}
       placeholderTextColor={theme.colors.foregroundMuted}
       maxLength={maxLength}

@@ -21,7 +21,7 @@ import {
   selectModels,
 } from "./server/router.ts";
 import { EMPTY_ROSTER, findStaff, staffCard, staffKeys } from "./shared/staff.ts";
-import { staffPrompt, staffScope } from "./server/staff.ts";
+import { selectStaff, staffPrompt } from "./server/staff.ts";
 import { createSettingsCache, fetchDaemonState } from "./server/daemon-state.ts";
 import { INTERACTIVE_PROMPT, openAudience, QUEUE_WORKER_LABEL } from "./server/interactive-prompt.ts";
 import { CREATED_MODEL_KEY, openingModel, readModelRules } from "./server/model-rules.ts";
@@ -100,8 +100,9 @@ export default function contribute(server: PluginServerContext) {
         const names = cards.map((c) => (c.nickname ? `${c.nickname} (${c.modelLabel})` : c.modelLabel)).join(", ");
         return { text: `No single employee matches '${input.staff}'. Staff: ${names}.`, isError: true };
       }
-      const decision = selectModels({
-        ...(member ? staffScope(state.profiles, settings, member.key) : { profiles: state.profiles, settings }),
+      const request = {
+        profiles: state.profiles,
+        settings,
         disabledProviders: state.disabledProviders,
         usage: state.usage,
         role: input.role,
@@ -111,7 +112,8 @@ export default function contribute(server: PluginServerContext) {
         excludeProviders: input.excludeProviders,
         excludeModels: input.excludeModels,
         readOnly: Boolean(input.readOnly),
-      });
+      };
+      const decision = member ? selectStaff(request, member.key) : selectModels(request);
 
       const summary =
         decision.picks.length > 0

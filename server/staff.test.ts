@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, type RouterProfile } from "../shared/types.ts";
 import { findStaff, RosterSchema, staffCard, staffKey, staffKeys } from "../shared/staff.ts";
-import { selectModels } from "./router.ts";
-import { staffPrompt, staffScope } from "./staff.ts";
+import { selectStaff, staffPrompt } from "./staff.ts";
 
 const profile = (id: string, provider: string, model: string): RouterProfile => ({
   id, name: id, provider, model, modeId: null, thinkingOptionId: null,
@@ -30,7 +29,7 @@ const settings = {
 const roster = RosterSchema.parse({ staff: { "claude-opus": { nickname: "칸나" } } });
 const cards = staffKeys(roster, PROFILES.map((p) => p.model)).map((key) => staffCard(roster, key));
 const picksOf = (key: string, role: "primary" | "light") =>
-  selectModels({ ...staffScope(PROFILES, settings, key), usage: [], role, count: 5 }).picks.map((p) => p.profileId);
+  selectStaff({ profiles: PROFILES, settings, usage: [], role, count: 5 }, key).picks.map((p) => p.profileId);
 
 describe("staff", () => {
   it("one employee per model line, whatever the provider, version or variant", () => {
@@ -55,6 +54,18 @@ describe("staff", () => {
   });
   it("naming overrides the routing switch but not a blocked provider", () => {
     assert.deepEqual(picksOf("claude-fable", "primary"), ["fable"]);
+  });
+  it("an employee at the quota floor is reported, not used up and not replaced", () => {
+    const usage = ["claude", "antigravity"].map((providerId) => ({
+      providerId,
+      status: "available" as const,
+      fetchedAt: new Date().toISOString(),
+      windows: ["weekly", "3p-weekly"].map((id) => ({ id, label: id, remainingPct: 1, usedPct: 99, resetsAt: null })),
+    }));
+    const decision = selectStaff({ profiles: PROFILES, settings, usage, role: "primary" }, "claude-opus");
+    assert.deepEqual(decision.picks, []);
+    assert.deepEqual(decision.skipped.map((s) => s.profileId), ["agy_opus", "opus"]);
+    assert.match(decision.skipped[1].reason, /quota <= 3%/);
   });
   it("the prompt lists nicknames only once there are some", () => {
     assert.equal(staffPrompt(RosterSchema.parse({})), null);
