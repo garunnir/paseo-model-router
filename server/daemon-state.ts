@@ -1,11 +1,9 @@
 import { execCommand, type PluginSettings } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
+import type { output, ZodType } from "zod";
 import {
-  DEFAULT_ROUTER_SETTINGS,
-  routerSettings,
   type NormalizedUsageProvider,
   type RouterProfile,
-  type RouterSettings,
 } from "../shared/settings.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
 
@@ -16,24 +14,25 @@ export interface DaemonState {
   usage: NormalizedUsageProvider[];
 }
 
-export interface SettingsCache {
+export interface SettingsCache<Values> {
   /** Returns null if settings cannot be read (fail closed for side-effecting hooks). */
-  readReady(): Promise<RouterSettings | null>;
+  readReady(): Promise<Values | null>;
   /** Falls back to defaults for read-only views and pick_model. */
-  readOrDefault(): Promise<RouterSettings>;
+  readOrDefault(): Promise<Values>;
   stop(): void;
 }
 
-export function createSettingsCache(
-  store: PluginSettings<typeof routerSettings.schema>,
-): SettingsCache {
-  let cached: RouterSettings | null = null;
+export function createSettingsCache<Schema extends ZodType>(
+  store: PluginSettings<Schema>,
+  fallback: output<Schema>,
+): SettingsCache<output<Schema>> {
+  let cached: output<Schema> | null = null;
 
   const stop = store.subscribe((state) => {
     cached = state.status === "ready" ? state.values : null;
   });
 
-  async function readReady(): Promise<RouterSettings | null> {
+  async function readReady(): Promise<output<Schema> | null> {
     if (cached) return cached;
     try {
       const state = await store.read();
@@ -49,8 +48,8 @@ export function createSettingsCache(
     return null;
   }
 
-  async function readOrDefault(): Promise<RouterSettings> {
-    return (await readReady()) ?? DEFAULT_ROUTER_SETTINGS;
+  async function readOrDefault(): Promise<output<Schema>> {
+    return (await readReady()) ?? fallback;
   }
 
   return { readReady, readOrDefault, stop };

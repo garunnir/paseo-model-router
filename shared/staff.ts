@@ -1,0 +1,86 @@
+// Staff roster: one employee per model line. The line survives version bumps and is shared by every provider that runs it.
+
+import { z } from "zod";
+
+export const PORTRAIT_PATTERN = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
+
+export const StaffMemberSchema = z.object({
+  /** Empty = not named yet; the line name is shown instead. */
+  nickname: z.string().trim().max(24).default(""),
+  /** Undefined = the draft in DEFAULT_SPECIALTY. */
+  specialty: z.string().trim().max(80).optional(),
+  /** Square picture as a data URL, scaled down before saving (client/web.ts). */
+  portrait: z.string().max(400_000).regex(PORTRAIT_PATTERN).nullable().default(null),
+});
+export type StaffMember = z.infer<typeof StaffMemberSchema>;
+
+export const RosterSchema = z.object({
+  staff: z.record(z.string().min(1), StaffMemberSchema).default({}),
+});
+export type Roster = z.infer<typeof RosterSchema>;
+
+export const EMPTY_ROSTER: Roster = RosterSchema.parse({});
+
+/** Drafts taken from the notes of the Paseo agent profiles, not measured. The user edits them on the roster screen. */
+const DEFAULT_SPECIALTY: Readonly<Record<string, string>> = {
+  "claude-opus": "주 구현",
+  "claude-fable": "어려운 문제 분석",
+  "claude-sonnet": "가벼운 작업",
+  "gemini-neon": "구현 대체",
+  "gemini-carbon": "검토",
+};
+
+/** "anthropic/claude-opus-5-5-fast" and "claude-opus-5-6" are both "claude-opus"; "gpt-6.3-astra" is "gpt-astra". */
+export function staffKey(model: string | null | undefined): string | null {
+  const id = (model ?? "").trim().toLowerCase();
+  const [family, ...rest] = id.slice(id.lastIndexOf("/") + 1).split(/[-_:\s]+/).filter(Boolean);
+  if (!family || family === "default") return null;
+  const line = rest.find((token) => !/^v?\d/.test(token));
+  return line ? `${family}-${line}` : family;
+}
+
+const capitalize = (text: string) => (text === "gpt" ? "GPT" : text.charAt(0).toUpperCase() + text.slice(1));
+
+export interface StaffCard {
+  key: string;
+  /** Nickname, or the line name ("Opus") until the user gives one. */
+  name: string;
+  nickname: string;
+  /** "Claude Opus" */
+  modelLabel: string;
+  specialty: string;
+  portrait: string | null;
+}
+
+export function staffCard(roster: Roster, key: string): StaffCard {
+  const member = roster.staff[key];
+  const words = key.split("-").map(capitalize);
+  const nickname = member?.nickname ?? "";
+  return {
+    key,
+    name: nickname || words[words.length - 1],
+    nickname,
+    modelLabel: words.join(" "),
+    specialty: member?.specialty ?? DEFAULT_SPECIALTY[key] ?? "",
+    portrait: member?.portrait ?? null,
+  };
+}
+
+/** Every employee: lines of the agent profiles in their order, then lines the user edited that no profile runs any more. */
+export function staffKeys(roster: Roster, models: readonly (string | null)[]): string[] {
+  const keys = models.map(staffKey).filter((key): key is string => key !== null);
+  return [...new Set([...keys, ...Object.keys(roster.staff)])];
+}
+
+/** Nickname first, then model label, key or line name. Null when nobody or more than one employee matches. */
+export function findStaff(cards: readonly StaffCard[], query: string): StaffCard | null {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return null;
+  const named = cards.filter((card) => card.nickname.toLowerCase() === wanted);
+  const matches = named.length > 0
+    ? named
+    : cards.filter((card) =>
+        [card.key, card.modelLabel.toLowerCase(), card.key.slice(card.key.indexOf("-") + 1)].includes(wanted),
+      );
+  return matches.length === 1 ? matches[0] : null;
+}
