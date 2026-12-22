@@ -12,14 +12,15 @@ import { quotaText, useProfileRows, useRoster } from "./staff-data.tsx";
 /** Picks through the plugin's composer API, the only way in the phone app. It cannot move a running chat to another provider. */
 export function StaffPanel({ composer, theme, onDone }: { composer: PluginComposer; theme: PluginTheme; onDone?(): void }) {
   const toast = useToast();
+  const profiles = useProfileRows().data?.effectiveRows.map((row) => row.profile) ?? [];
   const { agent } = composer;
   const only = composer.context === "agent" ? agent.provider : null;
   const pick = async (row: EffectiveProfileRow) => {
     try {
-      await applyThroughComposer(composer, row.profile);
+      await applyThroughComposer(composer, row.profile, profiles);
       onDone?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "직원을 바꾸지 못했습니다.");
+      toast.error(`다 바꾸지 못했습니다. 모델과 모드를 확인해 주세요. ${err instanceof Error ? err.message : ""}`);
     }
   };
   return (
@@ -27,15 +28,16 @@ export function StaffPanel({ composer, theme, onDone }: { composer: PluginCompos
       <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>누구에게 맡길까요?</Text>
       {only ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-          이 대화는 {only}에서 진행 중입니다. 흐린 직원으로 바꾸려면 모델 버튼을 누르고 「프로필」을 펼쳐 고르세요.
+          이 대화는 {only}에서 진행 중입니다. 흐린 직원으로 바꾸려면 모델 버튼을 누르고 「프로필」을 펼쳐 고르세요. 거기서 고른 변경이
+          대기 중이면 아래에서 골라도 다음 메시지 때 그쪽으로 바뀌니, 먼저 「취소」를 누르세요.
         </Text>
       ) : null}
-      <StaffCards agent={agent} currentKey={staffKey(agent.model)} stayOn={only} only={only} theme={theme} onPick={(row) => void pick(row)} />
+      <StaffCards agent={agent} currentKey={staffKey(agent.model)} stayOn={only} only={only} theme={theme} onPick={(row) => void pick(row)} onBlocked={() => toast.error("다른 제공사라 여기서는 바꿀 수 없습니다.")} />
     </View>
   );
 }
 
-export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPick }: {
+export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPick, onBlocked }: {
   agent: PluginComposer["agent"];
   currentKey: string | null;
   stayOn: string | null;
@@ -43,13 +45,23 @@ export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPi
   only?: string | null;
   theme: PluginTheme;
   onPick(row: EffectiveProfileRow): void;
+  /** Pressed a profile outside `only`. */
+  onBlocked?(): void;
 }) {
   const roster = useRoster();
-  const rows = useProfileRows().data?.effectiveRows ?? [];
+  const preview = useProfileRows();
+  const rows = preview.data?.effectiveRows ?? [];
   const runningKey = staffKey(agent.model);
   const outOfReach = (key: string) =>
     only !== null && !rows.some((row) => row.profile.provider === only && staffKey(row.profile.model) === key);
   const keys = staffKeys(roster, rows.map((row) => row.profile.model));
+  if (!preview.data) {
+    return (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+        {preview.isError ? "직원 프로필을 불러오지 못했습니다." : "불러오는 중…"}
+      </Text>
+    );
+  }
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
       {keys.sort((a, b) => Number(outOfReach(a)) - Number(outOfReach(b))).map((key) => (
@@ -63,6 +75,7 @@ export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPi
           activeProvider={key === currentKey && key === runningKey ? agent.provider : null}
           theme={theme}
           onPick={onPick}
+          onBlocked={onBlocked}
         />
       ))}
     </View>
@@ -70,7 +83,7 @@ export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPi
 }
 
 /** Pressing the card uses the best profile; an employee with several providers also lists them one by one. */
-function Candidate({ card, rows, stayOn, only, active, activeProvider, theme, onPick }: {
+function Candidate({ card, rows, stayOn, only, active, activeProvider, theme, onPick, onBlocked }: {
   card: StaffCard;
   rows: readonly EffectiveProfileRow[];
   stayOn: string | null;
@@ -80,6 +93,7 @@ function Candidate({ card, rows, stayOn, only, active, activeProvider, theme, on
   activeProvider: string | null;
   theme: PluginTheme;
   onPick(row: EffectiveProfileRow): void;
+  onBlocked?(): void;
 }) {
   const usable = rows.filter(isUsable);
   const reachable = (row: EffectiveProfileRow) => only === null || row.profile.provider === only;
@@ -88,8 +102,8 @@ function Candidate({ card, rows, stayOn, only, active, activeProvider, theme, on
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${card.name}에게 맡기기`}
-      disabled={!best}
-      onPress={() => best && onPick(best)}
+      disabled={usable.length === 0}
+      onPress={() => (best ? onPick(best) : onBlocked?.())}
       style={{
         width: 220,
         flexGrow: 1,
@@ -121,8 +135,8 @@ function Candidate({ card, rows, stayOn, only, active, activeProvider, theme, on
           key={row.profile.id}
           accessibilityRole="button"
           accessibilityLabel={`${card.name}, ${row.profile.name} 프로필로 맡기기`}
-          disabled={!reachable(row)}
-          onPress={() => onPick(row)}
+          // Never `disabled`: on native the card behind would take the press and apply another profile.
+          onPress={() => (reachable(row) ? onPick(row) : onBlocked?.())}
           style={{ flexDirection: "row", gap: 8, opacity: best && !reachable(row) ? 0.5 : 1 }}
         >
           <Text

@@ -99,10 +99,11 @@ describe("staff", () => {
       setThinking: call("thinking"), setOptions: call("options"),
     };
     const full = { ...profile("p", "claude", "claude-opus-5-6"), modeId: "bypass", thinkingOptionId: "high", options: { fast: true } };
-    await applyThroughComposer(composer, full);
+    await applyThroughComposer(composer, full, [full]);
     assert.deepEqual(calls.splice(0), ['model "claude-opus-5-6"', 'mode "bypass"', 'thinking "high"', 'options {"fast":true}']);
-    await applyThroughComposer(composer, profile("p", "opencode", "gemini-4-neon"));
-    assert.deepEqual(calls, ['provider "opencode"', 'model "gemini-4-neon"']);
+    const auto = { ...profile("a", "opencode", "gemini-4-carbon"), options: { auto_accept: true } };
+    await applyThroughComposer(composer, profile("p", "opencode", "gemini-4-neon"), [full, auto]);
+    assert.deepEqual(calls, ['provider "opencode"', 'model "gemini-4-neon"', 'options {"auto_accept":null}']);
   });
   it("the prompt lists nicknames only once there are some", () => {
     assert.equal(staffPrompt(RosterSchema.parse({})), null);

@@ -1,5 +1,5 @@
 // The composer's model button as an employee: press it, pick a face, and that employee's agent profile is applied.
-// On phones a composer item sits in the sheet the model button opens, so the faces are drawn there directly.
+// On phones and in narrow panes a composer item sits in the sheet the model button opens, so the faces are drawn there directly.
 
 import { type PluginComposerItemProps, type PluginHostProps, useComposer } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
@@ -10,7 +10,7 @@ import { staffCard, staffKey, staffKeyOfLabel, staffKeys } from "../shared/staff
 import { Portrait } from "./portrait.tsx";
 import { StaffCards, StaffPanel } from "./staff-cards.tsx";
 import { useProfileRows, useRoster } from "./staff-data.tsx";
-import { applyProfile, openModelList, STAFF_BUTTON_ID, watchModelLabel } from "./web.ts";
+import { applyProfile, isInToolbar, openModelList, STAFF_BUTTON_ID, watchModelLabel } from "./web.ts";
 
 export const showsStaffButton = (layout: PluginHostProps["layout"]) => layout.platform === "web" && !layout.compact;
 
@@ -22,9 +22,15 @@ export function StaffPicker({ theme, layout }: PluginComposerItemProps) {
   const button = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState("");
+  const [inSheet, setInSheet] = useState(false);
   const shown = showsStaffButton(layout);
-  useEffect(() => (shown ? watchModelLabel(button.current, setLabel) : undefined), [shown]);
-  if (layout.compact) return <StaffPanel composer={composer} theme={theme} />;
+  useEffect(() => {
+    if (!shown) return;
+    // Paseo also uses the sheet in narrow panes of a wide window.
+    setInSheet(!isInToolbar(button.current));
+    return watchModelLabel(button.current, setLabel);
+  }, [shown]);
+  if (layout.compact || inSheet) return <StaffPanel composer={composer} theme={theme} />;
   if (!shown) return null;
 
   const keys = staffKeys(roster, rows.map((row) => row.profile.model));
