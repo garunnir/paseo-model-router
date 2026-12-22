@@ -1,0 +1,229 @@
+// The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at an empty folder.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, afterEach, describe, it, mock } from "node:test";
+import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../shared/types.ts";
+
+const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
+process.env.PASEO_HOME = home;
+process.env.PASEO_BIN = path.join(home, "no-paseo-here");
+const { default: contribute } = await import("../index.server.ts");
+after(() => rmSync(home, { recursive: true, force: true }));
+
+const PROFILES = [
+  { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto", thinkingOptionId: "high" },
+  { id: "neon", name: "Neon", provider: "antigravity", model: "gemini-4-neon", modeId: "full-access", options: { fast: true } },
+  { id: "astra", name: "Astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access" },
+];
+
+const report = (providerId: string, windowId: string, remainingPct: number) => ({
+  providerId, status: "available", fetchedAt: new Date().toISOString(), windows: [{ id: windowId, label: windowId, remainingPct }],
+});
+
+interface World {
+  policy?: Partial<RouterSettings> | "unreadable";
+  staff?: Record<string, { nickname: string }>;
+  left?: { claude?: number; gemini?: number; codex?: number };
+  agent?: Record<string, unknown>;
+}
+
+let stop: (() => unknown) | undefined;
+afterEach(() => {
+  void stop?.();
+  mock.restoreAll();
+});
+
+function start(world: World) {
+  const errors = mock.method(console, "error", () => {}).mock;
+  const hooks: Record<string, ((event: any, context: any) => Promise<any>)[]> = {};
+  const handlers: Record<string, (input: any, context: any) => Promise<any>> = {};
+  const notes: { title: string; key: string }[] = [];
+  const read = (id: string) => async () => {
+    if (id === "roster") return { status: "ready", values: { staff: world.staff ?? {} }, revision: "1" };
+    if (world.policy === "unreadable") return { status: "invalid", error: "broken" };
+    const values = { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [], profileModelsOnly: false, ...world.policy };
+    return { status: "ready", values, revision: "1" };
+  };
+  const paseo = {
+    config: { get: async () => ({ config: { agentProfiles: PROFILES, providers: {} } }) },
+    providers: {
+      listAvailable: async () => ({ providers: [] }),
+      listUsage: async () => ({
+        providers: [
+          report("claude", "weekly", world.left?.claude ?? 80),
+          report("antigravity", "gemini-weekly", world.left?.gemini ?? 80),
+          report("codex", "weekly", world.left?.codex ?? 80),
+        ],
+      }),
+    },
+    agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } }) }) },
+  };
+  stop = contribute({
+    registerSettings: ({ id }: { id: string }) => ({ read: read(id), subscribe: () => () => {} }),
+    handle: (contract: { name: string }, handler: any) => void (handlers[contract.name] = handler),
+    addHook: (name: string, hook: any) => {
+      (hooks[name] ??= []).push(hook);
+      return () => {};
+    },
+    notifications: { send: async (note: any) => void notes.push(note) },
+  } as any);
+  /** Runs a "before" hook chain: each hook gets what the one ahead of it returned. */
+  const chain = async (name: string, request: any) => {
+    for (const hook of hooks[name]) request = (await hook({ request }, { paseo })) ?? request;
+    return request;
+  };
+  return {
+    notes,
+    errors: () => errors.calls.map((call) => call.arguments.join(" ")).filter((line) => !line.includes("picker model sync")),
+    open: (request: object = {}) => chain("agent.open.before", { purpose: "interactive", reason: "create", provider: "claude", agentId: "a", tools: [], ...request }),
+    create: (config: object, rest: object = {}) => chain("agent.create.before", { config: { provider: "claude", ...config }, ...rest }),
+    turnEnds: async (agent: object = {}, outcome = "completed") => {
+      const event = { agent: { id: "a", provider: "claude", workspaceId: "w", ...agent }, outcome: { kind: outcome } };
+      for (const hook of hooks["agent.turn.after"]) await hook(event, { paseo });
+    },
+    call: (name: string, input: object) => handlers[name](input, { paseo }),
+    async pick(input: object) {
+      const { tools } = await this.open();
+      return tools[0].execute({ role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude" } });
+    },
+  };
+}
+
+describe("session open", () => {
+  it("an interactive session gets pick_model, the hint, the rules and the nicknames", async () => {
+    const request = await start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } }).open();
+    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model"]);
+    assert.equal(request.appendSystemPrompt.length, 3);
+    assert.match(request.appendSystemPrompt[2], /칸나 = Claude Opus 5\.6/);
+  });
+  it("a helper gets the tool and the hint; a queue worker and a history open get nothing", async () => {
+    const plugin = start({});
+    assert.equal((await plugin.open({ background: true })).appendSystemPrompt.length, 1);
+    assert.deepEqual((await plugin.open({ labels: { "sq.run": "1" } })).tools, []);
+    assert.deepEqual((await plugin.open({ purpose: "history" })).tools, []);
+  });
+  it("both injections can be switched off", async () => {
+    const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open({ background: true });
+    assert.deepEqual(request.tools, []);
+    assert.equal(request.appendSystemPrompt, undefined);
+  });
+});
+
+describe("pick_model", () => {
+  it("answers with the pick as text and as data", async () => {
+    const result = await start({}).pick({});
+    assert.equal(result.isError, false);
+    assert.match(result.text, /^1\. Opus \(claude\/claude-opus-5-6, mode=auto, thinking=high\)/);
+    assert.equal(result.structuredContent.picks[0].profileId, "opus");
+  });
+  it("keeps to a named employee, and says who there is when the name is unknown", async () => {
+    const plugin = start({ staff: { "gemini-neon-4": { nickname: "네온" } } });
+    assert.equal((await plugin.pick({ staff: "네온" })).structuredContent.picks[0].profileId, "neon");
+    const unknown = await plugin.pick({ staff: "아무개" });
+    assert.equal(unknown.isError, true);
+    assert.match(unknown.text, /네온 \(Gemini Neon 4\)/);
+  });
+  it("tells the agent to ask the user when the named employee is at the floor", async () => {
+    const result = await start({ left: { gemini: 1 } }).pick({ staff: "Neon" });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /not available: .*quota.*Ask the user/);
+  });
+  it("picks nobody while the policy cannot be read", async () => {
+    const result = await start({ policy: "unreadable" }).pick({});
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent, undefined);
+  });
+});
+
+describe("agent creation", () => {
+  it("refuses a blocked provider, except for internal and bypassing requests", async () => {
+    const plugin = start({ policy: { blockedProviders: ["Codex"] } });
+    await assert.rejects(plugin.create({ provider: "codex" }), /is blocked/);
+    assert.equal((await plugin.create({ provider: "codex", internal: true })).config.provider, "codex");
+    assert.equal((await plugin.create({ provider: "codex" }, { metadata: { "model-router.bypass": true } })).config.provider, "codex");
+  });
+  it("leaves a model at its floor alone unless automatic fallback is on", async () => {
+    const request = await start({ left: { claude: 1 } }).create({ model: "claude-opus-5-6" });
+    assert.equal(request.config.model, "claude-opus-5-6");
+    assert.deepEqual(request.metadata, { "model-router.createdModel": "claude-opus-5-6" });
+  });
+  it("automatic fallback replaces the whole profile and records from where and why", async () => {
+    const request = await start({ policy: { createGuardMode: "auto-fallback" }, left: { claude: 1 } }).create({
+      model: "claude-opus-5-6", modeId: "auto", thinkingOptionId: "high", providerOptions: { mine: 1 }, featureValues: { x: 1 }, title: "kept",
+    });
+    assert.deepEqual(request.config, {
+      provider: "antigravity", model: "gemini-4-neon", modeId: "full-access", thinkingOptionId: undefined, providerOptions: { fast: true }, title: "kept",
+    });
+    assert.deepEqual(request.metadata, {
+      "model-router.reroutedFrom": "claude/claude-opus-5-6",
+      "model-router.rerouteReason": "weekly quota <= 3%",
+      "model-router.createdModel": "gemini-4-neon",
+    });
+  });
+  it("the tool diet applies to the request the guard let through", async () => {
+    const request = await start({}).create({ model: "claude-opus-5-6" }, { env: { MODEL_ROUTER_DISALLOWED_TOOLS: "Agent" } });
+    assert.deepEqual(request.config.providerOptions.disallowedTools, ["Agent"]);
+  });
+});
+
+describe("after a turn", () => {
+  const allOut = { claude: 1, gemini: 1, codex: 1 };
+  it("a chat with quota left stays", async () => {
+    const plugin = start({});
+    await plugin.turnEnds();
+    assert.deepEqual([plugin.notes, plugin.errors()], [[], []]);
+  });
+  it("a chat at its floor is moved (here the move fails: there is no daemon)", async () => {
+    const plugin = start({ left: { claude: 1 } });
+    await plugin.turnEnds();
+    assert.match(plugin.errors().join(), /mid-session move failed/);
+    // The failure releases the chat: the next turn tries again.
+    await plugin.turnEnds();
+    assert.equal(plugin.errors().length, 2);
+  });
+  it("says once that nobody can take over", async () => {
+    const world: World = { left: { ...allOut } };
+    const plugin = start(world);
+    await plugin.turnEnds();
+    await plugin.turnEnds();
+    assert.deepEqual(plugin.notes.map((note) => note.key), ["handover-none-a"]);
+    world.left = {};
+    await plugin.turnEnds();
+    world.left = allOut;
+    await plugin.turnEnds();
+    assert.equal(plugin.notes.length, 2);
+  });
+  it("never touches these", async () => {
+    const quiet = async (world: World, agent?: object, outcome?: string) => {
+      const plugin = start({ left: allOut, ...world });
+      await plugin.turnEnds(agent, outcome);
+      assert.deepEqual([plugin.notes, plugin.errors()], [[], []]);
+      void stop?.();
+      mock.restoreAll();
+    };
+    await quiet({}, {}, "canceled");
+    await quiet({}, { background: true });
+    await quiet({}, { parentAgentId: "p" });
+    await quiet({}, { workspaceId: null });
+    await quiet({ agent: { labels: { "sq.run": "1" } } });
+    await quiet({ agent: { status: "running" } });
+    await quiet({ agent: { archivedAt: "2026-12-22" } });
+    await quiet({ policy: { midSessionSwitch: "off" } });
+    await quiet({ policy: "unreadable" });
+  });
+});
+
+describe("screens", () => {
+  it("the preview lists every profile and answers for each seat", async () => {
+    const preview = await start({}).call("router.preview", {});
+    assert.deepEqual(preview.effectiveRows.map((row: any) => row.profile.id), ["opus", "neon", "astra"]);
+    assert.deepEqual(Object.keys(preview.decisions), ["primary", "light", "advisor", "orchestrator"]);
+    assert.equal(preview.poolRemaining.claude.weekly, 80);
+  });
+  it("a send to a profile switched off is refused before the daemon is asked", async () => {
+    const plugin = start({ policy: { entries: [{ profileId: "neon", enabled: false, roles: ["primary"] }] } });
+    await assert.rejects(plugin.call("staff.send", { agentId: "a", profileId: "neon", text: "x", messageId: "m" }), /쓸 수 없습니다/);
+  });
+});
