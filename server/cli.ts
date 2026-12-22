@@ -101,12 +101,21 @@ function loadSettings(paseoHome: string): { settings: RouterSettings | null; sou
     path.join(paseoHome, "plugin-settings", "paseo-model-router", "policy.json"),
   ];
   for (const file of candidates) {
-    if (!fs.existsSync(file)) continue;
-    const raw = readJsonFile(file);
-    if (raw && typeof raw === "object") {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      return { settings: null, source: file };
+    }
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       const obj = raw as Record<string, unknown>;
-      const values = obj.values && typeof obj.values === "object" ? obj.values : raw;
-      const version = typeof obj.version === "number" ? obj.version : 1;
+      const wrapped = "values" in obj || "version" in obj;
+      const values = wrapped ? obj.values : raw;
+      const version = wrapped ? obj.version : 1;
+      if ((version !== 1 && version !== 2) || !values || typeof values !== "object" || Array.isArray(values)) {
+        return { settings: null, source: file };
+      }
       const parsed = RouterSettingsSchema.safeParse(
         version < 2 ? migrateRouterSettingsV1(values) : values,
       );
