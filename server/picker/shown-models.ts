@@ -1,6 +1,6 @@
 // Keeps Paseo's "shown models" (`agents.providers.<id>.shownModels`) on the models of the agent profiles. Pickers put those
 // first and fold the rest away; the provider settings and the profile editor still list every model, which is why this never
-// writes `models` (that replaces the list everywhere). client/web.ts hides the folded rest where the app runs as a web page.
+// writes `models` (that replaces the list everywhere). client/web/model-rows.ts hides the folded rest where the app runs as a web page.
 
 import type { RouterProfile } from "../../shared/route.ts";
 import { withDaemon } from "../paseo/daemon-client.ts";

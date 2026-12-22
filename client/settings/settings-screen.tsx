@@ -76,7 +76,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       style={page}
       contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 20, paddingBottom: 40 }}
     >
-      <PreviewSection {...form} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
+      <PreviewSection {...form} failed={preview.isError} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
       <PrioritySection {...form} onDragging={setDragging} />
       <FloorsSection {...form} />
       <ProvidersSection {...form} />

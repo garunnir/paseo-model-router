@@ -22,7 +22,8 @@ export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
   const preview = useProfileRows();
   const rows = preview.data?.effectiveRows ?? [];
   const runningKey = staffKey(agent.model);
-  if (!preview.data) {
+  // A failed refresh keeps the old rows, but what they allow may no longer hold.
+  if (!preview.data || preview.isError) {
     return (
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
         {preview.isError ? "직원 프로필을 불러오지 못했습니다." : "불러오는 중…"}

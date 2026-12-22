@@ -19,7 +19,7 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 ## Two rules the code relies on
 
 1. Whether a profile may work is decided once, in `evaluateProfiles`. Read `row.verdict`; do not test the switch, the block list or the floor again.
-2. An unreadable policy is `null`, never the defaults: those block Codex and know nothing of what the user switched off. Say what happens then at each read.
+2. An unreadable policy is `null`, never the defaults: those block Codex and know nothing of what the user switched off. Say what happens then at each read. Only `open-session.ts` uses them, for what to inject.
 
 ## Used from outside: do not move or rename
 
@@ -29,6 +29,6 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 
 ## Working here
 
-- This checkout is live. The daemon loads it on `paseo plugin reload model-router`, but the queue runs `server/cli.ts` straight from disk: do larger work in a git worktree. A reload reopens every open chat before its next prompt.
-- Check: `npm test` and `npm run typecheck`. There are no client tests; look at the screens in Paseo.
+- `Z:\Work\Project\paseo-model-router` is live. The daemon loads it on `paseo plugin reload model-router`, but the queue runs `server/cli.ts` straight from disk: do larger work in a git worktree. A reload reopens every open chat before its next prompt.
+- Check: `npm test` and `npm run typecheck`. Client tests cover pure functions only; look at the screens in Paseo.
 - Topic branch, then `merge: <topic> - <result>`.

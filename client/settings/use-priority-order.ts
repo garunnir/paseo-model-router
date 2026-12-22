@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProfileRule } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
+import { currentRules } from "./current-rules.ts";
 import { type DragState, dropIndex, shiftFor } from "./drag-reorder.tsx";
 import type { PolicyForm } from "./policy-form.ts";
 
@@ -16,7 +17,7 @@ export function usePriorityOrder({ values, preview, save }: PolicyForm, onDraggi
   const saved = preview?.effectiveRows ?? [];
   const rows = pendingOrder ? [...saved].sort((a, b) => rank(a.profile.id) - rank(b.profile.id)) : saved;
 
-  const rules = preview ? saved.map((row) => row.rule) : values.entries;
+  const rules = preview ? currentRules(values.entries, saved) : values.entries;
   const setRule = (profileId: string, change: (rule: ProfileRule) => ProfileRule) =>
     void save({ entries: rules.map((rule) => (rule.profileId === profileId ? change(rule) : rule)) });
 
@@ -56,6 +57,8 @@ export function usePriorityOrder({ values, preview, save }: PolicyForm, onDraggi
       setCurrent(null);
       onDragging(false);
       if (!commit || !ended) return;
+      // The list changed under the drag: its distances mean nothing any more.
+      if (rows[ended.from]?.profile.id !== ended.profileId) return;
       const target = dropIndex(heightsOf(rows), ended.from, ended.dy);
       if (target === ended.from) return;
       const ids = rows.map((row) => row.profile.id);
