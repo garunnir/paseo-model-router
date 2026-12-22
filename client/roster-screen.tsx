@@ -12,7 +12,7 @@ import { Portrait } from "./portrait.tsx";
 import { QuotaLines, useMonthRecords, useProfileRows } from "./staff-data.tsx";
 import { canPickPicture, pickPortrait } from "./web.ts";
 
-const ROLE_LABEL: Record<ProfileRole, string> = { primary: "기본", light: "경량", advisor: "어드바이저" };
+const ROLE_LABEL: Record<ProfileRole, string> = { primary: "기본", light: "경량", advisor: "어드바이저", orchestrator: "오케스트레이터" };
 const MAX_WORK_LINES = 4;
 /** The running month, and the one before it until the 8th closes it. */
 const SHOWN_MONTHS = 2;
@@ -163,6 +163,8 @@ function StaffCardView({ card, theme, compact, months, award, rows, work, onUpda
   const [uploading, setUploading] = useState(false);
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
   const roles = [...new Set(rows.filter(isUsable).flatMap((row) => row.rule.roles))];
+  /** The orchestrator role is the user's own chat, not work handed out. */
+  const handedOut = roles.filter((role) => role !== "orchestrator");
 
   const upload = async () => {
     setUploading(true);
@@ -246,7 +248,8 @@ function StaffCardView({ card, theme, compact, months, award, rows, work, onUpda
             onSave={(specialty) => onUpdate({ specialty })}
           />
           <Text style={{ ...muted, paddingHorizontal: 8 }}>
-            {roles.length > 0 ? `자동 배정: ${roles.map((role) => ROLE_LABEL[role]).join(" · ")}` : "자동 배정 안 함"}
+            {roles.includes("orchestrator") ? `${ROLE_LABEL.orchestrator} · ` : ""}
+            {handedOut.length > 0 ? `자동 배정: ${handedOut.map((role) => ROLE_LABEL[role]).join(" · ")}` : "자동 배정 안 함"}
           </Text>
         </View>
       </View>

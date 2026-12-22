@@ -74,6 +74,12 @@ describe("staff", () => {
   it("naming someone overrides neither the routing switch nor a blocked provider", () => {
     assert.deepEqual(picksOf("claude-fable-5-2", "primary"), []);
   });
+  it("naming an orchestrator-only employee hands out nobody", () => {
+    const orchestrator = { ...settings, entries: settings.entries.map((e) => (e.profileId === "opus" ? { ...e, roles: ["orchestrator" as const] } : e)) };
+    const decision = selectStaff({ profiles: PROFILES, settings: orchestrator, usage: [], role: "primary" }, "claude-opus-5-6");
+    assert.deepEqual(decision.picks, []);
+    assert.match(decision.skipped[0].reason, /orchestrator only/);
+  });
   it("an employee at the quota floor is reported, not used up and not replaced", () => {
     const usage = ["claude", "antigravity"].map((providerId) => ({
       providerId,

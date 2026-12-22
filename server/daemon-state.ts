@@ -15,9 +15,9 @@ export interface DaemonState {
 }
 
 export interface SettingsCache<Values> {
-  /** Returns null if settings cannot be read (fail closed for side-effecting hooks). */
+  /** Returns null if settings cannot be read (fail closed: hooks with side effects and pick_model). */
   readReady(): Promise<Values | null>;
-  /** Falls back to defaults for read-only views and pick_model. */
+  /** Falls back to defaults for read-only views. */
   readOrDefault(): Promise<Values>;
   stop(): void;
 }

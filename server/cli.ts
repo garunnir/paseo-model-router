@@ -4,18 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_ROUTER_SETTINGS,
+  DelegateRoleSchema,
   migrateRouterSettingsV1,
-  RouterRoleSchema,
   RouterSettingsSchema,
+  type DelegateRole,
   type RouterProfile,
-  type RouterRole,
   type RouterSettings,
 } from "../shared/types.ts";
 import { selectModels } from "./router.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
 
 interface CliArgs {
-  role: RouterRole;
+  role: DelegateRole;
   count: number;
   refresh: boolean;
   unattended: boolean;
@@ -46,7 +46,7 @@ function parseArgs(argv: string[]): CliArgs {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--role" && argv[i + 1]) {
-      const parsed = RouterRoleSchema.safeParse(argv[++i]);
+      const parsed = DelegateRoleSchema.safeParse(argv[++i]);
       if (parsed.success) args.role = parsed.data;
     } else if (a === "--count" && argv[i + 1]) {
       const n = Number(argv[++i]);
@@ -94,17 +94,28 @@ function readJsonFile(filePath: string): unknown | null {
   }
 }
 
-function loadSettings(paseoHome: string): { settings: RouterSettings; source: string } {
+/** `settings: null` = a policy file is there but cannot be read: the defaults must not stand in for it. */
+function loadSettings(paseoHome: string): { settings: RouterSettings | null; source: string } {
   const candidates = [
     path.join(paseoHome, "plugin-settings", "model-router", "policy.json"),
     path.join(paseoHome, "plugin-settings", "paseo-model-router", "policy.json"),
   ];
   for (const file of candidates) {
-    const raw = readJsonFile(file);
-    if (raw && typeof raw === "object") {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      return { settings: null, source: file };
+    }
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       const obj = raw as Record<string, unknown>;
-      const values = obj.values && typeof obj.values === "object" ? obj.values : raw;
-      const version = typeof obj.version === "number" ? obj.version : 1;
+      const wrapped = "values" in obj || "version" in obj;
+      const values = wrapped ? obj.values : raw;
+      const version = wrapped ? obj.version : 1;
+      if ((version !== 1 && version !== 2) || !values || typeof values !== "object" || Array.isArray(values)) {
+        return { settings: null, source: file };
+      }
       const parsed = RouterSettingsSchema.safeParse(
         version < 2 ? migrateRouterSettingsV1(values) : values,
       );
@@ -112,6 +123,7 @@ function loadSettings(paseoHome: string): { settings: RouterSettings; source: st
         return { settings: parsed.data, source: file };
       }
     }
+    return { settings: null, source: file };
   }
   return { settings: DEFAULT_ROUTER_SETTINGS, source: "defaults" };
 }
@@ -218,6 +230,15 @@ function fetchUsageViaCli(paseoHome: string, refresh: boolean): {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const { settings, source } = loadSettings(args.home);
+  if (!settings) {
+    // The defaults know neither the OFF switches nor which profile is orchestrator only.
+    const warning = `Model Router policy at ${source} could not be read; nobody is picked.`;
+    process.stdout.write(
+      JSON.stringify({ ok: false, fetchedAt: new Date().toISOString(), settingsSource: source, role: args.role, pick: null, picks: [], skipped: [], warnings: [warning] }) + "\n",
+    );
+    process.exitCode = 1;
+    return;
+  }
   const { profiles, disabledProviders } = loadConfig(args.home);
   const { usage, warnings: usageWarnings } = fetchUsageViaCli(args.home, args.refresh);
 

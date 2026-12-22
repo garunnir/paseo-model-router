@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 ﻿import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -563,4 +566,75 @@ test("v1 settings migrate: global floor -> both kinds, pool weekly -> max(global
   assert.deepEqual(migrated.quotaThresholdsByPool, { codex: { weekly: 20 }, claude: { weekly: 5 } });
   assert.equal("minRemainingPct" in migrated, false);
   assert.deepEqual(migrated.blockedProviders, ["codex"]);
+});
+
+const ORCHESTRATOR_USAGE = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 80, claudeWk: 80 });
+const withRoles = (roles: Record<string, RouterSettings["entries"][number]["roles"]>): RouterSettings => ({
+  ...DEFAULT_ROUTER_SETTINGS,
+  blockedProviders: [],
+  entries: Object.entries(roles).map(([profileId, list]) => ({ profileId, enabled: true, roles: list })),
+});
+
+test("an orchestrator-only profile is handed out for no other role, not even as a fallback", () => {
+  const settings = withRoles({ direct_claude: ["orchestrator"], agy_carbon: ["advisor"] });
+  for (const role of ["primary", "light", "advisor", "diverse"] as const) {
+    const res = selectModels({ profiles: PROFILES, usage: ORCHESTRATOR_USAGE, settings, role, count: 5, nowMs: NOW });
+    assert.ok(res.picks.length > 0, role);
+    assert.ok(res.picks.every((p) => p.profileId !== "direct_claude"), role);
+    assert.match(res.skipped.find((s) => s.profileId === "direct_claude")?.reason ?? "", /orchestrator only/);
+  }
+  // Alone and with quota left, it is still not the answer; at the floor it is not the emergency fallback either.
+  const alone = PROFILES.filter((p) => p.id === "direct_claude");
+  assert.deepEqual(selectModels({ profiles: alone, usage: ORCHESTRATOR_USAGE, settings, nowMs: NOW }).picks, []);
+  const atFloor = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 0, claudeWk: 0 });
+  assert.deepEqual(selectModels({ profiles: alone, usage: atFloor, settings, nowMs: NOW }).picks, []);
+});
+
+test("an orchestrator that also has a work role is handed out in that role", () => {
+  const settings = withRoles({ direct_claude: ["orchestrator", "primary"] });
+  const res = selectModels({ profiles: PROFILES, usage: ORCHESTRATOR_USAGE, settings, role: "primary", nowMs: NOW });
+  assert.equal(res.picks[0].profileId, "direct_claude");
+  assert.equal(res.picks[0].outsideRole, false);
+});
+
+test("the orchestrator seat: tagged profiles first, then primary ones, then the rest", () => {
+  const settings = withRoles({
+    agy_carbon: ["light"],
+    agy_claude: ["primary"],
+    direct_claude: ["orchestrator"],
+    agy_neon: ["advisor"],
+  });
+  // Only the four tagged above: the other fixtures would default to primary.
+  const profiles = PROFILES.filter((p) => settings.entries.some((entry) => entry.profileId === p.id));
+  const pick = (usage: ReturnType<typeof makeCliUsage>) =>
+    selectModels({ profiles, usage, settings, role: "orchestrator", count: 5, nowMs: NOW }).picks;
+  assert.deepEqual(pick(ORCHESTRATOR_USAGE).map((p) => p.profileId), ["direct_claude", "agy_claude", "agy_carbon", "agy_neon"]);
+  assert.deepEqual(pick(ORCHESTRATOR_USAGE).slice(0, 2).map((p) => p.outsideRole), [false, true]);
+  // No orchestrator has quota left: the seat goes where a primary request would.
+  const claudeOut = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 0, claudeWk: 0 });
+  assert.equal(pick(claudeOut)[0].profileId, "agy_claude");
+});
+
+test("CLI refuses broken policy envelopes and inaccessible paths before querying usage", (t) => {
+  const home = fs.mkdtempSync(path.resolve(".policy-test-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, "plugin-settings", "model-router");
+  fs.mkdirSync(dir, { recursive: true });
+  const check = () => {
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", "server/cli.ts", "--home", home], {
+      encoding: "utf8", env: { ...process.env, PASEO_BIN: path.join(home, "unused") },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.deepEqual(output.picks, []);
+    assert.match(output.warnings[0], /policy .* could not be read/);
+  };
+  for (const body of ['{"version":2,"values":null}', '{"version":2}', '[]', '{']) {
+    fs.writeFileSync(path.join(dir, "policy.json"), body);
+    check();
+  }
+  const policy = path.join(dir, "policy.json");
+  fs.unlinkSync(policy);
+  fs.mkdirSync(policy);
+  check();
 });

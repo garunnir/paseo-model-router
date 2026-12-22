@@ -7,9 +7,9 @@ import { z } from "zod";
 import {
   configWrittenSubscription,
   DEFAULT_ROUTER_SETTINGS,
+  DelegateRoleSchema,
   pickerModelsSubscription,
   previewRouteRpc,
-  RouterRoleSchema,
   rosterSettings,
   routerSettings,
   sendToStaffRpc,
@@ -49,7 +49,7 @@ export default function contribute(server: PluginServerContext) {
     description:
       "Select the best available Paseo agent profile (provider, model, modeId, thinkingOptionId) according to Model Router priority, blocked-provider rules, and live quota windows (including Antigravity 3p vs gemini split). Always call this before spawning subagents, advisors, arena candidates, handovers, or schedules.",
     input: z.object({
-      role: RouterRoleSchema.default("primary").describe(
+      role: DelegateRoleSchema.default("primary").describe(
         "primary = main coding/planning; light = faster/lighter tasks; advisor = second opinion preferring a different model family; diverse = distinct models for arena/committee.",
       ),
       count: z
@@ -85,10 +85,11 @@ export default function contribute(server: PluginServerContext) {
         ),
     }),
     async execute(input, context) {
-      const [settings, roster] = await Promise.all([
-        settingsCache.readOrDefault(),
-        rosterCache.readOrDefault(),
-      ]);
+      // Fail closed: the defaults know neither the OFF switches nor which profile is orchestrator only.
+      const [settings, roster] = await Promise.all([settingsCache.readReady(), rosterCache.readOrDefault()]);
+      if (!settings) {
+        return { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
+      }
       const [state, callerRefetch] = await Promise.all([
         fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
         context.paseo.agents
@@ -174,6 +175,7 @@ export default function contribute(server: PluginServerContext) {
         primary: selectModels({ ...common, role: "primary", count: 1 }),
         light: selectModels({ ...common, role: "light", count: 1 }),
         advisor: selectModels({ ...common, role: "advisor", count: 1 }),
+        orchestrator: selectModels({ ...common, role: "orchestrator", count: 1 }),
       },
     };
   });
@@ -328,27 +330,12 @@ export default function contribute(server: PluginServerContext) {
       // Antigravity or when a non-Antigravity agent is violated and may fall back to Antigravity.
       const canRefresh = () => Date.now() - lastUsageRefreshMs > USAGE_REFRESH_MIN_MS;
       const isAgy = agent.provider.toLowerCase() === "antigravity";
-      let refreshed = isAgy && canRefresh();
+      const refreshed = isAgy && canRefresh();
       if (refreshed) lastUsageRefreshMs = Date.now();
-      let state = await fetchDaemonState(paseo, refreshed);
-
-      let plan = planReroute({
-        profiles: state.profiles,
-        disabledProviders: state.disabledProviders,
-        usage: state.usage,
-        settings,
-        provider: agent.provider,
-        model,
-        requireOtherPool: true,
-        requireModel: true,
-        readOnly: isReadOnly,
-      });
-
-      if (plan.kind !== "ok" && !refreshed && canRefresh()) {
-        refreshed = true;
-        lastUsageRefreshMs = Date.now();
-        state = await fetchDaemonState(paseo, true);
-        plan = planReroute({
+      // The user's own chat: it moves to an orchestrator profile first.
+      const planMove = async (refresh: boolean) => {
+        const state = await fetchDaemonState(paseo, refresh);
+        return planReroute({
           profiles: state.profiles,
           disabledProviders: state.disabledProviders,
           usage: state.usage,
@@ -358,7 +345,14 @@ export default function contribute(server: PluginServerContext) {
           requireOtherPool: true,
           requireModel: true,
           readOnly: isReadOnly,
+          role: "orchestrator",
         });
+      };
+
+      let plan = await planMove(refreshed);
+      if (plan.kind !== "ok" && !refreshed && canRefresh()) {
+        lastUsageRefreshMs = Date.now();
+        plan = await planMove(true);
       }
 
       if (plan.kind === "ok") {
