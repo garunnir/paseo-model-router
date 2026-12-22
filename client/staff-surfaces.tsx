@@ -7,14 +7,16 @@ import {
   type PluginWorkspaceRowBadgeItemProps,
   useAgent,
   useAgents,
+  useComposers,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { useMemo } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text } from "react-native";
 import { type StaffCard, staffCard, staffKey } from "../shared/staff.ts";
-import { Portrait, usePortraitIcon } from "./portrait.tsx";
+import { usePortraitIcon } from "./portrait.tsx";
+import { StaffPanel } from "./staff-cards.tsx";
 import { showsStaffButton } from "./staff-picker.tsx";
-import { QuotaLines, useProfileRows, useRoster } from "./staff-data.tsx";
+import { useRoster } from "./staff-data.tsx";
 
 export const ROSTER_SCREEN = "roster";
 const MAX_FACES = 3;
@@ -42,7 +44,7 @@ function FaceBadge({ card, named }: { card: StaffCard; named: boolean }) {
   return <WorkspaceRowBadge icon={icon} label={named ? card.name : undefined} accessibilityLabel={card.name} />;
 }
 
-/** Only where the staff button is missing: phones and narrow windows. */
+/** The way in where the staff button is missing: phones, narrow windows and tablets. */
 export function StaffPill({ agentId, layout, openPopover }: PluginComposerPillItemProps) {
   const key = staffKey(useAgent(agentId, (agent) => agent.model));
   // Older apps give the popover no agent ID, so it is bound here.
@@ -62,27 +64,12 @@ function FacePill({ staff, onPress }: { staff: string; onPress(): void }) {
   return <ComposerPill icon={icon} label={card.name} title={`${card.name} · ${card.modelLabel}`} onPress={onPress} />;
 }
 
-function StaffPopover({ theme, agentId, openScreen }: PluginPopoverProps & { agentId: string }) {
-  const agent = useAgent(agentId, ({ model, provider }) => ({ model, provider }));
-  const roster = useRoster();
-  const preview = useProfileRows();
-  const key = staffKey(agent?.model);
-  if (!agent || !key) return null;
-  const card = staffCard(roster, key);
-  const rows = (preview.data?.effectiveRows ?? []).filter((row) => staffKey(row.profile.model) === key);
+function StaffPopover({ theme, agentId, openScreen, close }: PluginPopoverProps & { agentId: string }) {
+  const [composer] = useComposers({ agentId });
+  if (!composer) return null;
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
-        <Portrait face={card} size={112} />
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: 18, fontWeight: "700" }}>{card.name}</Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{agent.model}</Text>
-          {card.specialty ? (
-            <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{card.specialty}</Text>
-          ) : null}
-        </View>
-      </View>
-      <QuotaLines rows={rows} theme={theme} currentProvider={agent.provider} />
+      <StaffPanel composer={composer} theme={theme} onDone={close} />
       <Pressable accessibilityRole="button" onPress={() => openScreen({ screenId: ROSTER_SCREEN })}>
         <Text style={{ color: theme.colors.accent, fontSize: 13, fontWeight: "600" }}>직원 명부 열기</Text>
       </Pressable>

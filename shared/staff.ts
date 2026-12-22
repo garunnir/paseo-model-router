@@ -1,7 +1,7 @@
 // Staff roster: one employee per model line. The line survives version bumps and is shared by every provider that runs it.
 
 import { z } from "zod";
-import { type EffectiveProfileRow, QUOTA_WINDOW_KINDS } from "./types.ts";
+import { type EffectiveProfileRow, QUOTA_WINDOW_KINDS, type RouterProfile } from "./types.ts";
 
 export const PORTRAIT_PATTERN = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 
@@ -112,4 +112,36 @@ export function profileFor(rows: readonly EffectiveProfileRow[], stayOn: string 
     (best, row) => (best && score(best) >= score(row) ? best : row),
     null,
   );
+}
+
+type ProfileOptions = Record<string, z.core.util.JSONType>;
+
+/** The part of Paseo's PluginComposer used here; shared code cannot import the client module, not even its types. */
+interface ProfileTarget {
+  readonly agent: { readonly provider: string | null };
+  setProvider(provider: string): Promise<void>;
+  setModel(modelId: string): Promise<void>;
+  setMode(modeId: string): Promise<void>;
+  setThinking(thinkingOptionId: string): Promise<void>;
+  setOptions(patch: ProfileOptions): Promise<void>;
+}
+
+/**
+ * Applies an agent profile field by field. Provider and model come first: each resets what depends on it.
+ * Options another of `profiles` sets on this provider are cleared, or they would stay on from the last pick.
+ */
+export async function applyThroughComposer(
+  composer: ProfileTarget,
+  profile: RouterProfile,
+  profiles: readonly RouterProfile[],
+): Promise<void> {
+  if (profile.provider !== composer.agent.provider) await composer.setProvider(profile.provider);
+  if (profile.model) await composer.setModel(profile.model);
+  if (profile.modeId) await composer.setMode(profile.modeId);
+  if (profile.thinkingOptionId) await composer.setThinking(profile.thinkingOptionId);
+  const cleared = profiles
+    .filter((other) => other.provider === profile.provider)
+    .flatMap((other) => Object.keys(other.options ?? {}).map((key) => [key, null] as const));
+  const options = { ...Object.fromEntries(cleared), ...profile.options } as ProfileOptions;
+  if (Object.keys(options).length > 0) await composer.setOptions(options);
 }

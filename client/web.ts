@@ -143,6 +143,8 @@ async function appear(selector: string): Promise<DomNode> {
   throw new Error("Paseo 화면 구조가 바뀌어 직원을 바꾸지 못했습니다. 「기본 모델 목록」을 사용해 주세요.");
 }
 
+export const isInToolbar = (staffButton: unknown) => !!(staffButton as DomNode | null)?.closest(TOOLBAR);
+
 /** Opens Paseo's own model list for the composer that holds `staffButton`. */
 export function openModelList(staffButton: unknown): void {
   (staffButton as DomNode | null)?.closest(TOOLBAR)?.querySelector(MODEL_BUTTON)?.click();
