@@ -19,6 +19,7 @@ import {
   planReroute,
   selectModels,
 } from "./server/router.ts";
+import { startPickerSync } from "./server/picker-models.ts";
 import { sendWithProfile } from "./server/switch-provider.ts";
 import { EMPTY_ROSTER, findStaff, isUsable, staffCard, staffKeys } from "./shared/staff.ts";
 import { selectStaff, staffPrompt } from "./server/staff.ts";
@@ -403,7 +404,12 @@ export default function contribute(server: PluginServerContext) {
     execCommand("python", [RECORDER_SCRIPT], { timeout: 5 * 60 * 1000 }),
   );
 
+  const pickerSync = startPickerSync(async () => (await settingsCache.readReady())?.profileModelsOnly ?? null);
+  const stopPickerSwitch = settingsStore.subscribe(() => pickerSync.changed());
+
   return () => {
+    stopPickerSwitch();
+    pickerSync.stop();
     stopUsageRecorder();
     settingsCache.stop();
     rosterCache.stop();

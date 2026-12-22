@@ -1,11 +1,9 @@
 // Moves a running chat to another profile together with its next message, across providers too. The plugin API cannot do this,
 // so the daemon is asked the way Paseo's own app asks it (approach from paseo-bots, MIT).
 
-import { execCommand } from "@getpaseo/plugin/server";
-import { createHostClient } from "@getpaseo/client/node";
 import type { output } from "zod";
 import type { RouterProfile, sendToStaffRpc } from "../shared/settings.ts";
-import { resolvePaseoBin } from "./daemon-state.ts";
+import { withDaemon } from "./daemon-client.ts";
 
 type SendResult = output<typeof sendToStaffRpc.output>;
 
@@ -19,19 +17,8 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
   text: string;
   messageId: string;
 }): Promise<SendResult> {
-  const { stdout } = await execCommand(resolvePaseoBin(), ["daemon", "status", "--json"]);
-  const { listen } = JSON.parse(stdout) as { listen?: string };
-  if (!listen) throw new Error("Paseo 데몬 주소를 찾지 못했습니다.");
-  const password = process.env.PASEO_PASSWORD?.trim();
-  const daemon = createHostClient(listen, {
-    clientId: "model-router-switch",
-    ...(password ? { password } : {}),
-    connectTimeoutMs: 10_000,
-    reconnect: { enabled: false },
-  });
-  type SwitchInput = Parameters<typeof daemon.switchAgentProvider>[1];
-  try {
-    await daemon.connect();
+  return withDaemon("model-router-switch", async (daemon) => {
+    type SwitchInput = Parameters<typeof daemon.switchAgentProvider>[1];
     const request: SwitchInput = {
       provider: profile.provider,
       model: profile.model,
@@ -66,7 +53,5 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
     }
     if (!direct.error?.endsWith("is running")) return direct;
     return await attempt({ ...request, messageId: `${messageId}-queued`, activeTurnBehavior: "queue" }, "queued");
-  } finally {
-    await daemon.close();
-  }
+  });
 }
