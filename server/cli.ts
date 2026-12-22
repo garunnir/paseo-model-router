@@ -94,12 +94,14 @@ function readJsonFile(filePath: string): unknown | null {
   }
 }
 
-function loadSettings(paseoHome: string): { settings: RouterSettings; source: string } {
+/** `settings: null` = a policy file is there but cannot be read: the defaults must not stand in for it. */
+function loadSettings(paseoHome: string): { settings: RouterSettings | null; source: string } {
   const candidates = [
     path.join(paseoHome, "plugin-settings", "model-router", "policy.json"),
     path.join(paseoHome, "plugin-settings", "paseo-model-router", "policy.json"),
   ];
   for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
     const raw = readJsonFile(file);
     if (raw && typeof raw === "object") {
       const obj = raw as Record<string, unknown>;
@@ -112,6 +114,7 @@ function loadSettings(paseoHome: string): { settings: RouterSettings; source: st
         return { settings: parsed.data, source: file };
       }
     }
+    return { settings: null, source: file };
   }
   return { settings: DEFAULT_ROUTER_SETTINGS, source: "defaults" };
 }
@@ -218,6 +221,15 @@ function fetchUsageViaCli(paseoHome: string, refresh: boolean): {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const { settings, source } = loadSettings(args.home);
+  if (!settings) {
+    // The defaults know neither the OFF switches nor which profile is orchestrator only.
+    const warning = `Model Router policy at ${source} could not be read; nobody is picked.`;
+    process.stdout.write(
+      JSON.stringify({ ok: false, fetchedAt: new Date().toISOString(), settingsSource: source, role: args.role, pick: null, picks: [], skipped: [], warnings: [warning] }) + "\n",
+    );
+    process.exitCode = 1;
+    return;
+  }
   const { profiles, disabledProviders } = loadConfig(args.home);
   const { usage, warnings: usageWarnings } = fetchUsageViaCli(args.home, args.refresh);
 

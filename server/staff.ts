@@ -1,6 +1,6 @@
 // Turns "have <nickname> do it" into the profiles of that employee.
 
-import type { RouteDecision, RouterSettings } from "../shared/types.ts";
+import type { DelegateRole, RouteDecision, RouterSettings } from "../shared/types.ts";
 import { staffCard, staffKey, type Roster } from "../shared/staff.ts";
 import { selectModels, type SelectModelsInput } from "./router.ts";
 
@@ -9,7 +9,7 @@ import { selectModels, type SelectModelsInput } from "./router.ts";
  * At or below every quota floor nobody is picked: the user decides what happens then.
  */
 export function selectStaff(
-  input: Omit<SelectModelsInput, "settings"> & { settings: RouterSettings },
+  input: Omit<SelectModelsInput, "settings" | "role"> & { settings: RouterSettings; role?: DelegateRole },
   key: string,
 ): RouteDecision {
   const decision = selectModels({

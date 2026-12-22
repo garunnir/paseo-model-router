@@ -175,6 +175,31 @@ test("planReroute for the user's chat moves to an orchestrator first, else as a 
   assert.equal(move("claude_opus", "orchestrator"), "claude_opus");
   // The only orchestrator is the exhausted chat itself: priority order of the primary profiles.
   assert.equal(move("agy_claude", "orchestrator"), "agy_neon");
-  // A reroute that is not the user's chat never lands on an orchestrator-only profile.
-  assert.equal(move("claude_opus"), "agy_neon");
+  // A reroute that is not the user's chat never lands on an orchestrator-only profile, even when no other is left.
+  const plan = planReroute({
+    profiles: [profiles[1], profiles[2]], usage: USAGE, settings: settings("claude_opus"), provider: "antigravity", model: "claude-opus-5-5",
+    requireOtherPool: true, requireModel: true,
+  });
+  assert.equal(plan.kind, "no-target");
+});
+
+test("planReroute looks past any number of candidates that cannot take the session", () => {
+  const gemini = Array.from({ length: 6 }, (_, i): RouterProfile => ({
+    id: `gemini_${i}`, name: `Gemini ${i}`, provider: "antigravity", model: `gemini-4-neon-${i}`, modeId: "full-access", thinkingOptionId: null,
+  }));
+  const planCapable: RouterProfile = { id: "oc_plan", name: "Plan capable", provider: "opencode", model: "vendor/model", modeId: "plan", thinkingOptionId: null };
+  const settings: RouterSettings = {
+    ...DEFAULT_ROUTER_SETTINGS,
+    unknownUsagePolicy: "allow",
+    quotaThresholdsByPool: { claude: { weekly: 99 } },
+    entries: [
+      ...gemini.map((p) => ({ profileId: p.id, enabled: true, roles: ["orchestrator" as const] })),
+      { profileId: planCapable.id, enabled: true, roles: ["primary" as const] },
+    ],
+  };
+  const plan = planReroute({
+    profiles: [...gemini, planCapable], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5",
+    requireOtherPool: true, requireModel: true, readOnly: true, role: "orchestrator",
+  });
+  assert.equal(plan.kind === "move" ? plan.target.profileId : plan.kind, "oc_plan");
 });

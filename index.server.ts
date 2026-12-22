@@ -85,10 +85,11 @@ export default function contribute(server: PluginServerContext) {
         ),
     }),
     async execute(input, context) {
-      const [settings, roster] = await Promise.all([
-        settingsCache.readOrDefault(),
-        rosterCache.readOrDefault(),
-      ]);
+      // Fail closed: the defaults know neither the OFF switches nor which profile is orchestrator only.
+      const [settings, roster] = await Promise.all([settingsCache.readReady(), rosterCache.readOrDefault()]);
+      if (!settings) {
+        return { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
+      }
       const [state, callerRefetch] = await Promise.all([
         fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
         context.paseo.agents
@@ -329,7 +330,7 @@ export default function contribute(server: PluginServerContext) {
       // Antigravity or when a non-Antigravity agent is violated and may fall back to Antigravity.
       const canRefresh = () => Date.now() - lastUsageRefreshMs > USAGE_REFRESH_MIN_MS;
       const isAgy = agent.provider.toLowerCase() === "antigravity";
-      let refreshed = isAgy && canRefresh();
+      const refreshed = isAgy && canRefresh();
       if (refreshed) lastUsageRefreshMs = Date.now();
       // The user's own chat: it moves to an orchestrator profile first.
       const planMove = async (refresh: boolean) => {
@@ -350,7 +351,6 @@ export default function contribute(server: PluginServerContext) {
 
       let plan = await planMove(refreshed);
       if (plan.kind !== "ok" && !refreshed && canRefresh()) {
-        refreshed = true;
         lastUsageRefreshMs = Date.now();
         plan = await planMove(true);
       }

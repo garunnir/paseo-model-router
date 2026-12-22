@@ -246,7 +246,7 @@ interface EvaluatedCandidate {
 export function selectModels(input: SelectModelsInput): RouteDecision {
   const settings = input.settings ?? DEFAULT_ROUTER_SETTINGS;
   const role: RouterRole = input.role ?? "primary";
-  const count = Math.max(1, Math.min(5, Math.floor(input.count ?? 1)));
+  const count = Math.max(1, Math.floor(input.count ?? 1));
   const nowMs = input.nowMs ?? Date.now();
 
   const disabledSet = new Set(
@@ -551,7 +551,8 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     usage: input.usage,
     settings: input.settings,
     role: input.role ?? "primary",
-    count: 5,
+    // Every candidate: the conditions below may turn down any number of the first ones.
+    count: input.profiles.length,
     callerProvider: input.provider,
     callerModel: reqModel,
     readOnly: input.readOnly,
