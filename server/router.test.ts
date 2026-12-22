@@ -167,29 +167,16 @@ test("both AGY 3p and Direct Claude exhausted falls through to AGY Gemini 4 Neon
   assert.ok(!res.picks.some((p) => p.provider === "codex"));
 });
 
-test("light role downgrades AGY Claude Opus to claude-sonnet-5-5 when enabled, else picks Carbon", () => {
-  const usage = makeCliUsage({
-    agy3p5h: 50,
-    agy3pWk: 50,
-    agyGem5h: 70,
-    agyGemWk: 70,
-    claude5h: 100,
-    claudeWk: 0,
-  });
-  const res = selectModels({ profiles: PROFILES, usage, role: "light", nowMs: NOW });
-  assert.equal(res.picks[0].profileId, "agy_claude");
-  assert.equal(res.picks[0].model, "claude-sonnet-5-5");
-
-  const no3p = makeCliUsage({
-    agy3p5h: 1,
-    agy3pWk: 1,
-    agyGem5h: 70,
-    agyGemWk: 70,
-    claude5h: 100,
-    claudeWk: 0,
-  });
-  const res2 = selectModels({ profiles: PROFILES, usage: no3p, role: "light", nowMs: NOW });
-  assert.equal(res2.picks[0].profileId, "agy_carbon");
+test("a light request goes to a light profile and keeps the profile's own model", () => {
+  const usage = makeCliUsage({ agy3p5h: 50, agy3pWk: 50, agyGem5h: 70, agyGemWk: 70, claude5h: 100, claudeWk: 0 });
+  const settings: RouterSettings = {
+    ...DEFAULT_ROUTER_SETTINGS,
+    entries: [{ profileId: "agy_claude", enabled: true, roles: ["primary"] }],
+  };
+  const res = selectModels({ profiles: PROFILES, usage, settings, role: "light", nowMs: NOW });
+  assert.equal(res.picks[0].profileId, "agy_carbon");
+  const tagged = selectModels({ profiles: PROFILES, usage, role: "light", nowMs: NOW });
+  assert.deepEqual([tagged.picks[0].profileId, tagged.picks[0].model], ["agy_claude", "claude-opus-5-5"]);
 });
 
 test("advisor role prefers a different model family from the caller", () => {

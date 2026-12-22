@@ -210,23 +210,6 @@ export function buildEffectiveRows(
   });
 }
 
-function effectiveModelForRole(
-  profile: RouterProfile,
-  role: RouterRole,
-  settings: RouterSettings,
-): string | null {
-  if (
-    role === "light" &&
-    settings.lightDowngradeAgyClaudeToSonnet &&
-    profile.provider.toLowerCase() === "antigravity" &&
-    profile.model &&
-    /claude-opus/i.test(profile.model)
-  ) {
-    return "claude-sonnet-5-5";
-  }
-  return profile.model;
-}
-
 function formatWindowsSummary(quota: QuotaEvaluation): string {
   if (quota.windows.length === 0) return quota.status;
   return quota.windows.map((w) => `${w.id}=${w.remainingPct}%`).join(", ");
@@ -266,7 +249,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   for (let idx = 0; idx < ordered.length; idx++) {
     const { profile, rule } = ordered[idx];
     const prov = profile.provider.toLowerCase();
-    const model = effectiveModelForRole(profile, role, settings);
+    const model = profile.model;
     const quota = matchQuotaWindows(prov, model, input.usage, nowMs);
 
     if (quota.stale && prov === "antigravity" && !warnedStaleAgy) {

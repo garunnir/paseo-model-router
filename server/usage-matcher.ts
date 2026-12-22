@@ -65,75 +65,26 @@ function normalizeWindow(raw: Record<string, unknown>): NormalizedUsageWindow | 
  * 2) `paseo.providers.listUsage()` SDK output (`{ providers: [{ providerId, status, fetchedAt, windows }] }`).
  */
 export function normalizeUsageReports(raw: unknown): NormalizedUsageProvider[] {
-  const list: NormalizedUsageProvider[] = [];
-
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (!item || typeof item !== "object") continue;
-      const obj = item as Record<string, unknown>;
-      const providerId =
-        typeof obj.sourceId === "string"
-          ? obj.sourceId
-          : typeof obj.providerId === "string"
-            ? obj.providerId
-            : null;
-      if (!providerId) continue;
-      const report =
-        obj.report && typeof obj.report === "object"
-          ? (obj.report as Record<string, unknown>)
-          : obj;
-      const rawStatus = typeof report.status === "string" ? report.status : "unknown";
-      const status: NormalizedUsageProvider["status"] =
-        rawStatus === "available"
-          ? "available"
-          : rawStatus === "unavailable"
-            ? "unavailable"
-            : "unknown";
-      const rawWindows = Array.isArray(report.windows) ? report.windows : [];
-      const windows = rawWindows
-        .map((w) => (w && typeof w === "object" ? normalizeWindow(w as Record<string, unknown>) : null))
-        .filter((w): w is NormalizedUsageWindow => w !== null);
-      list.push({
+  const entries = Array.isArray(raw) ? raw : (raw as { providers?: unknown } | null)?.providers;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry): NormalizedUsageProvider[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as Record<string, unknown>;
+    const providerId = [item.sourceId, item.providerId].find((id) => typeof id === "string" && id) as string | undefined;
+    if (!providerId) return [];
+    const report = (item.report && typeof item.report === "object" ? item.report : item) as Record<string, unknown>;
+    return [
+      {
         providerId: providerId.toLowerCase(),
-        status,
-        fetchedAt: typeof obj.fetchedAt === "string" ? obj.fetchedAt : null,
-        refresh: typeof obj.refresh === "string" ? obj.refresh : null,
-        windows,
-      });
-    }
-    return list;
-  }
-
-  if (raw && typeof raw === "object") {
-    const obj = raw as Record<string, unknown>;
-    const providers = Array.isArray(obj.providers) ? obj.providers : [];
-    for (const entry of providers) {
-      if (!entry || typeof entry !== "object") continue;
-      const p = entry as Record<string, unknown>;
-      const providerId = typeof p.providerId === "string" ? p.providerId : null;
-      if (!providerId) continue;
-      const rawStatus = typeof p.status === "string" ? p.status : "unknown";
-      const status: NormalizedUsageProvider["status"] =
-        rawStatus === "available"
-          ? "available"
-          : rawStatus === "unavailable"
-            ? "unavailable"
-            : "unknown";
-      const rawWindows = Array.isArray(p.windows) ? p.windows : [];
-      const windows = rawWindows
-        .map((w) => (w && typeof w === "object" ? normalizeWindow(w as Record<string, unknown>) : null))
-        .filter((w): w is NormalizedUsageWindow => w !== null);
-      list.push({
-        providerId: providerId.toLowerCase(),
-        status,
-        fetchedAt: typeof p.fetchedAt === "string" ? p.fetchedAt : null,
-        refresh: typeof p.refresh === "string" ? p.refresh : null,
-        windows,
-      });
-    }
-  }
-
-  return list;
+        status: report.status === "available" || report.status === "unavailable" ? report.status : "unknown",
+        fetchedAt: typeof item.fetchedAt === "string" ? item.fetchedAt : null,
+        refresh: typeof item.refresh === "string" ? item.refresh : null,
+        windows: (Array.isArray(report.windows) ? report.windows : [])
+          .map((w) => (w && typeof w === "object" ? normalizeWindow(w as Record<string, unknown>) : null))
+          .filter((w): w is NormalizedUsageWindow => w !== null),
+      },
+    ];
+  });
 }
 
 function selectWindowsForPool(

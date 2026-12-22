@@ -63,7 +63,6 @@ export const RouterSettingsSchema = z.object({
   quotaThresholdsByPool: z.record(z.string().min(1), PoolThresholdOverrideSchema).default({}),
   blockedProviders: z.array(z.string().min(1)).default(["codex"]),
   unknownUsagePolicy: UnknownUsagePolicySchema.default("skip"),
-  lightDowngradeAgyClaudeToSonnet: z.boolean().default(true),
   createGuardMode: GuardModeSchema.default("block-only"),
   midSessionSwitch: MidSessionSwitchSchema.default("handover"),
   /** Model pickers show only the models of the agent profiles (server/picker-models.ts). */

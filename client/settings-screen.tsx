@@ -678,7 +678,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
           })}
           <SettingsSelect
             label="세션 중 하한에 닿으면"
-            hint="Paseo는 실행 중인 에이전트의 프로바이더를 바꿀 수 없어, 턴이 끝난 뒤 다른 할당량 풀의 모델로 새 탭을 열고 작업을 넘깁니다. 서브에이전트·백그라운드·연속 세션 워커는 제외됩니다."
+            hint="턴이 끝난 뒤 같은 대화를 다른 할당량 풀의 모델로 옮기고 이어서 하게 합니다. 서브에이전트·백그라운드·연속 세션 워커는 제외됩니다."
             value={values.midSessionSwitch}
             options={MID_SESSION_OPTIONS}
             disabled={settings.saving}
@@ -738,15 +738,6 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
             options={GUARD_MODE_OPTIONS}
             disabled={settings.saving}
             onValueChange={(createGuardMode) => void handleSave({ ...values, createGuardMode })}
-          />
-          <SettingsSwitch
-            label="경량 역할에서 AGY Opus → Sonnet"
-            hint="light 요청에서 Antigravity Claude Opus가 뽑히면 claude-sonnet-5-5로 낮춰 반환합니다."
-            value={values.lightDowngradeAgyClaudeToSonnet}
-            disabled={settings.saving}
-            onValueChange={(lightDowngradeAgyClaudeToSonnet) =>
-              void handleSave({ ...values, lightDowngradeAgyClaudeToSonnet })
-            }
           />
           <SettingsSwitch
             label="pick_model 툴 주입"
