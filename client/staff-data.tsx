@@ -1,8 +1,9 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 import {
+  configWrittenSubscription,
   type EffectiveProfileRow,
   pickerModelsSubscription,
   previewRouteRpc,
@@ -19,8 +20,17 @@ export function useRoster(): Roster {
   return settings.status === "ready" ? settings.values : EMPTY_ROSTER;
 }
 
+/** Loads the profiles again when Paseo's config is written. Screens mounted together share one request. */
+export function useProfileChanges() {
+  const queryClient = useQueryClient();
+  useSubscription(configWrittenSubscription, {}, () => {
+    void queryClient.invalidateQueries({ queryKey: ["model-router", "preview"] }, { cancelRefetch: false });
+  });
+}
+
 /** Same query as the router settings screen: profiles in priority order with their remaining quota. */
 export function useProfileRows() {
+  useProfileChanges();
   const fetchPreview = useRpc(previewRouteRpc);
   return useQuery({
     queryKey: ["model-router", "preview"],

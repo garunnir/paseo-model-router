@@ -5,6 +5,7 @@ import {
 } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
+  configWrittenSubscription,
   DEFAULT_ROUTER_SETTINGS,
   pickerModelsSubscription,
   previewRouteRpc,
@@ -417,7 +418,13 @@ export default function contribute(server: PluginServerContext) {
 
   const pickerSync = startPickerSync(async () => (await settingsCache.readReady())?.profileModelsOnly ?? null);
   const stopPickerSwitch = settingsStore.subscribe(() => pickerSync.changed());
-  const stopConfigWatch = watchConfig(pickerSync.changed);
+  const configListeners = new Set<() => void>([pickerSync.changed]);
+  const stopConfigWatch = watchConfig(() => configListeners.forEach((listener) => listener()));
+  server.handle(configWrittenSubscription, (_input, { push, signal }) => {
+    const tell = () => void push({}).catch(() => {});
+    configListeners.add(tell);
+    signal.addEventListener("abort", () => configListeners.delete(tell), { once: true });
+  });
   server.handle(pickerModelsSubscription, (_input, { push, signal }) => {
     signal.addEventListener("abort", pickerSync.subscribe((models) => void push({ models }).catch(() => {})), { once: true });
   });

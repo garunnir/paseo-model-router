@@ -36,6 +36,7 @@ import {
 } from "../shared/settings.ts";
 import { DraggableRow, type DragState, dropIndex, shiftFor } from "./drag-reorder.tsx";
 import { FloorStepper } from "./floor-stepper.tsx";
+import { useProfileChanges } from "./staff-data.tsx";
 
 const KIND_LABEL: Record<QuotaWindowKind, string> = { fiveHour: "5시간", weekly: "주간" };
 const KIND_SHORT: Record<QuotaWindowKind, string> = { fiveHour: "5h", weekly: "주" };
@@ -110,6 +111,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   const toast = useToast();
   const [refreshing, setRefreshing] = useState(false);
 
+  useProfileChanges();
   const previewQuery = useQuery({
     queryKey: ["model-router", "preview"],
     queryFn: () => fetchPreview({ refresh: false }),

@@ -44,12 +44,15 @@ describe("staff", () => {
     assert.equal(staffKey("gpt-6.3-astra"), "gpt-astra-6-3");
     assert.equal(staffKey("claude-3-5-sonnet-20241022"), "claude-sonnet-3-5");
     assert.equal(staffKey("gpt-5"), "gpt-5");
+    assert.equal(staffKey("opencode/deepseek-v4.1-flash-free"), "deepseek-flash-4-1");
+    assert.equal(staffKey("claude-opus-4-8[1m]"), "claude-opus-4-8");
     assert.equal(staffKey(null), null);
     assert.equal(staffCard(roster, "claude-opus-5-5").name, "Opus 5.5");
     assert.equal(staffCard(roster, "gpt-astra-6-3").modelLabel, "GPT Astra 6.3");
   });
   it("reads the employee from Paseo's model label", () => {
-    const keys = ["claude-opus-5-5", "claude-opus-5-6", "gpt-astra-6-3", "gemini-neon-4"];
+    const keys = ["claude-opus-5-5", "claude-opus-5-6", "gpt-astra-6-3", "gemini-neon-4", "deepseek-flash-4-1"];
+    assert.equal(staffKeyOfLabel("DeepSeek V4.1 Flash 1214 Free", keys), "deepseek-flash-4-1");
     assert.equal(staffKeyOfLabel("Opus 5.6", keys), "claude-opus-5-6");
     assert.equal(staffKeyOfLabel("Claude Opus 5.5", keys), "claude-opus-5-5");
     assert.equal(staffKeyOfLabel("GPT-6.3-Astra", keys), "gpt-astra-6-3");
