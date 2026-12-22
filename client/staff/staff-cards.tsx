@@ -3,7 +3,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginComposer } from "@getpaseo/plugin/client";
 import { Pressable, Text, View } from "react-native";
-import { isAtFloor, isUsable, profileFor } from "../../shared/eligibility.ts";
+import { isUsable, profileFor } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { staffCard, type StaffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
@@ -112,7 +112,7 @@ function Candidate({ card, rows, stayOn, active, activeProvider, theme, onPick }
             {row.profile.provider === activeProvider ? "✓ " : ""}
             {row.profile.provider}
           </Text>
-          <Text style={{ fontSize: 12, color: isAtFloor(row) ? theme.colors.statusDanger : theme.colors.foreground }}>
+          <Text style={{ fontSize: 12, color: row.verdict === "at-floor" ? theme.colors.statusDanger : theme.colors.foreground }}>
             {quotaText(row)}
           </Text>
         </Pressable>

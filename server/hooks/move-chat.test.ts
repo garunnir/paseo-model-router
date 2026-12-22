@@ -29,7 +29,7 @@ function start(send: (input: any) => Promise<any>) {
   };
   // No refresh through the paseo binary in a test.
   process.env.PASEO_BIN = "no-paseo-here";
-  addChatMove(server as any, { readReady: async () => DEFAULT_ROUTER_SETTINGS } as any, send);
+  addChatMove(server as any, { read: async () => DEFAULT_ROUTER_SETTINGS } as any, send);
   const agent = { id: "a", provider: "claude", workspaceId: "w" };
   return { notes, turnEnds: () => turnAfter({ agent, outcome: { kind: "completed" } }, { paseo }) as Promise<void> };
 }

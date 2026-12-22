@@ -4,10 +4,11 @@ import { inferDefaultEnabled, inferDefaultRoles } from "../../shared/default-rul
 import type { ProfileRule, RouterSettings } from "../../shared/policy.ts";
 import type { EffectiveProfileRow, RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
-import { matchQuotaWindows } from "../usage/remaining.ts";
-import { resolveQuotaThresholds } from "./quota-floors.ts";
+import type { Verdict } from "../../shared/verdict.ts";
+import { matchQuotaWindows, type QuotaEvaluation } from "../usage/remaining.ts";
+import { evaluateQuotaThreshold, resolveQuotaThresholds } from "./quota-floors.ts";
 
-export function resolveEffectiveRules(
+function resolveEffectiveRules(
   profiles: readonly RouterProfile[],
   settings: RouterSettings,
 ): Array<{ profile: RouterProfile; rule: ProfileRule }> {
@@ -45,25 +46,41 @@ export function resolveEffectiveRules(
   return ordered;
 }
 
-export function buildEffectiveRows(
+export interface EvaluatedProfile extends EffectiveProfileRow {
+  quota: QuotaEvaluation;
+  /** Set exactly when the verdict is `at-floor`. */
+  floorReason: string | null;
+}
+
+/** Every profile once, in priority order, with the one verdict that the router and the screens go by. */
+export function evaluateProfiles(
   profiles: readonly RouterProfile[],
   disabledProviders: ReadonlySet<string>,
   usage: readonly NormalizedUsageProvider[],
   settings: RouterSettings,
   nowMs?: number,
-): EffectiveProfileRow[] {
-  const blockedSet = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
+): EvaluatedProfile[] {
+  const blocked = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
   return resolveEffectiveRules(profiles, settings).map(({ profile, rule }) => {
-    const prov = profile.provider.toLowerCase();
-    const quota = matchQuotaWindows(prov, profile.model, usage, nowMs);
+    const provider = profile.provider.toLowerCase();
+    const quota = matchQuotaWindows(provider, profile.model, usage, nowMs);
+    const violation = evaluateQuotaThreshold(quota, provider, profile.model, settings);
+    const verdict = (): Verdict => {
+      if (blocked.has(provider)) return "provider-blocked";
+      if (disabledProviders.has(provider)) return "provider-disabled";
+      if (!rule.enabled) return "off";
+      if (quota.status !== "available") return "usage-unknown";
+      return violation ? "at-floor" : "ok";
+    };
+    const decided = verdict();
     return {
       profile,
       rule,
-      providerDisabledInConfig: disabledProviders.has(prov),
-      providerBlocked: blockedSet.has(prov),
-      quotaStatus: quota.status,
+      verdict: decided,
       remaining: { ...quota.remaining },
-      thresholds: resolveQuotaThresholds(prov, profile.model, settings),
+      thresholds: resolveQuotaThresholds(provider, profile.model, settings),
+      quota,
+      floorReason: decided === "at-floor" && violation ? violation.reason : null,
     };
   });
 }

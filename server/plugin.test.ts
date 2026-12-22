@@ -227,4 +227,29 @@ describe("screens", () => {
     const plugin = start({ policy: { entries: [{ profileId: "neon", enabled: false, roles: ["primary"] }] } });
     await assert.rejects(plugin.call("staff.send", { agentId: "a", profileId: "neon", text: "x", messageId: "m" }), /쓸 수 없습니다/);
   });
+  it("one verdict per profile, whatever else is true of it", async () => {
+    const plugin = start({
+      policy: { blockedProviders: ["codex"], entries: [{ profileId: "astra", enabled: false, roles: ["primary"] }, { profileId: "neon", enabled: false, roles: ["primary"] }] },
+      left: { claude: 1, gemini: 1, codex: 1 },
+    });
+    const { effectiveRows, decisions } = await plugin.call("router.preview", {});
+    const verdicts = Object.fromEntries(effectiveRows.map((row: any) => [row.profile.id, row.verdict]));
+    assert.deepEqual(verdicts, { astra: "provider-blocked", neon: "off", opus: "at-floor" });
+    assert.match(decisions.primary.skipped.find((s: any) => s.profileId === "astra").reason, /is blocked/);
+  });
+});
+
+describe("while the policy cannot be read, nothing acts on the defaults", () => {
+  it("the screens get an error instead of profiles that look switched on", async () => {
+    await assert.rejects(start({ policy: "unreadable" }).call("router.preview", {}), /읽지 못했습니다/);
+  });
+  it("a send to an employee is refused", async () => {
+    const send = start({ policy: "unreadable" }).call("staff.send", { agentId: "a", profileId: "opus", text: "x", messageId: "m" });
+    await assert.rejects(send, /읽지 못해/);
+  });
+  it("an agent is created as asked, Codex too, and the log says it was not checked", async () => {
+    const plugin = start({ policy: "unreadable" });
+    assert.equal((await plugin.create({ provider: "codex", model: "gpt-6.3-astra" })).config.provider, "codex");
+    assert.match(plugin.errors().join(), /created unchecked/);
+  });
 });

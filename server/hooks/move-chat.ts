@@ -29,7 +29,7 @@ export function addChatMove(
     handingOver.add(agent.id);
     try {
       // Fail closed: do not move chats if settings failed to load.
-      const settings = await policy.readReady();
+      const settings = await policy.read();
       if (!settings || settings.midSessionSwitch !== "handover") return;
 
       const ref = paseo.agents.ref(agent.id);

@@ -1,8 +1,8 @@
 // What an opening session is given: the `pick_model` tool, the hint to use it, the interactive rules and the nicknames.
 
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import type { RouterSettings } from "../../shared/policy.ts";
-import type { Roster } from "../../shared/staff/roster.ts";
+import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../../shared/policy.ts";
+import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
 import { INTERACTIVE_PROMPT, openAudience } from "../interactive-prompt.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { staffPrompt } from "../staff/staff-prompt.ts";
@@ -20,9 +20,10 @@ export function addSessionOpening(
   return server.addHook("agent.open.before", async ({ request }) => {
     const audience = openAudience(request);
     if (audience === "none") return;
-    const settings = await policy.readOrDefault();
+    // Only what to inject is read here, so the defaults do.
+    const settings = (await policy.read()) ?? DEFAULT_ROUTER_SETTINGS;
     const nicknames =
-      settings.injectAgentTool && audience === "interactive" ? staffPrompt(await roster.readOrDefault()) : null;
+      settings.injectAgentTool && audience === "interactive" ? staffPrompt((await roster.read()) ?? EMPTY_ROSTER) : null;
     const extraPrompt = [
       ...(settings.injectSystemPromptHint ? [SYSTEM_PROMPT_HINT] : []),
       ...(audience === "interactive" ? [INTERACTIVE_PROMPT] : []),

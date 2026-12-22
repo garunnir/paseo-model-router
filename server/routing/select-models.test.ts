@@ -14,7 +14,7 @@ test("picks AGY Claude #1 when 3p windows > 3%", () => {
     claude5h: 100,
     claudeWk: 0,
   });
-  const res = selectModels({ profiles: PROFILES, usage, nowMs: NOW });
+  const res = selectModels({ settings: DEFAULT_ROUTER_SETTINGS, profiles: PROFILES, usage, nowMs: NOW });
   assert.equal(res.picks.length, 1);
   assert.equal(res.picks[0].profileId, "agy_claude");
   assert.equal(res.picks[0].provider, "antigravity");
@@ -31,7 +31,7 @@ test("Antigravity 3p exhausted skips AGY Claude even when Gemini windows are 90%
     claude5h: 80,
     claudeWk: 40,
   });
-  const res = selectModels({ profiles: PROFILES, usage, nowMs: NOW });
+  const res = selectModels({ settings: DEFAULT_ROUTER_SETTINGS, profiles: PROFILES, usage, nowMs: NOW });
   assert.equal(res.picks[0].profileId, "direct_claude");
   assert.equal(res.picks[0].provider, "claude");
   assert.ok(res.skipped.some((s) => s.profileId === "agy_claude" && s.reason.includes("3p-5h=2%")));
@@ -47,7 +47,7 @@ test("both AGY 3p and Direct Claude exhausted falls through to AGY Gemini 4 Neon
     claudeWk: 0,
     codex30d: 99,
   });
-  const res = selectModels({ profiles: PROFILES, usage, nowMs: NOW });
+  const res = selectModels({ settings: DEFAULT_ROUTER_SETTINGS, profiles: PROFILES, usage, nowMs: NOW });
   assert.equal(res.picks[0].profileId, "agy_neon");
   assert.equal(res.picks[0].provider, "antigravity");
   assert.equal(res.picks[0].model, "gemini-4-neon");
@@ -63,7 +63,7 @@ test("a light request goes to a light profile and keeps the profile's own model"
   };
   const res = selectModels({ profiles: PROFILES, usage, settings, role: "light", nowMs: NOW });
   assert.equal(res.picks[0].profileId, "agy_carbon");
-  const tagged = selectModels({ profiles: PROFILES, usage, role: "light", nowMs: NOW });
+  const tagged = selectModels({ settings: DEFAULT_ROUTER_SETTINGS, profiles: PROFILES, usage, role: "light", nowMs: NOW });
   assert.deepEqual([tagged.picks[0].profileId, tagged.picks[0].model], ["agy_claude", "claude-opus-5-5"]);
 });
 
@@ -77,6 +77,7 @@ test("advisor role prefers a different model family from the caller", () => {
     claudeWk: 50,
   });
   const forClaude = selectModels({
+    settings: DEFAULT_ROUTER_SETTINGS,
     profiles: PROFILES,
     usage,
     role: "advisor",
@@ -96,7 +97,7 @@ test("diverse role returns distinct model families first up to requested count",
     claude5h: 50,
     claudeWk: 50,
   });
-  const res = selectModels({ profiles: PROFILES, usage, role: "diverse", count: 3, nowMs: NOW });
+  const res = selectModels({ settings: DEFAULT_ROUTER_SETTINGS, profiles: PROFILES, usage, role: "diverse", count: 3, nowMs: NOW });
   assert.equal(res.picks.length, 3);
   assert.equal(res.picks[0].profileId, "agy_claude");
   assert.equal(res.picks[1].profileId, "agy_neon");
@@ -112,7 +113,7 @@ test("unattended flag maps providers to session-queue safe unattended modes", ()
     claude5h: 80,
     claudeWk: 80,
   });
-  const res = selectModels({ profiles: PROFILES, usage, unattended: true, nowMs: NOW });
+  const res = selectModels({ settings: DEFAULT_ROUTER_SETTINGS, profiles: PROFILES, usage, unattended: true, nowMs: NOW });
   assert.equal(res.picks[0].provider, "claude");
   assert.equal(res.picks[0].modeId, "auto");
 });
@@ -127,7 +128,7 @@ test("all non-blocked candidates <= threshold triggers emergency fallback with w
     claudeWk: 0,
     codex30d: 100,
   });
-  const res = selectModels({ profiles: PROFILES, usage, nowMs: NOW });
+  const res = selectModels({ settings: DEFAULT_ROUTER_SETTINGS, profiles: PROFILES, usage, nowMs: NOW });
   assert.equal(res.picks.length, 1);
   assert.equal(res.picks[0].profileId, "agy_neon");
   assert.equal(res.picks[0].emergencyFallback, true);
@@ -260,6 +261,7 @@ test("readOnly forces modeId='plan' on Claude and warns on non-Claude providers"
     claudeWk: 50,
   });
   const claudePick = selectModels({
+    settings: DEFAULT_ROUTER_SETTINGS,
     profiles: PROFILES,
     usage,
     role: "primary",
@@ -271,6 +273,7 @@ test("readOnly forces modeId='plan' on Claude and warns on non-Claude providers"
   assert.ok(!claudePick.warnings.some((w) => w.includes("Read-only requested")));
 
   const agyPick = selectModels({
+    settings: DEFAULT_ROUTER_SETTINGS,
     profiles: PROFILES,
     usage,
     role: "advisor",

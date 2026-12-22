@@ -5,7 +5,7 @@ import { type AgentRef, useAgent } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { isUsable } from "../../shared/eligibility.ts";
+import { isUsable } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { monthLabel, type MonthRecord, scoreLine } from "../../shared/staff/award.ts";
 import type { StaffMember } from "../../shared/staff/roster.ts";

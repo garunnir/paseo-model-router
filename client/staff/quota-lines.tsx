@@ -1,19 +1,15 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
-import { isAtFloor, isUsable } from "../../shared/eligibility.ts";
+import { isUsable } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { QUOTA_WINDOW_KINDS } from "../../shared/usage.ts";
-import { KIND_LABEL } from "../labels.ts";
+import { KIND_LABEL, VERDICT_TEXT } from "../labels.ts";
 
-export function quotaText(row: EffectiveProfileRow): string {
-  if (row.providerBlocked) return "차단됨";
-  if (row.providerDisabledInConfig) return "Paseo에서 꺼짐";
-  if (!row.rule.enabled) return "라우터에서 꺼짐";
-  const parts = QUOTA_WINDOW_KINDS.filter((kind) => row.remaining[kind] !== null).map(
-    (kind) => `${KIND_LABEL[kind]} ${row.remaining[kind]}%`,
-  );
-  return parts.length > 0 ? parts.join(" · ") : "잔여량 미확인";
-}
+export const quotaText = (row: EffectiveProfileRow): string =>
+  VERDICT_TEXT[row.verdict] ??
+  QUOTA_WINDOW_KINDS.filter((kind) => row.remaining[kind] !== null)
+    .map((kind) => `${KIND_LABEL[kind]} ${row.remaining[kind]}%`)
+    .join(" · ");
 
 /** One line per provider the employee works through. */
 export function QuotaLines({
@@ -28,7 +24,7 @@ export function QuotaLines({
   return (
     <View style={{ gap: 3 }}>
       {rows.map((row) => {
-        const low = isAtFloor(row);
+        const low = row.verdict === "at-floor";
         const off = !isUsable(row);
         const current = row.profile.provider === currentProvider;
         return (
@@ -44,7 +40,7 @@ export function QuotaLines({
             >
               {row.profile.provider}
             </Text>
-            <Text style={{ color: low && !off ? theme.colors.statusDanger : theme.colors.foreground, fontSize: 12 }}>
+            <Text style={{ color: low ? theme.colors.statusDanger : theme.colors.foreground, fontSize: 12 }}>
               {quotaText(row)}
             </Text>
           </View>

@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { ProfileRuleSchema, QuotaThresholdsSchema, RouterRoleSchema } from "./policy.ts";
 import { MatchedQuotaWindowSchema, QuotaRemainingSchema } from "./usage.ts";
+import { VerdictSchema } from "./verdict.ts";
 
 export const RouterProfileSchema = z.object({
   id: z.string(),
@@ -54,9 +55,7 @@ export type RouteDecision = z.infer<typeof RouteDecisionSchema>;
 export const EffectiveProfileRowSchema = z.object({
   profile: RouterProfileSchema,
   rule: ProfileRuleSchema,
-  providerDisabledInConfig: z.boolean(),
-  providerBlocked: z.boolean(),
-  quotaStatus: z.enum(["available", "unavailable", "unknown"]),
+  verdict: VerdictSchema,
   remaining: QuotaRemainingSchema,
   thresholds: QuotaThresholdsSchema,
 });

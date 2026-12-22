@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import type { MidSessionSwitch, PoolThresholdOverride } from "../../shared/policy.ts";
 import { BUILTIN_PROVIDERS, listQuotaPools } from "../../shared/quota-pools.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaWindowKind } from "../../shared/usage.ts";
-import { KIND_LABEL } from "../labels.ts";
+import { KIND_LABEL, VERDICT_TEXT } from "../labels.ts";
 import { FloorStepper } from "./floor-stepper.tsx";
 import { CARD_PADDING, divider, FONT_BASE, mutedText, remainingColor } from "./form-style.ts";
 import type { PolicyForm } from "./policy-form.ts";
@@ -21,10 +21,14 @@ export function FloorsSection({ theme, values, saving, preview, save }: PolicyFo
   const pools = listQuotaPools(preview?.knownProviders ?? BUILTIN_PROVIDERS, values.quotaThresholdsByPool)
     .map((pool) => {
       const provider = pool.provider.toLowerCase();
-      const inactive = blocked.has(provider) ? "차단됨" : disabledInConfig.has(provider) ? "Paseo에서 꺼짐" : null;
+      const inactive = blocked.has(provider)
+        ? VERDICT_TEXT["provider-blocked"]
+        : disabledInConfig.has(provider)
+          ? VERDICT_TEXT["provider-disabled"]
+          : undefined;
       return { pool, inactive };
     })
-    .sort((a, b) => Number(a.inactive !== null) - Number(b.inactive !== null));
+    .sort((a, b) => Number(a.inactive !== undefined) - Number(b.inactive !== undefined));
 
   /** `value === undefined` clears the override, so the pool inherits the default again. */
   const setPoolFloor = (poolKey: string, kind: QuotaWindowKind, value: number | undefined) => {
