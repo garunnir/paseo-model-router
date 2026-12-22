@@ -12,7 +12,7 @@ describe("openAudience", () => {
     assert.equal(openAudience({ purpose: "interactive", background: false, labels: {} }), "interactive");
   });
   it("the moved paragraphs are all present", () => {
-    for (const head of ["- Customizations:", "- Orchestrator-level rules", "- Model and provider selection", "- Role separation", "- Premise-Breaker on refactoring/optimization loops", "- Knowledge-gap issues", "- Post-plan wrap-up", "- Fresh-session handover"]) {
+    for (const head of ["- Customizations:", "- Orchestrator-level rules", "- Where to record a rule or issue", "- Model and provider selection", "- Role separation", "- Premise-Breaker on refactoring/optimization loops", "- Knowledge-gap issues", "- Post-plan wrap-up", "- Fresh-session handover"]) {
       assert.ok(INTERACTIVE_PROMPT.includes(head), head);
     }
   });
