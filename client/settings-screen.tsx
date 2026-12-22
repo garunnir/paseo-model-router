@@ -693,7 +693,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
         <SettingsCard>
           <SettingsSwitch
             label="선택창에 프로필 모델만 표시"
-            hint="프로필이 바뀌면 목록도 따라갑니다. 프로바이더 설정과 프로필 편집 화면에는 모든 모델이 나옵니다. 휴대폰 앱에서는 나머지 모델이 「모든 모델」 줄로 접힙니다."
+            hint="프로필이 바뀌면 목록도 따라갑니다. 프로바이더 설정에는 모든 모델이 나오고, 프로필 편집 화면에서는 「모든 모델」 줄이나 검색으로 찾습니다. 휴대폰 앱에서는 나머지 모델이 「모든 모델」 줄로 접힙니다."
             value={values.profileModelsOnly}
             disabled={settings.saving}
             onValueChange={(profileModelsOnly) => void handleSave({ ...values, profileModelsOnly })}
