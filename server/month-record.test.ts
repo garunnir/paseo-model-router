@@ -7,7 +7,7 @@ import { type MonthRecord, monthScores, scoreLine, winnerOf } from "../shared/aw
 import { readMonths } from "./month-record.ts";
 
 const row = (model: string, regressed: number, sessions: number, more = {}) => ({ model, sessions, regressed, pending: 0, large: 0, continued: 0, ...more });
-const record = (models: MonthRecord["models"], final = true): MonthRecord => ({ v: 1, month: "2026-12", final, finalAt: "2027-01-07T15:00:00.000Z", minSample: 8, models });
+const record = (models: MonthRecord["models"], final = true): MonthRecord => ({ v: 1, month: "2026-12", final, finalAt: "2027-01-07T15:00:00.000Z", minSample: 8, gaps: [], models });
 
 test("the lowest rate wins, only once the month is final", () => {
   const models = [row("claude-opus-5-5", 3, 48), row("gemini-4-neon", 11, 30)];

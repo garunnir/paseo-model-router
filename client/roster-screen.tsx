@@ -96,8 +96,10 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
     .reverse();
   // The badge is for the last closed month only: a month nobody won leaves everyone without one.
   const lastClosed = months.findLast((month) => month.final)?.month;
-  const latestAward = awards.find((award) => award.month === lastClosed);
   const unreadable = record.data?.unreadable ?? [];
+  const maybeNewer = unreadable.some((name) => !lastClosed || name.slice(0, 7) > lastClosed);
+  const latestAward = maybeNewer ? undefined : awards.find((award) => award.month === lastClosed);
+  const withGaps = months.filter((month) => month.gaps.length > 0);
 
   return (
     <ScrollView style={page} contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 16 }}>
@@ -115,6 +117,11 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
       {unreadable.length > 0 ? (
         <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{`읽지 못한 월 기록: ${unreadable.join(", ")}`}</Text>
       ) : null}
+      {withGaps.map((month) => (
+        <Text key={month.month} style={{ color: theme.colors.statusDanger, fontSize: 13 }}>
+          {`${monthLabel(month.month)} 기록 누락 ${month.gaps.length}건, 확정 보류: ${month.gaps.slice(0, 3).join(" · ")}`}
+        </Text>
+      ))}
       {awards.length > 0 ? (
         <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>
           {`🏆 이달의 직원 — ${awards.map((award) => `${monthLabel(award.month)} ${award.name}`).join(" · ")}`}

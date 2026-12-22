@@ -15,6 +15,8 @@ export const MonthRecordSchema = z.object({
   final: z.boolean(),
   finalAt: z.string(),
   minSample: Count,
+  /** Missing evidence that keeps the month open. */
+  gaps: z.array(z.string()).default([]),
   models: z.array(
     z.object({ model: z.string(), sessions: Count, regressed: Count, pending: Count, large: Count, continued: Count }),
   ),
