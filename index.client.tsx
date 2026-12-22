@@ -1,5 +1,7 @@
 import type { PluginClientContext, PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
+import { RosterScreen } from "./client/roster-screen.tsx";
+import { ROSTER_SCREEN, RosterSidebarItem, StaffPill, StaffRowBadge } from "./client/staff-surfaces.tsx";
 import { ModelRouterSettingsScreen } from "./client/settings-screen.tsx";
 import { HANDOVER_ROW_KIND, type HandoverRow, HandoverRowSchema } from "./shared/settings.ts";
 
@@ -51,7 +53,25 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
+  const stopStaff = [
+    client.addScreen({ id: ROSTER_SCREEN, title: "직원 명부", Component: RosterScreen }),
+    client.addSidebarHeaderItem({ id: ROSTER_SCREEN, title: "직원 명부", Component: RosterSidebarItem }),
+    client.addWorkspaceRowBadgeItem({ id: "staff", title: "담당 직원", icon: "Users", Component: StaffRowBadge }),
+    client.addComposerPillItem({ id: "staff", title: "담당 직원", Component: StaffPill }),
+    client.addCommandCenterItem({
+      id: "open-roster",
+      title: "직원 명부 열기",
+      icon: "Users",
+      context: "global",
+      keywords: ["staff", "roster", "model", "직원", "명부", "별명", "모델"],
+      onSelect({ openScreen }) {
+        openScreen({ screenId: ROSTER_SCREEN });
+      },
+    }),
+  ];
+
   return () => {
+    for (const stop of stopStaff) void stop();
     stopSettings();
     stopRenderer();
     stopCommand();

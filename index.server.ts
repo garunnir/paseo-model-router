@@ -5,10 +5,12 @@ import {
 } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import {
+  DEFAULT_ROUTER_SETTINGS,
   HANDOVER_ROW_KIND,
   type HandoverRow,
   previewRouteRpc,
   RouterRoleSchema,
+  rosterSettings,
   routerSettings,
   type PreviewSnapshot,
 } from "./shared/settings.ts";
@@ -18,6 +20,8 @@ import {
   planReroute,
   selectModels,
 } from "./server/router.ts";
+import { EMPTY_ROSTER, findStaff, staffCard, staffKeys } from "./shared/staff.ts";
+import { selectStaff, staffPrompt } from "./server/staff.ts";
 import { createSettingsCache, fetchDaemonState } from "./server/daemon-state.ts";
 import { INTERACTIVE_PROMPT, openAudience, QUEUE_WORKER_LABEL } from "./server/interactive-prompt.ts";
 import { CREATED_MODEL_KEY, openingModel, readModelRules } from "./server/model-rules.ts";
@@ -33,7 +37,8 @@ const SYSTEM_PROMPT_HINT =
 
 export default function contribute(server: PluginServerContext) {
   const settingsStore = server.registerSettings(routerSettings);
-  const settingsCache = createSettingsCache(settingsStore);
+  const settingsCache = createSettingsCache(settingsStore, DEFAULT_ROUTER_SETTINGS);
+  const rosterCache = createSettingsCache(server.registerSettings(rosterSettings), EMPTY_ROSTER);
 
   const pickModelTool = defineAgentTool({
     name: "pick_model",
@@ -59,6 +64,12 @@ export default function contribute(server: PluginServerContext) {
         .array(z.string())
         .optional()
         .describe("Optional model IDs or provider/model pairs to exclude for this call."),
+      staff: z
+        .string()
+        .optional()
+        .describe(
+          "Only when the user assigned the work to an employee by nickname or model line (e.g. 'Opus'): restricts the pick to that model line. An unknown name returns the current staff list.",
+        ),
       refreshUsage: z
         .boolean()
         .optional()
@@ -71,7 +82,10 @@ export default function contribute(server: PluginServerContext) {
         ),
     }),
     async execute(input, context) {
-      const settings = await settingsCache.readOrDefault();
+      const [settings, roster] = await Promise.all([
+        settingsCache.readOrDefault(),
+        rosterCache.readOrDefault(),
+      ]);
       const [state, callerRefetch] = await Promise.all([
         fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
         context.paseo.agents
@@ -80,11 +94,17 @@ export default function contribute(server: PluginServerContext) {
           .catch(() => null),
       ]);
       const callerModel = callerRefetch?.agent.model ?? null;
-      const decision = selectModels({
+      const cards = staffKeys(roster, state.profiles.map((p) => p.model)).map((key) => staffCard(roster, key));
+      const member = input.staff ? findStaff(cards, input.staff) : null;
+      if (input.staff && !member) {
+        const names = cards.map((c) => (c.nickname ? `${c.nickname} (${c.modelLabel})` : c.modelLabel)).join(", ");
+        return { text: `No single employee matches '${input.staff}'. Staff: ${names}.`, isError: true };
+      }
+      const request = {
         profiles: state.profiles,
+        settings,
         disabledProviders: state.disabledProviders,
         usage: state.usage,
-        settings,
         role: input.role,
         count: input.count,
         callerProvider: context.agent.provider,
@@ -92,7 +112,8 @@ export default function contribute(server: PluginServerContext) {
         excludeProviders: input.excludeProviders,
         excludeModels: input.excludeModels,
         readOnly: Boolean(input.readOnly),
-      });
+      };
+      const decision = member ? selectStaff(request, member.key) : selectModels(request);
 
       const summary =
         decision.picks.length > 0
@@ -102,7 +123,9 @@ export default function contribute(server: PluginServerContext) {
                   `${i + 1}. ${p.name} (${p.provider}/${p.model ?? "default"}, mode=${p.modeId ?? "default"}, thinking=${p.thinkingOptionId ?? "default"}) — ${p.reason}`,
               )
               .join("\n")
-          : "No eligible models available under current Model Router policy.";
+          : member
+            ? `${member.name} (${member.modelLabel}) is not available: ${decision.skipped.map((s) => `${s.name}: ${s.reason}`).join("; ") || "no agent profile runs this model"}. Ask the user before giving the work to someone else.`
+            : "No eligible models available under current Model Router policy.";
 
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
@@ -171,9 +194,12 @@ export default function contribute(server: PluginServerContext) {
     const audience = openAudience(request);
     if (audience === "none") return;
     const settings = await settingsCache.readOrDefault();
+    const nicknames =
+      settings.injectAgentTool && audience === "interactive" ? staffPrompt(await rosterCache.readOrDefault()) : null;
     const extraPrompt = [
       ...(settings.injectSystemPromptHint ? [SYSTEM_PROMPT_HINT] : []),
       ...(audience === "interactive" ? [INTERACTIVE_PROMPT] : []),
+      ...(nicknames ? [nicknames] : []),
     ];
     if (!settings.injectAgentTool && extraPrompt.length === 0) return;
 
@@ -411,6 +437,7 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     stopUsageRecorder();
     settingsCache.stop();
+    rosterCache.stop();
     stopModelRules();
     stopOpen();
     stopCreate();

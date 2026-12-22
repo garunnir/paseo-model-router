@@ -1,5 +1,6 @@
 import { defineRpc, defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { RosterSchema } from "./staff.ts";
 import {
   migrateRouterSettingsV1,
   PreviewSnapshotSchema,
@@ -14,6 +15,14 @@ export const routerSettings = defineSettings({
   version: 2,
   schema: RouterSettingsSchema,
   migrate: (values, fromVersion) => (fromVersion < 2 ? migrateRouterSettingsV1(values) : values),
+});
+
+/** Nicknames and portraits; apart from `policy` so resetting the router keeps them. */
+export const rosterSettings = defineSettings({
+  id: "roster",
+  scope: "host",
+  version: 1,
+  schema: RosterSchema,
 });
 
 export const previewRouteRpc = defineRpc({
