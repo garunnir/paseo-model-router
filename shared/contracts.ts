@@ -1,13 +1,18 @@
+// Everything the client and the server say to each other: settings documents, RPCs, subscriptions.
+
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { RosterSchema } from "./staff.ts";
-import {
-  migrateRouterSettingsV1,
-  PreviewSnapshotSchema,
-  RouterSettingsSchema,
-} from "./types.ts";
+import { migrateRouterSettingsV1, RouterSettingsSchema } from "./policy.ts";
+import { PreviewSnapshotSchema } from "./route.ts";
+import { MonthRecordSchema } from "./staff/award.ts";
+import { RosterSchema } from "./staff/roster.ts";
 
-export * from "./types.ts";
+export const staffRecordRpc = defineRpc({
+  name: "staff.record",
+  input: z.object({}),
+  /** Oldest month first. `unreadable`: file names left out. */
+  output: z.object({ months: z.array(MonthRecordSchema), unreadable: z.array(z.string()) }),
+});
 
 export const routerSettings = defineSettings({
   id: "policy",

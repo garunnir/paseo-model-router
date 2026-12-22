@@ -5,9 +5,14 @@ import { type AgentRef, type PluginScreenProps, useAgent, useAgents, useSettings
 import { Loading, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { type EffectiveProfileRow, type ProfileRole, rosterSettings } from "../shared/settings.ts";
-import { type MonthRecord, monthLabel, scoreLine, winnerOf } from "../shared/award.ts";
-import { isUsable, type StaffCard, staffCard, staffKey, staffKeys, StaffMemberSchema, type StaffMember } from "../shared/staff.ts";
+import { rosterSettings } from "../shared/contracts.ts";
+import { isUsable } from "../shared/eligibility.ts";
+import type { ProfileRole } from "../shared/policy.ts";
+import type { EffectiveProfileRow } from "../shared/route.ts";
+import { monthLabel, type MonthRecord, scoreLine, winnerOf } from "../shared/staff/award.ts";
+import { type StaffMember, StaffMemberSchema } from "../shared/staff/roster.ts";
+import { staffCard, type StaffCard, staffKeys } from "../shared/staff/staff-card.ts";
+import { staffKey } from "../shared/staff/staff-key.ts";
 import { Portrait } from "./portrait.tsx";
 import { QuotaLines, useMonthRecords, useProfileRows } from "./staff-data.tsx";
 import { canPickPicture, pickPortrait } from "./web.ts";

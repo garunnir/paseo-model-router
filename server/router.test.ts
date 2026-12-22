@@ -1,20 +1,11 @@
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-﻿import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  DEFAULT_ROUTER_SETTINGS,
-  migrateRouterSettingsV1,
-  RouterSettingsSchema,
-  type RouterProfile,
-  type RouterSettings,
-} from "../shared/types.ts";
-import {
-  computePoolRemaining,
-  evaluateQuotaThreshold,
-  selectModels,
-} from "./router.ts";
+import { DEFAULT_ROUTER_SETTINGS, migrateRouterSettingsV1, type RouterSettings, RouterSettingsSchema } from "../shared/policy.ts";
+import type { RouterProfile } from "../shared/route.ts";
+import { computePoolRemaining, evaluateQuotaThreshold, selectModels } from "./router.ts";
 import { matchQuotaWindows, normalizeUsageReports } from "./usage-matcher.ts";
 
 const PROFILES: RouterProfile[] = [
@@ -414,7 +405,6 @@ test("readOnly forces modeId='plan' on Claude and warns on non-Claude providers"
   assert.equal(agyPick.picks[0].provider, "antigravity");
   assert.ok(agyPick.warnings.some((w) => w.includes("STRICTLY READ-ONLY")));
 });
-
 
 test("per-pool weekly floor skips antigravity:3p without affecting antigravity:gemini", () => {
   const usage = makeCliUsage({

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, type RouterProfile, type RouterSettings } from "../shared/types.ts";
+import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../shared/policy.ts";
+import type { RouterProfile } from "../shared/route.ts";
 import { planReroute } from "./router.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
 

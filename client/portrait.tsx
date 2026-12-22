@@ -1,7 +1,7 @@
 import type { PluginIconProps } from "@getpaseo/plugin/client";
 import { type ComponentType, useMemo } from "react";
 import { Image, Text, View } from "react-native";
-import type { StaffCard } from "../shared/staff.ts";
+import type { StaffCard } from "../shared/staff/staff-card.ts";
 
 type Face = Pick<StaffCard, "key" | "name" | "portrait">;
 

@@ -1,11 +1,9 @@
-import { execCommand, type PluginSettings } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
+import { execCommand, type PluginSettings } from "@getpaseo/plugin/server";
 import type { output, ZodType } from "zod";
-import {
-  BUILTIN_PROVIDERS,
-  type NormalizedUsageProvider,
-  type RouterProfile,
-} from "../shared/settings.ts";
+import { BUILTIN_PROVIDERS } from "../shared/quota-pools.ts";
+import type { RouterProfile } from "../shared/route.ts";
+import type { NormalizedUsageProvider } from "../shared/usage.ts";
 import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
 

@@ -5,8 +5,12 @@ import { type PluginComposer, useRpc } from "@getpaseo/plugin/client";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { type EffectiveProfileRow, type RouterProfile, sendToStaffRpc } from "../shared/settings.ts";
-import { applyThroughComposer, isAtFloor, isUsable, profileFor, type StaffCard, staffCard, staffKey, staffKeys } from "../shared/staff.ts";
+import { sendToStaffRpc } from "../shared/contracts.ts";
+import { isAtFloor, isUsable, profileFor } from "../shared/eligibility.ts";
+import type { EffectiveProfileRow, RouterProfile } from "../shared/route.ts";
+import { applyThroughComposer } from "../shared/staff/apply-profile.ts";
+import { staffCard, type StaffCard, staffKeys } from "../shared/staff/staff-card.ts";
+import { staffKey } from "../shared/staff/staff-key.ts";
 import { Portrait } from "./portrait.tsx";
 import { quotaText, useProfileRows, useRoster } from "./staff-data.tsx";
 

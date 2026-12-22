@@ -1,11 +1,11 @@
+import { quotaPoolKey, selectWindowsForPool } from "../shared/quota-pools.ts";
 import {
-  quotaPoolKey,
-  quotaWindowKind,
   type MatchedQuotaWindow,
   type NormalizedUsageProvider,
   type NormalizedUsageWindow,
   type QuotaRemaining,
-} from "../shared/types.ts";
+  quotaWindowKind,
+} from "../shared/usage.ts";
 
 export interface QuotaEvaluation {
   status: "available" | "unavailable" | "unknown";
@@ -85,47 +85,6 @@ export function normalizeUsageReports(raw: unknown): NormalizedUsageProvider[] {
       },
     ];
   });
-}
-
-function selectWindowsForPool(
-  poolKey: string,
-  windows: readonly NormalizedUsageWindow[],
-  model?: string | null,
-): NormalizedUsageWindow[] {
-  const pool = poolKey.toLowerCase();
-
-  if (pool === "antigravity:gemini") {
-    return windows.filter((w) => {
-      const id = w.id.toLowerCase();
-      const label = w.label.toLowerCase();
-      return id.startsWith("gemini-") || id === "gemini" || label.includes("gemini");
-    });
-  }
-
-  if (pool === "antigravity:3p") {
-    return windows.filter((w) => {
-      const id = w.id.toLowerCase();
-      const label = w.label.toLowerCase();
-      return (
-        id.startsWith("3p-") ||
-        id === "3p" ||
-        label.includes("claude") ||
-        label.includes("gpt")
-      );
-    });
-  }
-
-  if (pool === "claude") {
-    const mod = (model ?? "").toLowerCase();
-    const allowedIds = new Set<string>(["five_hour", "weekly"]);
-    if (/fable/.test(mod)) allowedIds.add("weekly_model_fable");
-    if (/sonnet/.test(mod)) allowedIds.add("weekly_model_sonnet");
-    if (/opus/.test(mod)) allowedIds.add("weekly_model_opus");
-    const matched = windows.filter((w) => allowedIds.has(w.id.toLowerCase()));
-    return matched.length > 0 ? matched : [...windows];
-  }
-
-  return [...windows];
 }
 
 export function matchQuotaPool(

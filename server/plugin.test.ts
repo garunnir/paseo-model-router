@@ -1,10 +1,11 @@
 // The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at an empty folder.
+
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it, mock } from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../shared/types.ts";
+import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
 process.env.PASEO_HOME = home;

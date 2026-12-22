@@ -5,8 +5,10 @@ import { type PluginComposerItemProps, type PluginHostProps, useComposer } from 
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { EffectiveProfileRow } from "../shared/settings.ts";
-import { staffCard, staffKey, staffKeyOfLabel, staffKeys } from "../shared/staff.ts";
+import type { EffectiveProfileRow } from "../shared/route.ts";
+import { staffKeyOfLabel } from "../shared/staff/find-staff.ts";
+import { staffCard, staffKeys } from "../shared/staff/staff-card.ts";
+import { staffKey } from "../shared/staff/staff-key.ts";
 import { Portrait } from "./portrait.tsx";
 import { StaffCards, StaffPanel } from "./staff-cards.tsx";
 import { useProfileModelsOnly, useProfileRows, useRoster } from "./staff-data.tsx";

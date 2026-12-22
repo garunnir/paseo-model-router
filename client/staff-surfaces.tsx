@@ -12,11 +12,12 @@ import {
 import { ComposerPill, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo } from "react";
 import { Pressable, Text } from "react-native";
-import { type StaffCard, staffCard, staffKey } from "../shared/staff.ts";
+import { staffCard, type StaffCard } from "../shared/staff/staff-card.ts";
+import { staffKey } from "../shared/staff/staff-key.ts";
 import { usePortraitIcon } from "./portrait.tsx";
 import { AGENT_ID_KEY, StaffPanel } from "./staff-cards.tsx";
-import { showsStaffButton } from "./staff-picker.tsx";
 import { useRoster } from "./staff-data.tsx";
+import { showsStaffButton } from "./staff-picker.tsx";
 
 export const ROSTER_SCREEN = "roster";
 const MAX_FACES = 3;

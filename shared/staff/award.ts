@@ -1,9 +1,8 @@
 // 이달의 직원: the employee with the lowest regression rate among a month's matured code sessions.
 // Counts come from model-eval (Project_Pictureless, `months`), per model id; who a model id is and who wins is decided here.
 
-import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { staffKey } from "./staff.ts";
+import { staffKey } from "./staff-key.ts";
 
 const Count = z.number().int().nonnegative();
 
@@ -22,13 +21,6 @@ export const MonthRecordSchema = z.object({
   ),
 });
 export type MonthRecord = z.infer<typeof MonthRecordSchema>;
-
-export const staffRecordRpc = defineRpc({
-  name: "staff.record",
-  input: z.object({}),
-  /** Oldest month first. `unreadable`: file names left out. */
-  output: z.object({ months: z.array(MonthRecordSchema), unreadable: z.array(z.string()) }),
-});
 
 export interface StaffScore {
   key: string;

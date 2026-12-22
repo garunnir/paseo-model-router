@@ -3,12 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_ROUTER_SETTINGS,
+  type DelegateRole,
   DelegateRoleSchema,
   migrateRouterSettingsV1,
-  RouterSettingsSchema,
-  type DelegateRole,
   type RouterSettings,
-} from "../shared/types.ts";
+  RouterSettingsSchema,
+} from "../shared/policy.ts";
 import { PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
 import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
 import { selectModels } from "./router.ts";

@@ -1,7 +1,10 @@
 // Turns "have <nickname> do it" into the profiles of that employee.
 
-import type { DelegateRole, RouteDecision } from "../shared/types.ts";
-import { staffCard, staffKey, type Roster } from "../shared/staff.ts";
+import type { DelegateRole } from "../shared/policy.ts";
+import type { RouteDecision } from "../shared/route.ts";
+import type { Roster } from "../shared/staff/roster.ts";
+import { staffCard } from "../shared/staff/staff-card.ts";
+import { staffKey } from "../shared/staff/staff-key.ts";
 import { selectModels, type SelectModelsInput } from "./router.ts";
 
 /**

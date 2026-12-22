@@ -1,8 +1,4 @@
-import {
-  type PluginSurfaceProps,
-  useRpc,
-  useSettings,
-} from "@getpaseo/plugin/client";
+import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
 import {
   Loading,
   ScrollView,
@@ -17,24 +13,19 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import {
-  type EffectiveProfileRow,
-  type GuardMode,
-  type MidSessionSwitch,
-  type PoolThresholdOverride,
-  type ProfileRole,
-  type ProfileRule,
-  type QuotaRemaining,
-  type QuotaWindowKind,
-  type RouteDecision,
-  type RouterSettings,
-  type UnknownUsagePolicy,
-  BUILTIN_PROVIDERS,
-  listQuotaPools,
-  previewRouteRpc,
-  QUOTA_WINDOW_KINDS,
-  routerSettings,
-} from "../shared/settings.ts";
+import { previewRouteRpc, routerSettings } from "../shared/contracts.ts";
+import type {
+  GuardMode,
+  MidSessionSwitch,
+  PoolThresholdOverride,
+  ProfileRole,
+  ProfileRule,
+  RouterSettings,
+  UnknownUsagePolicy,
+} from "../shared/policy.ts";
+import { BUILTIN_PROVIDERS, listQuotaPools } from "../shared/quota-pools.ts";
+import type { EffectiveProfileRow, RouteDecision } from "../shared/route.ts";
+import { QUOTA_WINDOW_KINDS, type QuotaRemaining, type QuotaWindowKind } from "../shared/usage.ts";
 import { DraggableRow, type DragState, dropIndex, shiftFor } from "./drag-reorder.tsx";
 import { FloorStepper } from "./floor-stepper.tsx";
 import { useProfileChanges } from "./staff-data.tsx";

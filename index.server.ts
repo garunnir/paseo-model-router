@@ -1,37 +1,30 @@
-import {
-  defineAgentTool,
-  execCommand,
-  type PluginServerContext,
-} from "@getpaseo/plugin/server";
+import { defineAgentTool, execCommand, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import {
-  configWrittenSubscription,
-  DEFAULT_ROUTER_SETTINGS,
-  DelegateRoleSchema,
-  pickerModelsSubscription,
-  previewRouteRpc,
-  rosterSettings,
-  routerSettings,
-  sendToStaffRpc,
-  type PreviewSnapshot,
-} from "./shared/settings.ts";
-import {
-  buildEffectiveRows,
-  computePoolRemaining,
-  planReroute,
-  selectModels,
-} from "./server/router.ts";
-import { startPickerSync, watchConfig } from "./server/picker-models.ts";
-import { sendWithProfile } from "./server/switch-provider.ts";
-import { EMPTY_ROSTER, findStaff, isUsable, staffCard, staffKeys } from "./shared/staff.ts";
-import { selectStaff, staffPrompt } from "./server/staff.ts";
 import { createSettingsCache, fetchDaemonState } from "./server/daemon-state.ts";
 import { withDisallowedTools } from "./server/disallowed-tools.ts";
 import { INTERACTIVE_PROMPT, openAudience, QUEUE_WORKER_LABEL } from "./server/interactive-prompt.ts";
 import { CREATED_MODEL_KEY, openingModel, readModelRules } from "./server/model-rules.ts";
 import { countMonths, readMonths } from "./server/month-record.ts";
-import { staffRecordRpc } from "./shared/award.ts";
+import { startPickerSync, watchConfig } from "./server/picker-models.ts";
+import { buildEffectiveRows, computePoolRemaining, planReroute, selectModels } from "./server/router.ts";
+import { selectStaff, staffPrompt } from "./server/staff.ts";
+import { sendWithProfile } from "./server/switch-provider.ts";
 import { RECORDER_SCRIPT, startRepeating } from "./server/usage-recorder.ts";
+import {
+  configWrittenSubscription,
+  pickerModelsSubscription,
+  previewRouteRpc,
+  rosterSettings,
+  routerSettings,
+  sendToStaffRpc,
+  staffRecordRpc,
+} from "./shared/contracts.ts";
+import { isUsable } from "./shared/eligibility.ts";
+import { DEFAULT_ROUTER_SETTINGS, DelegateRoleSchema } from "./shared/policy.ts";
+import type { PreviewSnapshot } from "./shared/route.ts";
+import { findStaff } from "./shared/staff/find-staff.ts";
+import { EMPTY_ROSTER } from "./shared/staff/roster.ts";
+import { staffCard, staffKeys } from "./shared/staff/staff-card.ts";
 
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
 

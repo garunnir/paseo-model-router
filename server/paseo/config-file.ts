@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { RouterProfile } from "../../shared/types.ts";
+import type { RouterProfile } from "../../shared/route.ts";
 
 export const PASEO_HOME = process.env.PASEO_HOME?.trim() || path.join(os.homedir(), ".paseo");
 export const CONFIG_NAME = "config.json";

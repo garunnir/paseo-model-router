@@ -4,14 +4,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 import {
   configWrittenSubscription,
-  type EffectiveProfileRow,
   pickerModelsSubscription,
   previewRouteRpc,
-  QUOTA_WINDOW_KINDS,
   rosterSettings,
-} from "../shared/settings.ts";
-import { staffRecordRpc } from "../shared/award.ts";
-import { EMPTY_ROSTER, isAtFloor, isUsable, type Roster } from "../shared/staff.ts";
+  staffRecordRpc,
+} from "../shared/contracts.ts";
+import { isAtFloor, isUsable } from "../shared/eligibility.ts";
+import type { EffectiveProfileRow } from "../shared/route.ts";
+import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
+import { QUOTA_WINDOW_KINDS } from "../shared/usage.ts";
 import { limitModelRows } from "./web.ts";
 
 /** The saved roster; line names without pictures until it has loaded. */

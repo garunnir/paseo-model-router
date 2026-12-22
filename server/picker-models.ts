@@ -3,7 +3,7 @@
 // writes `models` (that replaces the list everywhere). client/web.ts hides the folded rest where the app runs as a web page.
 
 import { watch } from "node:fs";
-import type { RouterProfile } from "../shared/types.ts";
+import type { RouterProfile } from "../shared/route.ts";
 import { withDaemon } from "./daemon-client.ts";
 import { CONFIG_NAME, PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
 
