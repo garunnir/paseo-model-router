@@ -12,6 +12,7 @@ import {
   RouterRoleSchema,
   rosterSettings,
   routerSettings,
+  sendToStaffRpc,
   type PreviewSnapshot,
 } from "./shared/settings.ts";
 import {
@@ -20,7 +21,8 @@ import {
   planReroute,
   selectModels,
 } from "./server/router.ts";
-import { EMPTY_ROSTER, findStaff, staffCard, staffKeys } from "./shared/staff.ts";
+import { sendWithProfile } from "./server/switch-provider.ts";
+import { EMPTY_ROSTER, findStaff, isUsable, staffCard, staffKeys } from "./shared/staff.ts";
 import { selectStaff, staffPrompt } from "./server/staff.ts";
 import { createSettingsCache, fetchDaemonState } from "./server/daemon-state.ts";
 import { INTERACTIVE_PROMPT, openAudience, QUEUE_WORKER_LABEL } from "./server/interactive-prompt.ts";
@@ -173,6 +175,15 @@ export default function contribute(server: PluginServerContext) {
         advisor: selectModels({ ...common, role: "advisor", count: 1 }),
       },
     };
+  });
+
+  server.handle(sendToStaffRpc, async ({ agentId, profileId, text }, { paseo }) => {
+    const settings = await settingsCache.readOrDefault();
+    const { profiles, disabledProviders, usage } = await fetchDaemonState(paseo);
+    const row = buildEffectiveRows(profiles, disabledProviders, usage, settings).find((r) => r.profile.id === profileId);
+    if (!row || !isUsable(row)) throw new Error("이 프로필은 지금 쓸 수 없습니다.");
+    await sendWithProfile(agentId, row.profile, text);
+    return {};
   });
 
   // Per-model documents go to every session of that model, queue workers and background helpers included.

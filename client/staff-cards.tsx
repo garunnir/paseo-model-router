@@ -1,60 +1,164 @@
 // The employees as cards to pick from, and the panel around them on phones.
 
 import type { PluginTheme } from "@getpaseo/plugin";
-import type { PluginComposer } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { type PluginComposer, useRpc } from "@getpaseo/plugin/client";
+import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { EffectiveProfileRow } from "../shared/settings.ts";
+import { type EffectiveProfileRow, type RouterProfile, sendToStaffRpc } from "../shared/settings.ts";
 import { applyThroughComposer, isAtFloor, isUsable, profileFor, type StaffCard, staffCard, staffKey, staffKeys } from "../shared/staff.ts";
 import { Portrait } from "./portrait.tsx";
 import { quotaText, useProfileRows, useRoster } from "./staff-data.tsx";
 
-/** Picks through the plugin's composer API, the only way in the phone app. It cannot move a running chat to another provider. */
-export function StaffPanel({ composer, theme, onDone }: { composer: PluginComposer; theme: PluginTheme; onDone?(): void }) {
+/** A composer item is not told which chat it sits in, so the pill, which is, writes the ID into the chat's metadata. */
+export const AGENT_ID_KEY = "model-router.agentId";
+
+/**
+ * Picks through the plugin's composer API, the only way in the phone app. It cannot move a running chat to another
+ * provider; that happens together with a message, so such a pick asks for one.
+ */
+export function StaffPanel({ composer, theme, onDone }: {
+  composer: PluginComposer;
+  theme: PluginTheme;
+  onDone?(): void;
+}) {
   const toast = useToast();
   const profiles = useProfileRows().data?.effectiveRows.map((row) => row.profile) ?? [];
+  const [target, setTarget] = useState<RouterProfile | null>(null);
   const { agent } = composer;
-  const only = composer.context === "agent" ? agent.provider : null;
-  const pick = async (row: EffectiveProfileRow) => {
+  const running = composer.context === "agent";
+  const agentId = agent.metadata[AGENT_ID_KEY];
+  const pick = async ({ profile }: EffectiveProfileRow) => {
+    if (running && profile.provider !== agent.provider) {
+      if (!agentId) return toast.error("대화 정보를 아직 받지 못했습니다. 잠시 뒤 다시 눌러 주세요.");
+      return setTarget(profile);
+    }
     try {
-      await applyThroughComposer(composer, row.profile, profiles);
+      await applyThroughComposer(composer, profile, profiles);
       onDone?.();
     } catch (err) {
       toast.error(`다 바꾸지 못했습니다. 모델과 모드를 확인해 주세요. ${err instanceof Error ? err.message : ""}`);
     }
   };
+  if (typeof agentId === "string" && target) {
+    return (
+      <SendBox
+        composer={composer}
+        agentId={agentId}
+        profile={target}
+        theme={theme}
+        onBack={() => setTarget(null)}
+        onSent={() => {
+          setTarget(null);
+          onDone?.();
+        }}
+      />
+    );
+  }
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>누구에게 맡길까요?</Text>
-      {only ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-          이 대화는 {only}에서 진행 중입니다. 흐린 직원으로 바꾸려면 모델 버튼을 누르고 「프로필」을 펼쳐 고르세요. 거기서 고른 변경이
-          대기 중이면 아래에서 골라도 다음 메시지 때 그쪽으로 바뀌니, 먼저 「취소」를 누르세요.
-        </Text>
-      ) : null}
-      <StaffCards agent={agent} currentKey={staffKey(agent.model)} stayOn={only} only={only} theme={theme} onPick={(row) => void pick(row)} onBlocked={() => toast.error("다른 제공사라 여기서는 바꿀 수 없습니다.")} />
+      <StaffCards
+        agent={agent}
+        currentKey={staffKey(agent.model)}
+        stayOn={running ? agent.provider : null}
+        theme={theme}
+        onPick={(row) => void pick(row)}
+      />
     </View>
   );
 }
 
-export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPick, onBlocked }: {
+/** The message that takes the chat to another provider. It is the composer's own text, so closing the sheet loses nothing. */
+function SendBox({ composer, agentId, profile, theme, onBack, onSent }: {
+  composer: PluginComposer;
+  agentId: string;
+  profile: RouterProfile;
+  theme: PluginTheme;
+  onBack(): void;
+  onSent(): void;
+}) {
+  const toast = useToast();
+  const send = useRpc(sendToStaffRpc);
+  const [text, setText] = useState(composer.prompt);
+  const [sending, setSending] = useState(false);
+  const card = staffCard(useRoster(), staffKey(profile.model) ?? profile.id);
+  const ready = text.trim().length > 0 && !sending;
+  const submit = async () => {
+    setSending(true);
+    try {
+      await send({ agentId, profileId: profile.id, text });
+      composer.setPrompt("");
+      toast.show(`${card.name}에게 보냈습니다. 하던 일이 있으면 끝난 뒤 넘어갑니다.`);
+      onSent();
+    } catch (err) {
+      setSending(false);
+      toast.error(`보내지 못했습니다. 쓴 글은 그대로 있습니다. ${err instanceof Error ? err.message : ""}`);
+    }
+  };
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <Portrait face={card} size={40} />
+        <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 15, fontWeight: "600" }}>
+          {card.name}에게 할 말
+        </Text>
+        <Pressable accessibilityRole="button" disabled={sending} onPress={onBack} hitSlop={10}>
+          <Text style={{ color: theme.colors.accent, fontSize: 13 }}>다른 직원</Text>
+        </Pressable>
+      </View>
+      <TextInput
+        accessibilityLabel={`${card.name}에게 할 말`}
+        multiline
+        autoFocus={!text}
+        editable={!sending}
+        value={text}
+        placeholder="메시지를 쓰면 이 대화를 이어받습니다"
+        placeholderTextColor={theme.colors.foregroundMuted}
+        onChangeText={(next) => {
+          setText(next);
+          composer.setPrompt(next);
+        }}
+        style={{
+          minHeight: 72,
+          maxHeight: 180,
+          padding: 10,
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          color: theme.colors.foreground,
+          fontSize: 15,
+          textAlignVertical: "top",
+        }}
+      />
+      <Pressable
+        accessibilityRole="button"
+        disabled={!ready}
+        onPress={() => void submit()}
+        style={{ padding: 12, borderRadius: 10, alignItems: "center", backgroundColor: theme.colors.accent, opacity: ready ? 1 : 0.5 }}
+      >
+        <Text style={{ color: theme.colors.accentForeground, fontSize: 15, fontWeight: "700" }}>
+          {sending ? "보내는 중…" : `${card.name}에게 보내기`}
+        </Text>
+      </Pressable>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        글만 갑니다. 입력창에 붙인 파일은 입력창에 남으니, 함께 보내려면 모델 버튼 → 「프로필」에서 바꾸세요.
+      </Text>
+    </View>
+  );
+}
+
+export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
   agent: PluginComposer["agent"];
   currentKey: string | null;
   stayOn: string | null;
-  /** The one provider that can be picked; null = all. */
-  only?: string | null;
   theme: PluginTheme;
   onPick(row: EffectiveProfileRow): void;
-  /** Pressed a profile outside `only`. */
-  onBlocked?(): void;
 }) {
   const roster = useRoster();
   const preview = useProfileRows();
   const rows = preview.data?.effectiveRows ?? [];
   const runningKey = staffKey(agent.model);
-  const outOfReach = (key: string) =>
-    only !== null && !rows.some((row) => row.profile.provider === only && staffKey(row.profile.model) === key);
-  const keys = staffKeys(roster, rows.map((row) => row.profile.model));
   if (!preview.data) {
     return (
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
@@ -64,18 +168,16 @@ export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPi
   }
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-      {keys.sort((a, b) => Number(outOfReach(a)) - Number(outOfReach(b))).map((key) => (
+      {staffKeys(roster, rows.map((row) => row.profile.model)).map((key) => (
         <Candidate
           key={key}
           card={staffCard(roster, key)}
           rows={rows.filter((row) => staffKey(row.profile.model) === key)}
           stayOn={stayOn}
-          only={only}
           active={key === currentKey}
           activeProvider={key === currentKey && key === runningKey ? agent.provider : null}
           theme={theme}
           onPick={onPick}
-          onBlocked={onBlocked}
         />
       ))}
     </View>
@@ -83,27 +185,24 @@ export function StaffCards({ agent, currentKey, stayOn, only = null, theme, onPi
 }
 
 /** Pressing the card uses the best profile; an employee with several providers also lists them one by one. */
-function Candidate({ card, rows, stayOn, only, active, activeProvider, theme, onPick, onBlocked }: {
+function Candidate({ card, rows, stayOn, active, activeProvider, theme, onPick }: {
   card: StaffCard;
   rows: readonly EffectiveProfileRow[];
   stayOn: string | null;
-  only: string | null;
   active: boolean;
   /** Null while a switch waits for the next message. */
   activeProvider: string | null;
   theme: PluginTheme;
   onPick(row: EffectiveProfileRow): void;
-  onBlocked?(): void;
 }) {
   const usable = rows.filter(isUsable);
-  const reachable = (row: EffectiveProfileRow) => only === null || row.profile.provider === only;
-  const best = profileFor(rows.filter(reachable), stayOn);
+  const best = profileFor(rows, stayOn);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${card.name}에게 맡기기`}
-      disabled={usable.length === 0}
-      onPress={() => (best ? onPick(best) : onBlocked?.())}
+      disabled={!best}
+      onPress={() => best && onPick(best)}
       style={{
         width: 220,
         flexGrow: 1,
@@ -135,9 +234,8 @@ function Candidate({ card, rows, stayOn, only, active, activeProvider, theme, on
           key={row.profile.id}
           accessibilityRole="button"
           accessibilityLabel={`${card.name}, ${row.profile.name} 프로필로 맡기기`}
-          // Never `disabled`: on native the card behind would take the press and apply another profile.
-          onPress={() => (reachable(row) ? onPick(row) : onBlocked?.())}
-          style={{ flexDirection: "row", gap: 8, opacity: best && !reachable(row) ? 0.5 : 1 }}
+          onPress={() => onPick(row)}
+          style={{ flexDirection: "row", gap: 8 }}
         >
           <Text
             numberOfLines={1}
