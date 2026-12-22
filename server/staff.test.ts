@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, type RouterProfile } from "../shared/types.ts";
-import { findStaff, RosterSchema, staffCard, staffKey, staffKeys } from "../shared/staff.ts";
+import { DEFAULT_ROUTER_SETTINGS, type NormalizedUsageProvider, type RouterProfile } from "../shared/types.ts";
+import { findStaff, profileFor, RosterSchema, staffCard, staffKey, staffKeyOfLabel, staffKeys } from "../shared/staff.ts";
+import { buildEffectiveRows } from "./router.ts";
 import { selectStaff, staffPrompt } from "./staff.ts";
 
 const profile = (id: string, provider: string, model: string): RouterProfile => ({
@@ -42,6 +43,12 @@ describe("staff", () => {
     assert.equal(staffKey("gpt-5"), "gpt");
     assert.equal(staffKey(null), null);
   });
+  it("reads the employee from Paseo's model label", () => {
+    const keys = ["claude-opus", "gpt-astra", "gemini-neon"];
+    assert.equal(staffKeyOfLabel("Opus 5.6", keys), "claude-opus");
+    assert.equal(staffKeyOfLabel("GPT-6.3-Astra", keys), "gpt-astra");
+    assert.equal(staffKeyOfLabel("모델 선택", keys), null);
+  });
   it("finds an employee by nickname or line name", () => {
     assert.deepEqual(cards.map((c) => c.key), ["claude-opus", "claude-sonnet", "claude-fable"]);
     assert.equal(findStaff(cards, " 칸나 ")?.key, "claude-opus");
@@ -66,6 +73,22 @@ describe("staff", () => {
     assert.deepEqual(decision.picks, []);
     assert.deepEqual(decision.skipped.map((s) => s.profileId), ["agy_opus", "opus"]);
     assert.match(decision.skipped[1].reason, /quota <= 3%/);
+  });
+  it("picking by hand: quota first, then the chat's provider, then the routing switch", () => {
+    const usage = (provider: string, left: number): NormalizedUsageProvider => ({
+      providerId: provider, status: "available", fetchedAt: new Date().toISOString(),
+      windows: ["weekly", "3p-weekly"].map((id) => ({ id, label: id, remainingPct: left, usedPct: 100 - left, resetsAt: null })),
+    });
+    const pick = (key: string, stayOn: string | null, agy: number) =>
+      profileFor(
+        buildEffectiveRows(PROFILES, new Set(), [usage("claude", 50), usage("antigravity", agy)], settings)
+          .filter((row) => staffKey(row.profile.model) === key),
+        stayOn,
+      )?.profile.id;
+    assert.equal(pick("claude-opus", null, 50), "agy_opus");
+    assert.equal(pick("claude-opus", "claude", 50), "opus");
+    assert.equal(pick("claude-opus", "antigravity", 1), "opus");
+    assert.equal(pick("claude-fable", null, 50), "fable");
   });
   it("the prompt lists nicknames only once there are some", () => {
     assert.equal(staffPrompt(RosterSchema.parse({})), null);

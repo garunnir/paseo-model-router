@@ -8,7 +8,7 @@ import {
   QUOTA_WINDOW_KINDS,
   rosterSettings,
 } from "../shared/settings.ts";
-import { EMPTY_ROSTER, type Roster } from "../shared/staff.ts";
+import { EMPTY_ROSTER, isAtFloor, isUsable, type Roster } from "../shared/staff.ts";
 
 /** The saved roster; line names without pictures until it has loaded. */
 export function useRoster(): Roster {
@@ -28,7 +28,7 @@ export function useProfileRows() {
 
 const KIND_SHORT = { fiveHour: "5시간", weekly: "주간" } as const;
 
-function quotaText(row: EffectiveProfileRow): string {
+export function quotaText(row: EffectiveProfileRow): string {
   if (row.providerBlocked) return "차단됨";
   if (row.providerDisabledInConfig) return "Paseo에서 꺼짐";
   const parts = QUOTA_WINDOW_KINDS.filter((kind) => row.remaining[kind] !== null).map(
@@ -50,11 +50,8 @@ export function QuotaLines({
   return (
     <View style={{ gap: 3 }}>
       {rows.map((row) => {
-        const low = QUOTA_WINDOW_KINDS.some((kind) => {
-          const left = row.remaining[kind];
-          return left !== null && left <= row.thresholds[kind];
-        });
-        const off = row.providerBlocked || row.providerDisabledInConfig;
+        const low = isAtFloor(row);
+        const off = !isUsable(row);
         const current = row.profile.provider === currentProvider;
         return (
           <View key={row.profile.id} style={{ flexDirection: "row", gap: 8, opacity: off ? 0.55 : 1 }}>

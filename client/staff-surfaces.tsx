@@ -13,6 +13,7 @@ import { useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type StaffCard, staffCard, staffKey } from "../shared/staff.ts";
 import { Portrait, usePortraitIcon } from "./portrait.tsx";
+import { showsStaffButton } from "./staff-picker.tsx";
 import { QuotaLines, useProfileRows, useRoster } from "./staff-data.tsx";
 
 export const ROSTER_SCREEN = "roster";
@@ -41,7 +42,8 @@ function FaceBadge({ card, named }: { card: StaffCard; named: boolean }) {
   return <WorkspaceRowBadge icon={icon} label={named ? card.name : undefined} accessibilityLabel={card.name} />;
 }
 
-export function StaffPill({ agentId, openPopover }: PluginComposerPillItemProps) {
+/** Only where the staff button is missing: phones and narrow windows. */
+export function StaffPill({ agentId, layout, openPopover }: PluginComposerPillItemProps) {
   const key = staffKey(useAgent(agentId, (agent) => agent.model));
   // Older apps give the popover no agent ID, so it is bound here.
   const Popover = useMemo(
@@ -51,7 +53,7 @@ export function StaffPill({ agentId, openPopover }: PluginComposerPillItemProps)
       },
     [agentId],
   );
-  return key ? <FacePill staff={key} onPress={() => openPopover(Popover)} /> : null;
+  return key && !showsStaffButton(layout) ? <FacePill staff={key} onPress={() => openPopover(Popover)} /> : null;
 }
 
 function FacePill({ staff, onPress }: { staff: string; onPress(): void }) {
