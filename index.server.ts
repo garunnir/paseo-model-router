@@ -70,7 +70,7 @@ export default function contribute(server: PluginServerContext) {
         .string()
         .optional()
         .describe(
-          "Only when the user assigned the work to an employee by nickname or model line (e.g. 'Opus'): restricts the pick to that model line. An unknown name returns the current staff list.",
+          "Only when the user assigned the work to an employee by nickname or model name: restricts the pick to that model version ('Opus 5.5'; 'Opus' alone = its newest version). An unknown name returns the current staff list.",
         ),
       refreshUsage: z
         .boolean()
@@ -177,13 +177,12 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
-  server.handle(sendToStaffRpc, async ({ agentId, profileId, text }, { paseo }) => {
+  server.handle(sendToStaffRpc, async ({ agentId, profileId, text, messageId }, { paseo }) => {
     const settings = await settingsCache.readOrDefault();
     const { profiles, disabledProviders, usage } = await fetchDaemonState(paseo);
     const row = buildEffectiveRows(profiles, disabledProviders, usage, settings).find((r) => r.profile.id === profileId);
     if (!row || !isUsable(row)) throw new Error("이 프로필은 지금 쓸 수 없습니다.");
-    await sendWithProfile(agentId, row.profile, text);
-    return {};
+    return sendWithProfile({ agentId, profile: row.profile, text, messageId });
   });
 
   // Per-model documents go to every session of that model, queue workers and background helpers included.

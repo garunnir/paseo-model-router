@@ -5,10 +5,10 @@ import type { StaffCard } from "../shared/staff.ts";
 
 type Face = Pick<StaffCard, "key" | "name" | "portrait">;
 
-/** A fixed hue per employee. 327 keeps the current model lines at least 16 degrees apart. */
+/** A fixed hue per employee. 169 keeps the current ones at least 24 degrees apart. */
 function hueOf(key: string): number {
   let hash = 0;
-  for (const char of key) hash = (hash * 327 + char.charCodeAt(0)) % 360;
+  for (const char of key) hash = ((hash + char.charCodeAt(0)) * 169) % 360;
   return hash;
 }
 

@@ -10,6 +10,7 @@ const profile = (id: string, provider: string, model: string): RouterProfile => 
 });
 const PROFILES = [
   profile("agy_opus", "antigravity", "claude-opus-5-5"),
+  profile("opus55", "claude", "claude-opus-5-5"),
   profile("opus", "claude", "claude-opus-5-6"),
   profile("sonnet", "claude", "claude-sonnet-5-6"),
   profile("fable", "claude", "claude-fable-5-2"),
@@ -21,46 +22,54 @@ const settings = {
   blockedProviders: ["opencode"],
   entries: [
     { profileId: "agy_opus", enabled: true, roles: ["primary" as const] },
+    { profileId: "opus55", enabled: true, roles: ["primary" as const] },
     { profileId: "opus", enabled: true, roles: ["primary" as const] },
     { profileId: "sonnet", enabled: true, roles: ["light" as const] },
     { profileId: "fable", enabled: false, roles: ["advisor" as const] },
     { profileId: "oc_fable", enabled: true, roles: ["primary" as const] },
   ],
 };
-const roster = RosterSchema.parse({ staff: { "claude-opus": { nickname: "칸나" } } });
+const roster = RosterSchema.parse({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
 const cards = staffKeys(roster, PROFILES.map((p) => p.model)).map((key) => staffCard(roster, key));
 const picksOf = (key: string, role: "primary" | "light") =>
   selectStaff({ profiles: PROFILES, settings, usage: [], role, count: 5 }, key).picks.map((p) => p.profileId);
 
 describe("staff", () => {
-  it("one employee per model line, whatever the provider, version or variant", () => {
-    for (const model of ["claude-opus-5-5", "claude-opus-5-6", "anthropic/claude-opus-5-5-fast"]) {
-      assert.equal(staffKey(model), "claude-opus");
+  it("one employee per model version, whatever the provider or variant", () => {
+    for (const model of ["claude-opus-5-5", "anthropic/claude-opus-5-5-fast"]) {
+      assert.equal(staffKey(model), "claude-opus-5-5");
     }
-    assert.equal(staffKey("google-ai-plan/gemini-4-neon"), "gemini-neon");
-    assert.equal(staffKey("gpt-6.3-astra"), "gpt-astra");
-    assert.equal(staffKey("claude-3-5-sonnet"), "claude-sonnet");
-    assert.equal(staffKey("gpt-5"), "gpt");
+    assert.equal(staffKey("claude-opus-5-6"), "claude-opus-5-6");
+    assert.equal(staffKey("google-ai-plan/gemini-4-neon"), "gemini-neon-4");
+    assert.equal(staffKey("gpt-6.3-astra"), "gpt-astra-6-3");
+    assert.equal(staffKey("claude-3-5-sonnet-20241022"), "claude-sonnet-3-5");
+    assert.equal(staffKey("gpt-5"), "gpt-5");
     assert.equal(staffKey(null), null);
+    assert.equal(staffCard(roster, "claude-opus-5-5").name, "Opus 5.5");
+    assert.equal(staffCard(roster, "gpt-astra-6-3").modelLabel, "GPT Astra 6.3");
   });
   it("reads the employee from Paseo's model label", () => {
-    const keys = ["claude-opus", "gpt-astra", "gemini-neon"];
-    assert.equal(staffKeyOfLabel("Opus 5.6", keys), "claude-opus");
-    assert.equal(staffKeyOfLabel("GPT-6.3-Astra", keys), "gpt-astra");
+    const keys = ["claude-opus-5-5", "claude-opus-5-6", "gpt-astra-6-3", "gemini-neon-4"];
+    assert.equal(staffKeyOfLabel("Opus 5.6", keys), "claude-opus-5-6");
+    assert.equal(staffKeyOfLabel("Claude Opus 5.5", keys), "claude-opus-5-5");
+    assert.equal(staffKeyOfLabel("GPT-6.3-Astra", keys), "gpt-astra-6-3");
+    assert.equal(staffKeyOfLabel("Gemini Neon", keys), "gemini-neon-4");
+    assert.equal(staffKeyOfLabel("Opus 5.4", keys), null);
     assert.equal(staffKeyOfLabel("모델 선택", keys), null);
   });
-  it("finds an employee by nickname or line name", () => {
-    assert.deepEqual(cards.map((c) => c.key), ["claude-opus", "claude-sonnet", "claude-fable"]);
-    assert.equal(findStaff(cards, " 칸나 ")?.key, "claude-opus");
-    assert.equal(findStaff(cards, "Opus")?.key, "claude-opus");
-    assert.equal(findStaff(cards, "claude fable")?.key, "claude-fable");
+  it("finds an employee by nickname, full name or line", () => {
+    assert.deepEqual(cards.map((c) => c.key), ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2"]);
+    assert.equal(findStaff(cards, " 칸나 ")?.key, "claude-opus-5-6");
+    assert.equal(findStaff(cards, "Opus 5.5")?.key, "claude-opus-5-5");
+    assert.equal(findStaff(cards, "Opus")?.key, "claude-opus-5-6");
+    assert.equal(findStaff(cards, "claude fable")?.key, "claude-fable-5-2");
     assert.equal(findStaff(cards, "없는사람"), null);
   });
   it("a named employee does the work even in a role someone else usually takes", () => {
-    assert.deepEqual(picksOf("claude-opus", "light"), ["agy_opus", "opus"]);
+    assert.deepEqual(picksOf("claude-opus-5-5", "light"), ["agy_opus", "opus55"]);
   });
   it("naming overrides the routing switch but not a blocked provider", () => {
-    assert.deepEqual(picksOf("claude-fable", "primary"), ["fable"]);
+    assert.deepEqual(picksOf("claude-fable-5-2", "primary"), ["fable"]);
   });
   it("an employee at the quota floor is reported, not used up and not replaced", () => {
     const usage = ["claude", "antigravity"].map((providerId) => ({
@@ -69,9 +78,9 @@ describe("staff", () => {
       fetchedAt: new Date().toISOString(),
       windows: ["weekly", "3p-weekly"].map((id) => ({ id, label: id, remainingPct: 1, usedPct: 99, resetsAt: null })),
     }));
-    const decision = selectStaff({ profiles: PROFILES, settings, usage, role: "primary" }, "claude-opus");
+    const decision = selectStaff({ profiles: PROFILES, settings, usage, role: "primary" }, "claude-opus-5-5");
     assert.deepEqual(decision.picks, []);
-    assert.deepEqual(decision.skipped.map((s) => s.profileId), ["agy_opus", "opus"]);
+    assert.deepEqual(decision.skipped.map((s) => s.profileId), ["agy_opus", "opus55"]);
     assert.match(decision.skipped[1].reason, /quota <= 3%/);
   });
   it("picking by hand: quota first, then the chat's provider, then the routing switch", () => {
@@ -85,10 +94,10 @@ describe("staff", () => {
           .filter((row) => staffKey(row.profile.model) === key),
         stayOn,
       )?.profile.id;
-    assert.equal(pick("claude-opus", null, 50), "agy_opus");
-    assert.equal(pick("claude-opus", "claude", 50), "opus");
-    assert.equal(pick("claude-opus", "antigravity", 1), "opus");
-    assert.equal(pick("claude-fable", null, 50), "fable");
+    assert.equal(pick("claude-opus-5-5", null, 50), "agy_opus");
+    assert.equal(pick("claude-opus-5-5", "claude", 50), "opus55");
+    assert.equal(pick("claude-opus-5-5", "antigravity", 1), "opus55");
+    assert.equal(pick("claude-fable-5-2", null, 50), "fable");
   });
   it("applies a whole profile; a composer already on the provider is not asked to change it", async () => {
     const calls: string[] = [];
@@ -107,6 +116,6 @@ describe("staff", () => {
   });
   it("the prompt lists nicknames only once there are some", () => {
     assert.equal(staffPrompt(RosterSchema.parse({})), null);
-    assert.match(staffPrompt(roster) ?? "", /칸나 = Claude Opus/);
+    assert.match(staffPrompt(roster) ?? "", /칸나 = Claude Opus 5\.6/);
   });
 });

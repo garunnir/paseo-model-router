@@ -75,7 +75,7 @@ function StaffPopover({ theme, agentId, openScreen, close }: PluginPopoverProps 
   if (!composer) return null;
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <StaffPanel composer={composer} theme={theme} onDone={close} />
+      <StaffPanel composer={composer} agentId={agentId} theme={theme} onDone={close} />
       <Pressable accessibilityRole="button" onPress={() => openScreen({ screenId: ROSTER_SCREEN })}>
         <Text style={{ color: theme.colors.accent, fontSize: 13, fontWeight: "600" }}>직원 명부 열기</Text>
       </Pressable>

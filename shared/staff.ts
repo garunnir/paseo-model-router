@@ -1,4 +1,4 @@
-// Staff roster: one employee per model line. The line survives version bumps and is shared by every provider that runs it.
+// Staff roster: one employee per model version, whatever the provider. Versions are apart because each gets its own rules/<model>.md.
 
 import { z } from "zod";
 import { type EffectiveProfileRow, QUOTA_WINDOW_KINDS, type RouterProfile } from "./types.ts";
@@ -22,7 +22,7 @@ export type Roster = z.infer<typeof RosterSchema>;
 
 export const EMPTY_ROSTER: Roster = RosterSchema.parse({});
 
-/** Drafts taken from the notes of the Paseo agent profiles, not measured. The user edits them on the roster screen. */
+/** By model line. Drafts taken from the notes of the Paseo agent profiles, not measured. The user edits them on the roster screen. */
 const DEFAULT_SPECIALTY: Readonly<Record<string, string>> = {
   "claude-opus": "주 구현",
   "claude-fable": "어려운 문제 분석",
@@ -31,23 +31,36 @@ const DEFAULT_SPECIALTY: Readonly<Record<string, string>> = {
   "gemini-carbon": "검토",
 };
 
-/** "anthropic/claude-opus-5-5-fast" and "claude-opus-5-6" are both "claude-opus"; "gpt-6.3-astra" is "gpt-astra". */
+/** "anthropic/claude-opus-5-5-fast" and "claude-opus-5-5" are both "claude-opus-5-5"; "gpt-6.3-astra" is "gpt-astra-6-3". */
 export function staffKey(model: string | null | undefined): string | null {
   const id = (model ?? "").trim().toLowerCase();
-  const [family, ...rest] = id.slice(id.lastIndexOf("/") + 1).split(/[-_:\s]+/).filter(Boolean);
+  const [family, ...rest] = id.slice(id.lastIndexOf("/") + 1).split(/[-_:.\s]+/).filter(Boolean);
   if (!family || family === "default") return null;
   const line = rest.find((token) => !/^v?\d/.test(token));
-  return line ? `${family}-${line}` : family;
+  // Six digits and more are a release date, not a version.
+  const version = rest.filter((token) => /^\d{1,5}$/.test(token));
+  return [family, ...(line ? [line] : []), ...version].join("-");
 }
+
+/** "claude-opus-5-6" is line "claude-opus", version [5, 6]. */
+function splitKey(key: string): { line: string; version: number[] } {
+  const words = key.split("-");
+  const start = words.findIndex((word) => /^\d+$/.test(word));
+  return start < 0
+    ? { line: key, version: [] }
+    : { line: words.slice(0, start).join("-"), version: words.slice(start).map(Number) };
+}
+
+const lineWord = (line: string) => line.slice(line.indexOf("-") + 1);
 
 const capitalize = (text: string) => (text === "gpt" ? "GPT" : text.charAt(0).toUpperCase() + text.slice(1));
 
 export interface StaffCard {
   key: string;
-  /** Nickname, or the line name ("Opus") until the user gives one. */
+  /** Nickname, or line and version ("Opus 5.6") until the user gives one. */
   name: string;
   nickname: string;
-  /** "Claude Opus" */
+  /** "Claude Opus 5.6" */
   modelLabel: string;
   specialty: string;
   portrait: string | null;
@@ -55,41 +68,66 @@ export interface StaffCard {
 
 export function staffCard(roster: Roster, key: string): StaffCard {
   const member = roster.staff[key];
-  const words = key.split("-").map(capitalize);
+  const { line, version } = splitKey(key);
+  const words = line.split("-").map(capitalize);
+  const suffix = version.length > 0 ? ` ${version.join(".")}` : "";
   const nickname = member?.nickname ?? "";
   return {
     key,
-    name: nickname || words[words.length - 1],
+    name: nickname || words[words.length - 1] + suffix,
     nickname,
-    modelLabel: words.join(" "),
-    specialty: member?.specialty ?? DEFAULT_SPECIALTY[key] ?? "",
+    modelLabel: words.join(" ") + suffix,
+    specialty: member?.specialty ?? DEFAULT_SPECIALTY[line] ?? "",
     portrait: member?.portrait ?? null,
   };
 }
 
-/** Every employee: lines of the agent profiles in their order, then lines the user edited that no profile runs any more. */
+/** Every employee: the agent profiles' models in their order, then those the user described that no profile runs any more. */
 export function staffKeys(roster: Roster, models: readonly (string | null)[]): string[] {
   const keys = models.map(staffKey).filter((key): key is string => key !== null);
-  return [...new Set([...keys, ...Object.keys(roster.staff)])];
+  const described = Object.entries(roster.staff)
+    .filter(([, member]) => member.nickname || member.portrait || member.specialty)
+    .map(([key]) => key);
+  return [...new Set([...keys, ...described])];
 }
 
-/** Nickname first, then model label, key or line name. Null when nobody or more than one employee matches. */
+/** Nickname first, then a full name ("Opus 5.5"); a line alone ("Opus") means its newest version. Null when unclear. */
 export function findStaff(cards: readonly StaffCard[], query: string): StaffCard | null {
   const wanted = query.trim().toLowerCase();
   if (!wanted) return null;
+  const only = (matches: readonly StaffCard[]) => (matches.length === 1 ? matches[0] : null);
   const named = cards.filter((card) => card.nickname.toLowerCase() === wanted);
-  const matches = named.length > 0
-    ? named
-    : cards.filter((card) =>
-        [card.key, card.modelLabel.toLowerCase(), card.key.slice(card.key.indexOf("-") + 1)].includes(wanted),
-      );
-  return matches.length === 1 ? matches[0] : null;
+  if (named.length > 0) return only(named);
+  const full = cards.filter((card) => {
+    const { line, version } = splitKey(card.key);
+    return [card.key, card.modelLabel.toLowerCase(), `${lineWord(line)} ${version.join(".")}`].includes(wanted);
+  });
+  if (full.length > 0) return only(full);
+  const sameLine = cards.filter((card) => {
+    const { line } = splitKey(card.key);
+    return [line, line.replaceAll("-", " "), lineWord(line)].includes(wanted);
+  });
+  if (new Set(sameLine.map((card) => splitKey(card.key).line)).size !== 1) return null;
+  return sameLine.reduce((best, card) => (isNewer(card.key, best.key) ? card : best));
 }
 
-/** The employee a model label such as "Opus 5.6" or "GPT-6.3-Astra" names; null when unclear. */
+function isNewer(a: string, b: string): boolean {
+  const [left, right] = [splitKey(a).version, splitKey(b).version];
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
+/** The employee a model label such as "Opus 5.6" or "Gemini Neon" (no version) names; null when unclear. */
 export function staffKeyOfLabel(label: string, keys: readonly string[]): string | null {
-  const words = label.toLowerCase().split(/[^a-z]+/);
-  const matches = keys.filter((key) => words.includes(key.slice(key.indexOf("-") + 1)));
+  const words = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const labelVersion = words.filter((word) => /^\d+$/.test(word)).join("-");
+  const matches = keys.filter((key) => {
+    const { line, version } = splitKey(key);
+    return words.includes(lineWord(line)) && (!labelVersion || version.join("-") === labelVersion);
+  });
   return matches.length === 1 ? matches[0] : null;
 }
 

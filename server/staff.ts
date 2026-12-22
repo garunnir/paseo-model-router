@@ -1,4 +1,4 @@
-// Turns "have <nickname> do it" into the profiles of that employee's model line.
+// Turns "have <nickname> do it" into the profiles of that employee.
 
 import type { RouteDecision, RouterProfile, RouterSettings } from "../shared/types.ts";
 import { staffCard, staffKey, type Roster } from "../shared/staff.ts";

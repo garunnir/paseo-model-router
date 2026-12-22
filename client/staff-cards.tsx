@@ -17,8 +17,9 @@ export const AGENT_ID_KEY = "model-router.agentId";
  * Picks through the plugin's composer API, the only way in the phone app. It cannot move a running chat to another
  * provider; that happens together with a message, so such a pick asks for one.
  */
-export function StaffPanel({ composer, theme, onDone }: {
+export function StaffPanel({ composer, agentId = composer.agent.metadata[AGENT_ID_KEY], theme, onDone }: {
   composer: PluginComposer;
+  agentId?: unknown;
   theme: PluginTheme;
   onDone?(): void;
 }) {
@@ -27,10 +28,9 @@ export function StaffPanel({ composer, theme, onDone }: {
   const [target, setTarget] = useState<RouterProfile | null>(null);
   const { agent } = composer;
   const running = composer.context === "agent";
-  const agentId = agent.metadata[AGENT_ID_KEY];
   const pick = async ({ profile }: EffectiveProfileRow) => {
     if (running && profile.provider !== agent.provider) {
-      if (!agentId) return toast.error("대화 정보를 아직 받지 못했습니다. 잠시 뒤 다시 눌러 주세요.");
+      if (!agentId) return toast.error("여기서는 넘길 수 없습니다. 입력창 위 얼굴 알약에서 골라 주세요.");
       return setTarget(profile);
     }
     try {
@@ -69,6 +69,9 @@ export function StaffPanel({ composer, theme, onDone }: {
   );
 }
 
+/** A send without a confirmed answer. Sending the same again reuses its ID, so the daemon does not run it twice. */
+let unconfirmed: { key: string; messageId: string } | null = null;
+
 /** The message that takes the chat to another provider. It is the composer's own text, so closing the sheet loses nothing. */
 function SendBox({ composer, agentId, profile, theme, onBack, onSent }: {
   composer: PluginComposer;
@@ -86,13 +89,20 @@ function SendBox({ composer, agentId, profile, theme, onBack, onSent }: {
   const ready = text.trim().length > 0 && !sending;
   const submit = async () => {
     setSending(true);
+    const key = JSON.stringify([agentId, profile.id, text]);
+    if (unconfirmed?.key !== key) unconfirmed = { key, messageId: `staff-${Date.now()}-${Math.random().toString(36).slice(2)}` };
+    const { messageId } = unconfirmed;
+    // Emptied right away: the user can close the sheet and type on, or press the normal send button, while this runs.
+    composer.setPrompt("");
     try {
-      await send({ agentId, profileId: profile.id, text });
-      composer.setPrompt("");
-      toast.show(`${card.name}에게 보냈습니다. 하던 일이 있으면 끝난 뒤 넘어갑니다.`);
+      const { status, error } = await send({ agentId, profileId: profile.id, text, messageId });
+      unconfirmed = null;
+      if (status === "refused") throw new Error(error);
+      toast.show(status === "queued" ? `하던 일이 끝나면 ${card.name}에게 넘어갑니다.` : `${card.name}에게 보냈습니다.`);
       onSent();
     } catch (err) {
       setSending(false);
+      composer.insertText(text);
       toast.error(`보내지 못했습니다. 쓴 글은 그대로 있습니다. ${err instanceof Error ? err.message : ""}`);
     }
   };
