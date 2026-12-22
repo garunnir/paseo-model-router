@@ -1,4 +1,4 @@
-import { defineRpc, defineSettings } from "@getpaseo/plugin";
+import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { RosterSchema } from "./staff.ts";
 import {
@@ -31,6 +31,13 @@ export const previewRouteRpc = defineRpc({
     refresh: z.boolean().optional(),
   }),
   output: PreviewSnapshotSchema,
+});
+
+/** The models the pickers are limited to, at once and on every change; null = everything is shown. */
+export const pickerModelsSubscription = defineSubscription({
+  name: "picker.models",
+  input: z.object({}),
+  event: z.object({ models: z.array(z.object({ provider: z.string(), model: z.string().nullable() })).nullable() }),
 });
 
 /** Sends `text` to a running chat and moves it to the profile's provider with it. */

@@ -6,6 +6,7 @@ import {
 import { z } from "zod";
 import {
   DEFAULT_ROUTER_SETTINGS,
+  pickerModelsSubscription,
   previewRouteRpc,
   RouterRoleSchema,
   rosterSettings,
@@ -19,7 +20,7 @@ import {
   planReroute,
   selectModels,
 } from "./server/router.ts";
-import { startPickerSync } from "./server/picker-models.ts";
+import { startPickerSync, watchConfig } from "./server/picker-models.ts";
 import { sendWithProfile } from "./server/switch-provider.ts";
 import { EMPTY_ROSTER, findStaff, isUsable, staffCard, staffKeys } from "./shared/staff.ts";
 import { selectStaff, staffPrompt } from "./server/staff.ts";
@@ -416,9 +417,14 @@ export default function contribute(server: PluginServerContext) {
 
   const pickerSync = startPickerSync(async () => (await settingsCache.readReady())?.profileModelsOnly ?? null);
   const stopPickerSwitch = settingsStore.subscribe(() => pickerSync.changed());
+  const stopConfigWatch = watchConfig(pickerSync.changed);
+  server.handle(pickerModelsSubscription, (_input, { push, signal }) => {
+    signal.addEventListener("abort", pickerSync.subscribe((models) => void push({ models }).catch(() => {})), { once: true });
+  });
 
   return () => {
     stopPickerSwitch();
+    stopConfigWatch();
     pickerSync.stop();
     stopUsageRecorder();
     stopMonthCount();
