@@ -24,45 +24,72 @@ describe("picker models", () => {
     const providers = { claude: { shownModels: ["a"] }, codex: { shownModels: [] }, plain: {} };
     assert.deepEqual(shownModelChanges(providers, new Map([["claude", ["a"]]]), false), [["claude", []]]);
   });
-  it("tries again when switching off failed", async () => {
-    const calls: boolean[] = [];
-    let on = true;
-    let broken = false;
-    const sync = startPickerSync(async () => on, async (v) => {
-      calls.push(v);
-      if (broken) throw new Error("expected by this test");
-    }, { intervalMs: 1e6, stamp: () => "1" });
-    await settle();
-    on = false; broken = true; sync.changed(); await settle();
-    broken = false; sync.changed(); await settle();
-    sync.changed(); await settle();
-    sync.stop();
-    assert.deepEqual(calls, [true, false, false]);
-  });
-  it("leaves the user's checkmarks alone when it was off from the start", async () => {
-    const calls: boolean[] = [];
-    const sync = startPickerSync(async () => false, async (v) => void calls.push(v), { intervalMs: 1e6, stamp: () => "1" });
-    await settle();
-    sync.stop();
-    assert.deepEqual(calls, []);
-  });
-  it("syncs at start, on a profile change and on a switch, and stays quiet while off", async () => {
+  const profiles = (...models: string[]) => models.map((model) => ({ provider: "claude", model }));
+  it("syncs at start, on a profile change and on a switch, and stays quiet otherwise", async () => {
     const calls: boolean[] = [];
     let on: boolean | null = null;
-    let stamp: string | null = "1";
-    const sync = startPickerSync(async () => on, async (v) => void calls.push(v), { intervalMs: 1e6, stamp: () => stamp });
+    let models = profiles("a");
+    const sync = startPickerSync(async () => on, async (v) => void calls.push(v), { read: () => models });
     const change = async () => { sync.changed(); await settle(); };
     await settle();
     assert.deepEqual(calls, []);
     on = true; await change();
     await change();
     assert.deepEqual(calls, [true]);
-    stamp = null; await change();
-    stamp = "2"; await change();
+    models = profiles("a", "b"); await change();
     on = false; await change();
-    stamp = "3"; await change();
+    models = profiles("b"); await change();
     on = true; await change();
     sync.stop();
     assert.deepEqual(calls, [true, true, false, true]);
+  });
+  it("leaves the user's checkmarks alone when it was off from the start", async () => {
+    const calls: boolean[] = [];
+    const sync = startPickerSync(async () => false, async (v) => void calls.push(v), { read: () => profiles("a") });
+    await settle();
+    sync.stop();
+    assert.deepEqual(calls, []);
+  });
+  it("runs again by itself after a failure, and only then", async () => {
+    const calls: boolean[] = [];
+    let on = true;
+    let broken = false;
+    const sync = startPickerSync(async () => on, async (v) => {
+      calls.push(v);
+      if (!broken) return;
+      broken = false;
+      throw new Error("expected by this test");
+    }, { read: () => profiles("a"), retryMs: 5 });
+    await settle();
+    on = false; broken = true; sync.changed();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    sync.stop();
+    assert.deepEqual(calls, [true, false, false]);
+  });
+  it("does not lose a change that arrives during a sync", async () => {
+    let models = profiles("a");
+    let synced = 0;
+    const sync = startPickerSync(async () => true, async () => {
+      if (synced++ === 0) { models = profiles("b"); sync.changed(); }
+    }, { read: () => models });
+    await settle();
+    sync.stop();
+    assert.equal(synced, 2);
+  });
+  it("tells a subscriber the limit at once and on each change, null when everything is shown", async () => {
+    const seen: unknown[] = [];
+    let on = true;
+    let models = profiles("a");
+    const sync = startPickerSync(async () => on, async () => {}, { read: () => models });
+    await settle();
+    const stop = sync.subscribe((m) => void seen.push(m?.map((x) => x.model) ?? null));
+    const change = async () => { sync.changed(); await settle(); };
+    await change();
+    models = profiles("a", "b"); await change();
+    on = false; await change();
+    stop();
+    on = true; await change();
+    sync.stop();
+    assert.deepEqual(seen, [["a"], ["a", "b"], null]);
   });
 });
