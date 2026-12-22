@@ -1,4 +1,4 @@
-// The staff roster: one card per model line with its portrait, nickname, role, quota and current work.
+// The staff roster: one card per employee with its portrait, nickname, role, quota and current work.
 
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type AgentRef, type PluginScreenProps, useAgent, useAgents, useSettings } from "@getpaseo/plugin/client";

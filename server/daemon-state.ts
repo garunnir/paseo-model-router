@@ -55,7 +55,7 @@ export function createSettingsCache<Schema extends ZodType>(
   return { readReady, readOrDefault, stop };
 }
 
-function resolvePaseoBin(): string {
+export function resolvePaseoBin(): string {
   if (process.env.PASEO_BIN && process.env.PASEO_BIN.trim().length > 0) {
     return process.env.PASEO_BIN.trim();
   }

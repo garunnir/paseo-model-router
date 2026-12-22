@@ -10,11 +10,11 @@ import {
   useComposers,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { Pressable, Text } from "react-native";
 import { type StaffCard, staffCard, staffKey } from "../shared/staff.ts";
 import { usePortraitIcon } from "./portrait.tsx";
-import { StaffPanel } from "./staff-cards.tsx";
+import { AGENT_ID_KEY, StaffPanel } from "./staff-cards.tsx";
 import { showsStaffButton } from "./staff-picker.tsx";
 import { useRoster } from "./staff-data.tsx";
 
@@ -47,6 +47,12 @@ function FaceBadge({ card, named }: { card: StaffCard; named: boolean }) {
 /** The way in where the staff button is missing: phones, narrow windows and tablets. */
 export function StaffPill({ agentId, layout, openPopover }: PluginComposerPillItemProps) {
   const key = staffKey(useAgent(agentId, (agent) => agent.model));
+  const [composer] = useComposers({ agentId });
+  const stamped = !composer || composer.agent.metadata[AGENT_ID_KEY] === agentId;
+  useEffect(() => {
+    if (!stamped) composer?.setMetadata({ [AGENT_ID_KEY]: agentId }).catch(() => {});
+    // The composer object changes with every keystroke; only the missing stamp matters.
+  }, [stamped, agentId]);
   // Older apps give the popover no agent ID, so it is bound here.
   const Popover = useMemo(
     () =>
@@ -69,7 +75,7 @@ function StaffPopover({ theme, agentId, openScreen, close }: PluginPopoverProps 
   if (!composer) return null;
   return (
     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <StaffPanel composer={composer} theme={theme} onDone={close} />
+      <StaffPanel composer={composer} agentId={agentId} theme={theme} onDone={close} />
       <Pressable accessibilityRole="button" onPress={() => openScreen({ screenId: ROSTER_SCREEN })}>
         <Text style={{ color: theme.colors.accent, fontSize: 13, fontWeight: "600" }}>직원 명부 열기</Text>
       </Pressable>

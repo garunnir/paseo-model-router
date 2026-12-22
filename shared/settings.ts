@@ -32,3 +32,11 @@ export const previewRouteRpc = defineRpc({
   }),
   output: PreviewSnapshotSchema,
 });
+
+/** Sends `text` to a running chat and moves it to the profile's provider with it. */
+export const sendToStaffRpc = defineRpc({
+  name: "staff.send",
+  input: z.object({ agentId: z.string(), profileId: z.string(), text: z.string().trim().min(1), messageId: z.string().min(1) }),
+  /** `queued`: waits for the running turn to end. `refused`: the daemon answered no; a thrown error leaves it open. */
+  output: z.object({ status: z.enum(["sent", "queued", "refused"]), error: z.string().optional() }),
+});
