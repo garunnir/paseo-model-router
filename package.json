@@ -18,7 +18,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test server/router.test.ts server/reroute.test.ts server/interactive-prompt.test.ts server/model-rules.test.ts server/disallowed-tools.test.ts server/picker-models.test.ts server/staff.test.ts server/usage-recorder.test.ts"
+    "test": "node --experimental-strip-types --test server/router.test.ts server/reroute.test.ts server/interactive-prompt.test.ts server/model-rules.test.ts server/disallowed-tools.test.ts server/picker-models.test.ts server/staff.test.ts server/usage-recorder.test.ts server/month-record.test.ts"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.20.3",

@@ -8,6 +8,7 @@ import {
   QUOTA_WINDOW_KINDS,
   rosterSettings,
 } from "../shared/settings.ts";
+import { staffRecordRpc } from "../shared/award.ts";
 import { EMPTY_ROSTER, isAtFloor, isUsable, type Roster } from "../shared/staff.ts";
 
 /** The saved roster; line names without pictures until it has loaded. */
@@ -23,6 +24,16 @@ export function useProfileRows() {
     queryKey: ["model-router", "preview"],
     queryFn: () => fetchPreview({ refresh: false }),
     staleTime: 60_000,
+  });
+}
+
+/** Monthly regression counts, oldest month first. */
+export function useMonthRecords() {
+  const fetchRecord = useRpc(staffRecordRpc);
+  return useQuery({
+    queryKey: ["model-router", "months"],
+    queryFn: () => fetchRecord({}),
+    staleTime: 10 * 60_000,
   });
 }
 

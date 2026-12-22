@@ -27,7 +27,9 @@ import { createSettingsCache, fetchDaemonState } from "./server/daemon-state.ts"
 import { withDisallowedTools } from "./server/disallowed-tools.ts";
 import { INTERACTIVE_PROMPT, openAudience, QUEUE_WORKER_LABEL } from "./server/interactive-prompt.ts";
 import { CREATED_MODEL_KEY, openingModel, readModelRules } from "./server/model-rules.ts";
-import { RECORDER_SCRIPT, startUsageRecorder } from "./server/usage-recorder.ts";
+import { countMonths, readMonths } from "./server/month-record.ts";
+import { staffRecordRpc } from "./shared/award.ts";
+import { RECORDER_SCRIPT, startRepeating } from "./server/usage-recorder.ts";
 
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
 
@@ -181,6 +183,8 @@ export default function contribute(server: PluginServerContext) {
     if (!row || !isUsable(row)) throw new Error("이 프로필은 지금 쓸 수 없습니다.");
     return sendWithProfile({ agentId, profile: row.profile, text, messageId });
   });
+
+  server.handle(staffRecordRpc, async () => ({ months: await readMonths() }));
 
   // Per-model documents go to every session of that model, queue workers and background helpers included.
   const stopModelRules = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
@@ -400,9 +404,15 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
-  const stopUsageRecorder = startUsageRecorder(() =>
+  const stopUsageRecorder = startRepeating("usage ledger", () =>
     execCommand("python", [RECORDER_SCRIPT], { timeout: 5 * 60 * 1000 }),
   );
+
+  // Daily is enough: a month closes on the 8th of the next one. The delay keeps it off the daemon's start.
+  const stopMonthCount = startRepeating("monthly count", () => countMonths(execCommand), {
+    firstDelayMs: 2 * 60 * 1000,
+    intervalMs: 24 * 60 * 60 * 1000,
+  });
 
   const pickerSync = startPickerSync(async () => (await settingsCache.readReady())?.profileModelsOnly ?? null);
   const stopPickerSwitch = settingsStore.subscribe(() => pickerSync.changed());
@@ -411,6 +421,7 @@ export default function contribute(server: PluginServerContext) {
     stopPickerSwitch();
     pickerSync.stop();
     stopUsageRecorder();
+    stopMonthCount();
     settingsCache.stop();
     rosterCache.stop();
     stopModelRules();
