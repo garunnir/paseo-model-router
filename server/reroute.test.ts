@@ -3,7 +3,6 @@ import test from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, type RouterProfile, type RouterSettings } from "../shared/types.ts";
 import { planReroute } from "./router.ts";
 import { normalizeUsageReports } from "./usage-matcher.ts";
-import { buildHandoverPrompt, handoverTitle, lastExchange } from "./handover.ts";
 
 const PROFILES: RouterProfile[] = [
   {
@@ -135,42 +134,6 @@ test("planReroute returns ok when quota is healthy and no-target when only emerg
     requireModel: true,
   });
   assert.equal(noTarget.kind, "no-target");
-});
-
-test("lastExchange reads both wrapped and bare timeline entries, newest first", () => {
-  const entries = [
-    { item: { type: "user_message", text: "old request" } },
-    { item: { type: "assistant_message", text: "old reply" } },
-    { type: "user_message", text: "new request" },
-    { item: { type: "tool_call", name: "x" } },
-    { item: { type: "assistant_message", text: "new reply" } },
-  ];
-  assert.deepEqual(lastExchange(entries), { user: "new request", assistant: "new reply" });
-  assert.deepEqual(lastExchange([]), { user: null, assistant: null });
-});
-
-test("handoverTitle replaces prior arrow suffix instead of chaining", () => {
-  assert.equal(handoverTitle("Work", "Neon"), "Work → Neon");
-  assert.equal(handoverTitle("Work → Neon", "Claude"), "Work → Claude");
-  assert.equal(handoverTitle(null, "Neon"), "Handover → Neon");
-});
-
-test("handover prompt preserves user opening, tail-clips reply, and fences embedded code blocks safely", () => {
-  const userText = "START_MARKER " + "u".repeat(3000) + " END_MARKER";
-  const replyText = "HEAD_REPLY " + "```ts\nconst x = 1;\n```\n" + "r".repeat(3000) + " TAIL_REPLY";
-  const prompt = buildHandoverPrompt({
-    fromAgentId: "abc",
-    fromLabel: "antigravity/claude-opus-5-5",
-    reason: "weekly quota <= 20%",
-    lastUser: userText,
-    lastAssistant: replyText,
-  });
-  assert.ok(prompt.includes("paseo agent logs abc"));
-  assert.ok(prompt.includes("START_MARKER"));
-  assert.ok(!prompt.includes("END_MARKER"));
-  assert.ok(prompt.includes("TAIL_REPLY"));
-  assert.ok(!prompt.includes("HEAD_REPLY"));
-  assert.ok(prompt.includes("~~~~\n"));
 });
 
 test("planReroute never escalates a readOnly (plan) session into a non-plan target", () => {

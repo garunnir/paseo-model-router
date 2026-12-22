@@ -68,7 +68,7 @@ const GUARD_MODE_OPTIONS: readonly { label: string; value: GuardMode }[] = [
 ];
 
 const MID_SESSION_OPTIONS: readonly { label: string; value: MidSessionSwitch }[] = [
-  { label: "새 탭으로 자동 인계 (권장)", value: "handover" },
+  { label: "같은 대화에서 자동 전환 (권장)", value: "handover" },
   { label: "아무것도 안 함", value: "off" },
 ];
 
