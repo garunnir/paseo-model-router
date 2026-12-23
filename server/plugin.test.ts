@@ -312,6 +312,20 @@ describe("remember_instruction", () => {
       mock.restoreAll();
     }
   });
+  it("a quote of a few letters proves nothing, and the agent is told to quote more, not that it was not found", async () => {
+    const messages: World["messages"] = [[TYPED, "ㅇㅇ. 네, 앞으로 짧게 답해 다오!"]];
+    const plugin = start({ messages });
+    for (const quote of [".", "다", "네", "ㅇㅇ", "짧게 답해", "ㅇㅇ. 네,"]) {
+      const { text, structuredContent } = await plugin.remember({ text: `답은 짧게 ${quote}`, quote });
+      assert.equal(structuredContent.status, "pending", quote);
+      assert.match(text, /too short.*at least 5 letters or digits/, quote);
+      assert.doesNotMatch(text, /not found/, quote);
+    }
+    // Nor is the user told that the words are not theirs.
+    assert.ok(saved().every(({ source }: any) => source.quote === undefined));
+    assert.match((await plugin.remember({ text: "존댓말", quote: "앞으로 길게" })).text, /quote was not found/);
+    assert.equal((await plugin.remember({ quote: "앞으로 짧게" })).structuredContent.status, "active");
+  });
   it("shows a row in the chat; a press there undoes it and shows the row again", async () => {
     const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
     await plugin.remember({});

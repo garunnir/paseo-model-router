@@ -12,12 +12,16 @@ const TYPED_IDS = [/^msg_\d+_[a-z0-9]+$/, /^draft_msg_\d+_[a-z0-9]+:initial-mess
 /** How far back is looked: this many timeline items, and on to the start of the oldest turn among them. */
 const RECENT_ITEMS = 200;
 
+/** Letters and digits a quote needs: "네" is in nearly every message, so it says nothing of what the user asked for. */
+export const QUOTE_MIN_LETTERS = 5;
+export const isTooShort = (quote: string): boolean => (quote.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < QUOTE_MIN_LETTERS;
+
 const oneSpace = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** The ID of the latest message typed by the user that holds the quote word for word; null when there is none. */
+/** The ID of the latest message typed by the user that holds the quote word for word; null when there is none, or the quote is too short to prove anything. */
 export async function messageWithQuote(paseo: PaseoApi, agentId: string, quote: string): Promise<string | null> {
+  if (isTooShort(quote)) return null;
   const wanted = oneSpace(quote);
-  if (!wanted) return null;
   const { entries } = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: RECENT_ITEMS, wholeTurns: true });
   const found = entries.findLast(({ item }) => {
     if (item.type !== "user_message") return false;
