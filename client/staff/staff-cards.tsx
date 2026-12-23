@@ -20,13 +20,14 @@ export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
 }) {
   const roster = useRoster();
   const preview = useProfileRows();
-  const rows = preview.data?.effectiveRows ?? [];
+  // A card is pressed to hand work over: only rows of the policy as saved now. Those of the policy before, or kept
+  // after a failed read, may offer a profile that has been switched off since.
+  const rows = preview.current?.effectiveRows ?? [];
   const runningKey = staffKey(agent.model);
-  // A failed refresh keeps the old rows, but what they allow may no longer hold.
-  if (!preview.data || preview.isError) {
+  if (!preview.current) {
     return (
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
-        {preview.isError ? "직원 프로필을 불러오지 못했습니다." : "불러오는 중…"}
+        {preview.failed ? "직원 프로필을 불러오지 못했습니다." : "불러오는 중…"}
       </Text>
     );
   }

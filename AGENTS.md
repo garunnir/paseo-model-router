@@ -16,10 +16,11 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 
 Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing/` answers -> the hook acts.
 
-## Two rules the code relies on
+## Three rules the code relies on
 
 1. Whether a profile may work is decided once, in `evaluateProfiles`. Read `row.verdict`; do not test the switch, the block list or the floor again.
 2. An unreadable policy is `null`, never the defaults: those block Codex and know nothing of what the user switched off. Say what happens then at each read. Only `open-session.ts` uses them, for what to inject. A saved policy is whole (`SavedRouterSettingsSchema`): give no key of it a default; the defaults are for the empty document Paseo passes when nothing is saved.
+3. The preview on a screen is a copy of what the server computed from the saved policy, Paseo's config and the usage. It says which policy (`policyRevision`); never judge its freshness by when it was asked for. A screen that acts on it (saves rules, picks a profile) reads `useProfileRows().current`; `shown` is for display only.
 
 ## Used from outside: do not move or rename
 

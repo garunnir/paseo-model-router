@@ -5,7 +5,6 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
-import { isPreviewOf } from "../preview-of.ts";
 import { PREVIEW_KEY, useProfileRows } from "../profile-queries.ts";
 import { AdvancedSection } from "./advanced-section.tsx";
 import { CategoryTabs } from "./category-tabs.tsx";
@@ -42,7 +41,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       </View>
     );
   }
-  if (settings.status !== "ready" || preview.isLoading) {
+  if (settings.status !== "ready" || preview.loading) {
     return (
       <View style={page}>
         <Loading />
@@ -80,8 +79,8 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     theme,
     values: settings.values,
     saving: settings.saving,
-    preview: preview.data,
-    previewIsCurrent: isPreviewOf(settings.revision, preview.data),
+    preview: preview.shown,
+    previewIsCurrent: preview.current !== undefined,
     save,
   };
   return (
@@ -91,7 +90,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 20, paddingBottom: 40 }}
     >
       <CategoryTabs selected={category} onSelect={setCategory} theme={theme} />
-      <PreviewSection {...form} category={category} failed={preview.isError} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
+      <PreviewSection {...form} category={category} failed={preview.failed} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
       {/* A key per tab: an order waiting to be confirmed belongs to the tab it was dragged in. */}
       <PrioritySection key={category} {...form} category={category} onDragging={setDragging} />
       <Text style={mutedText(theme)}>아래 설정은 모든 탭에 함께 적용됩니다.</Text>

@@ -26,7 +26,7 @@ export function StaffPanel({ composer, agentId = composer.agent.metadata[AGENT_I
   onDone?(): void;
 }) {
   const toast = useToast();
-  const profiles = useProfileRows().data?.effectiveRows.map((row) => row.profile) ?? [];
+  const profiles = useProfileRows().current?.effectiveRows.map((row) => row.profile) ?? [];
   const [target, setTarget] = useState<RouterProfile | null>(null);
   const { agent } = composer;
   const running = composer.context === "agent";
