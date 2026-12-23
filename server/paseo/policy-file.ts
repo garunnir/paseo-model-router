@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_ROUTER_SETTINGS,
-  migrateRouterSettings,
   ROUTER_SETTINGS_VERSION,
   type RouterSettings,
   RouterSettingsSchema,
@@ -26,15 +25,8 @@ export function loadSettings(paseoHome: string): { settings: RouterSettings | nu
     }
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       const obj = raw as Record<string, unknown>;
-      const wrapped = "values" in obj || "version" in obj;
-      const values = wrapped ? obj.values : raw;
-      const version = wrapped ? obj.version : 1;
-      const known = typeof version === "number" && Number.isInteger(version) && version >= 1 && version <= ROUTER_SETTINGS_VERSION;
-      if (!known || !values || typeof values !== "object" || Array.isArray(values)) {
-        return { settings: null, source: file };
-      }
-      const parsed = RouterSettingsSchema.safeParse(migrateRouterSettings(values, version));
-      if (parsed.success) {
+      const parsed = obj.version === ROUTER_SETTINGS_VERSION ? RouterSettingsSchema.safeParse(obj.values) : null;
+      if (parsed?.success) {
         return { settings: parsed.data, source: file };
       }
     }
