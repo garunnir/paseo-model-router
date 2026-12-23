@@ -29,6 +29,8 @@ export interface SelectModelsInput {
 
 interface Candidate extends EvaluatedProfile {
   modeId: string | null;
+  /** 0 = answers from the category asked for. */
+  categoryRank: number;
   /** Within the category it answers from. */
   priorityIndex: number;
   /** The category first, then the role within it; 0 = has the role asked for. */
@@ -98,6 +100,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
         : input.unattended
           ? unattendedModeForProvider(profile.provider, profile.modeId)
           : profile.modeId,
+      categoryRank: at,
       priorityIndex: index,
       roleRank: at * 2 + (role === "diverse" || rule.roles.includes(role) ? 0 : 1),
       family: modelFamily(profile.provider, profile.model),
@@ -170,31 +173,18 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
 
   const sortedEligible = sortForRole(eligible);
 
-  if (role === "diverse" && count > 1) {
-    // Pass 1: maximize model family diversity first.
-    for (const c of sortedEligible) {
-      if (picks.length >= count) break;
-      const key = keyOf(c);
-      if (usedKeys.has(key) || usedFamilies.has(c.family)) continue;
-      usedKeys.add(key);
-      usedFamilies.add(c.family);
-      picks.push(toPick(c, false));
-    }
-    // Pass 2: fill remaining requested slots with distinct provider/model pairs.
-    for (const c of sortedEligible) {
-      if (picks.length >= count) break;
-      const key = keyOf(c);
-      if (usedKeys.has(key)) continue;
-      usedKeys.add(key);
-      picks.push(toPick(c, false));
-    }
-  } else {
-    for (const c of sortedEligible) {
-      if (picks.length >= count) break;
-      const key = keyOf(c);
-      if (usedKeys.has(key)) continue;
-      usedKeys.add(key);
-      picks.push(toPick(c, false));
+  // Category by category, best first. `diverse` takes one of each model family before the rest of a category.
+  const passes = role === "diverse" && count > 1 ? [true, false] : [false];
+  for (const rank of new Set(sortedEligible.map((c) => c.categoryRank))) {
+    for (const newFamiliesOnly of passes) {
+      for (const c of sortedEligible) {
+        if (picks.length >= count) break;
+        const key = keyOf(c);
+        if (c.categoryRank !== rank || usedKeys.has(key) || (newFamiliesOnly && usedFamilies.has(c.family))) continue;
+        usedKeys.add(key);
+        usedFamilies.add(c.family);
+        picks.push(toPick(c, false));
+      }
     }
   }
 

@@ -17,11 +17,12 @@ function toggleRole(roles: readonly ProfileRole[], role: ProfileRole): ProfileRo
   return next.length > 0 ? next : [role];
 }
 
-export function ProfileRow({ row, index, order, saving, theme }: {
+export function ProfileRow({ row, index, order, locked, theme }: {
   row: EffectiveProfileRow;
   index: number;
   order: PriorityOrder;
-  saving: boolean;
+  /** A save is under way, or the rows are still those of the policy before. */
+  locked: boolean;
   theme: PluginTheme;
 }) {
   const { dragged, y } = order.offsetOf(index);
@@ -51,7 +52,7 @@ export function ProfileRow({ row, index, order, saving, theme }: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <DraggableRow
           profileId={row.profile.id}
-          disabled={saving || order.rows.length < 2}
+          disabled={locked || order.rows.length < 2}
           onDragStart={order.startDrag}
           onDragMove={order.moveDrag}
           onDragEnd={order.endDrag}
@@ -87,7 +88,7 @@ export function ProfileRow({ row, index, order, saving, theme }: {
           accessibilityRole="switch"
           accessibilityState={{ checked: row.rule.enabled }}
           accessibilityLabel={`${row.profile.name} 라우팅 ${row.rule.enabled ? "끄기" : "켜기"}`}
-          disabled={saving}
+          disabled={locked}
           onPress={() => order.setRule(row.profile.id, (rule) => ({ ...rule, enabled: !rule.enabled }))}
           style={{
             paddingHorizontal: 10,
@@ -128,7 +129,7 @@ export function ProfileRow({ row, index, order, saving, theme }: {
               accessibilityRole="checkbox"
               accessibilityState={{ checked: active }}
               accessibilityLabel={`${row.profile.name} 역할 ${label}`}
-              disabled={saving}
+              disabled={locked}
               onPress={() => order.setRule(row.profile.id, (rule) => ({ ...rule, roles: toggleRole(rule.roles, role) }))}
               style={{
                 paddingHorizontal: 9,

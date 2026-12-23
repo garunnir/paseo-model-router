@@ -21,7 +21,8 @@ export function StaffPicker({ theme, layout }: PluginComposerItemProps) {
   useProfileModelsOnly();
   const composer = useComposer();
   const roster = useRoster();
-  const rows = useProfileRows().data?.effectiveRows ?? [];
+  // Only for the name on the button: picking goes through the cards.
+  const rows = useProfileRows().shown?.effectiveRows ?? [];
   const toast = useToast();
   const button = useRef<View>(null);
   const [open, setOpen] = useState(false);

@@ -32,10 +32,10 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
     groupBy: (agent) => staffKey(agent.model) ?? [],
   });
 
-  const update = useRosterEdits(settings, (preview.data?.effectiveRows ?? []).map((row) => row.profile.model));
+  const update = useRosterEdits(settings, preview.shown?.effectiveRows.map((row) => row.profile.model));
 
   const page = { flex: 1, backgroundColor: theme.colors.surface0 } as const;
-  if (settings.status === "loading" || preview.isPending) {
+  if (settings.status === "loading" || preview.loading) {
     return (
       <View style={page}>
         <Loading />
@@ -51,7 +51,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
   }
 
   const roster = settings.values;
-  const rows = preview.data?.effectiveRows ?? [];
+  const rows = preview.shown?.effectiveRows ?? [];
   const cards = staffKeys(roster, rows.map((row) => row.profile.model)).map((key) => staffCard(roster, key));
 
   const months = record.data?.months ?? [];
@@ -74,7 +74,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
           ? "사진을 누르면 이미지를 올릴 수 있고, 별명과 특기는 눌러서 바로 고칩니다."
           : "별명과 특기는 눌러서 고칩니다. 사진은 데스크톱 앱에서 올릴 수 있습니다."}
       </Text>
-      {preview.isError ? (
+      {preview.failed ? (
         <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>할당량을 불러오지 못했습니다.</Text>
       ) : null}
       {record.isError ? (
@@ -103,7 +103,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
             months={months.slice(-SHOWN_MONTHS)}
             award={latestAward?.key === card.key ? latestAward.month : null}
             rows={rows.filter((row) => staffKey(row.profile.model) === card.key)}
-            roles={preview.data ? rolesText(rowsOf(preview.data.rows, card.key)) : ""}
+            roles={preview.shown ? rolesText(rowsOf(preview.shown.rows, card.key)) : ""}
             work={working.find((group) => group.key === card.key)?.items ?? []}
             onUpdate={(patch) => update(card.key, patch)}
             onOpenAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : null}

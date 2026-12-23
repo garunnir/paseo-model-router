@@ -2,17 +2,18 @@
 
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import {
   configWrittenSubscription,
   pickerModelsSubscription,
   previewRouteRpc,
   rosterSettings,
+  routerSettings,
   staffRecordRpc,
 } from "../shared/contracts.ts";
 import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
+import { changed, previewQuery, type ProfileRows, profileRows, savedAs } from "./preview-rows.ts";
 import { limitModelRows } from "./web/model-rows.ts";
-
-export const PREVIEW_KEY = ["model-router", "preview"];
 
 /** The saved roster; line names without pictures until it has loaded. */
 export function useRoster(): Roster {
@@ -20,23 +21,23 @@ export function useRoster(): Roster {
   return settings.status === "ready" ? settings.values : EMPTY_ROSTER;
 }
 
-/** Loads the profiles again when Paseo's config is written. Screens mounted together share one request. */
-function useProfileChanges() {
+/**
+ * Profiles in priority order with their remaining quota. What is asked, what is held and what a screen may do with it
+ * is said in one place, `preview-rows.ts`; this tells it what the screens hear of.
+ */
+export function useProfileRows(staleTime = 60_000): ProfileRows {
   const queryClient = useQueryClient();
-  useSubscription(configWrittenSubscription, {}, () => {
-    void queryClient.invalidateQueries({ queryKey: PREVIEW_KEY }, { cancelRefetch: false });
-  });
-}
-
-/** Profiles in priority order with their remaining quota. */
-export function useProfileRows(staleTime = 60_000) {
-  useProfileChanges();
+  useSubscription(configWrittenSubscription, {}, () => changed(queryClient));
   const fetchPreview = useRpc(previewRouteRpc);
-  return useQuery({
-    queryKey: PREVIEW_KEY,
-    queryFn: () => fetchPreview({ refresh: false }),
+  const policy = useSettings(routerSettings);
+  const revision = "revision" in policy ? policy.revision : null;
+  useEffect(() => savedAs(queryClient, revision), [queryClient, revision]);
+  useQuery({
+    ...previewQuery(queryClient, () => fetchPreview({ refresh: false })),
+    enabled: policy.status !== "loading",
     staleTime,
   });
+  return profileRows(queryClient, revision);
 }
 
 /** Keeps Paseo's model lists on the models the server names. Mounted with every composer. */

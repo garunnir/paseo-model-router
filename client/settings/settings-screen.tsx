@@ -1,11 +1,12 @@
 import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Loading, ScrollView, SettingsAction, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
-import { PREVIEW_KEY, useProfileRows } from "../profile-queries.ts";
+import { refreshUsage as refreshPreviewUsage } from "../preview-rows.ts";
+import { useProfileRows } from "../profile-queries.ts";
 import { AdvancedSection } from "./advanced-section.tsx";
 import { CategoryTabs } from "./category-tabs.tsx";
 import { FloorsSection } from "./floors-section.tsx";
@@ -21,7 +22,6 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   const fetchPreview = useRpc(previewRouteRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
-  const saves = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [category, setCategory] = useState<Category>("dev");
@@ -42,7 +42,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       </View>
     );
   }
-  if (settings.status !== "ready" || preview.isLoading) {
+  if (settings.status !== "ready" || preview.loading) {
     return (
       <View style={page}>
         <Loading />
@@ -51,26 +51,18 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   }
 
   const save = async (patch: Partial<RouterSettings>): Promise<boolean> => {
+    // The preview follows by itself: it is asked again for the policy saved (useProfileRows).
     const ok = await settings.save({ ...settings.values, ...patch }, settings.revision);
-    if (ok) {
-      saves.current += 1;
-      await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
-    } else toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
+    if (!ok) toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
     return ok;
   };
   const reset = async () => {
-    if (!(await settings.reset())) return;
-    await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
-    toast.show("Model Router 설정을 초기화했습니다.", { variant: "info" });
+    if (await settings.reset()) toast.show("Model Router 설정을 초기화했습니다.", { variant: "info" });
   };
   const refreshUsage = async () => {
-    const before = saves.current;
     setRefreshing(true);
     try {
-      const fresh = await fetchPreview({ refresh: true });
-      queryClient.setQueryData(PREVIEW_KEY, fresh);
-      // A save meanwhile makes this answer the old one.
-      if (saves.current !== before) await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
+      await refreshPreviewUsage(queryClient, () => fetchPreview({ refresh: true }));
       toast.show("실시간 사용량을 새로고침했습니다.", { variant: "success" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "사용량 새로고침 실패");
@@ -79,7 +71,14 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     }
   };
 
-  const form: PolicyForm = { theme, values: settings.values, saving: settings.saving, preview: preview.data, save };
+  const form: PolicyForm = {
+    theme,
+    values: settings.values,
+    saving: settings.saving,
+    preview: preview.shown,
+    previewIsCurrent: preview.current !== undefined,
+    save,
+  };
   return (
     <ScrollView
       scrollEnabled={!dragging}
@@ -87,7 +86,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 20, paddingBottom: 40 }}
     >
       <CategoryTabs selected={category} onSelect={setCategory} theme={theme} />
-      <PreviewSection {...form} category={category} failed={preview.isError} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
+      <PreviewSection {...form} category={category} failed={preview.failed} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
       {/* A key per tab: an order waiting to be confirmed belongs to the tab it was dragged in. */}
       <PrioritySection key={category} {...form} category={category} onDragging={setDragging} />
       <Text style={mutedText(theme)}>아래 설정은 모든 탭에 함께 적용됩니다.</Text>

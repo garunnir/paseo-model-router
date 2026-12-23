@@ -1,4 +1,6 @@
 // The router's settings document: what the user decides on the settings screen.
+// A saved document is whole: every key is there and no other. A default standing in for a key that is missing or
+// misspelt would let a profile work that the user switched off.
 
 import { z } from "zod";
 
@@ -25,119 +27,82 @@ export type UnknownUsagePolicy = z.infer<typeof UnknownUsagePolicySchema>;
 export const MidSessionSwitchSchema = z.enum(["off", "handover"]);
 export type MidSessionSwitch = z.infer<typeof MidSessionSwitchSchema>;
 
-export const ProfileRuleSchema = z.object({
+export const ProfileRuleSchema = z.strictObject({
   profileId: z.string().min(1),
-  enabled: z.boolean().default(true),
-  roles: z.array(ProfileRoleSchema).default(["primary"]),
+  enabled: z.boolean(),
+  /** Empty = the profile's default roles. */
+  roles: z.array(ProfileRoleSchema),
 });
 export type ProfileRule = z.infer<typeof ProfileRuleSchema>;
 
-const RuleListSchema = z.array(ProfileRuleSchema).default([]);
-/** Each category has its own list: order, switches and roles in one say nothing about another. */
-export const RuleListsSchema = z.object({ dev: RuleListSchema, art: RuleListSchema, writing: RuleListSchema, orche: RuleListSchema });
+/** One rule for a profile: with two it would have two switches. */
+const RuleListSchema = z
+  .array(ProfileRuleSchema)
+  .refine((rules) => new Set(rules.map((rule) => rule.profileId)).size === rules.length, "a profile is listed twice");
+/**
+ * Each category has its own list: order, switches and roles in one say nothing about another. A saved document has all
+ * four and no other: a profile missing from a list gets its default rule, which is on in development.
+ */
+export const RuleListsSchema = z.strictObject({ dev: RuleListSchema, art: RuleListSchema, writing: RuleListSchema, orche: RuleListSchema });
 export type RuleLists = z.infer<typeof RuleListsSchema>;
 
 export const ruleLists = (lists: Partial<RuleLists>): RuleLists => ({ dev: [], art: [], writing: [], orche: [], ...lists });
 
 const PctSchema = z.number().min(0).max(99);
 
-export const QuotaThresholdsSchema = z.object({
-  fiveHour: PctSchema.default(3),
-  weekly: PctSchema.default(3),
+export const QuotaThresholdsSchema = z.strictObject({
+  fiveHour: PctSchema,
+  weekly: PctSchema,
 });
 export type QuotaThresholds = z.infer<typeof QuotaThresholdsSchema>;
 
 /** Per-pool override; a missing kind inherits the global default. */
-export const PoolThresholdOverrideSchema = z.object({
+export const PoolThresholdOverrideSchema = z.strictObject({
   fiveHour: PctSchema.optional(),
   weekly: PctSchema.optional(),
 });
 export type PoolThresholdOverride = z.infer<typeof PoolThresholdOverrideSchema>;
 
-export const RouterSettingsSchema = z.object({
-  entries: RuleListsSchema.default(ruleLists({})),
-  quotaThresholds: QuotaThresholdsSchema.default({ fiveHour: 3, weekly: 3 }),
-  quotaThresholdsByPool: z.record(z.string().min(1), PoolThresholdOverrideSchema).default({}),
-  blockedProviders: z.array(z.string().min(1)).default(["codex"]),
-  unknownUsagePolicy: UnknownUsagePolicySchema.default("skip"),
-  createGuardMode: GuardModeSchema.default("block-only"),
-  midSessionSwitch: MidSessionSwitchSchema.default("handover"),
+/** The document as saved. Nothing in it has a default. */
+export const SavedRouterSettingsSchema = z.strictObject({
+  entries: RuleListsSchema,
+  quotaThresholds: QuotaThresholdsSchema,
+  quotaThresholdsByPool: z.record(z.string().min(1), PoolThresholdOverrideSchema),
+  blockedProviders: z.array(z.string().min(1)),
+  unknownUsagePolicy: UnknownUsagePolicySchema,
+  createGuardMode: GuardModeSchema,
+  midSessionSwitch: MidSessionSwitchSchema,
   /** Model pickers show only the models of the agent profiles (server/picker/). */
-  profileModelsOnly: z.boolean().default(true),
-  injectAgentTool: z.boolean().default(true),
-  injectSystemPromptHint: z.boolean().default(true),
+  profileModelsOnly: z.boolean(),
+  injectAgentTool: z.boolean(),
+  injectSystemPromptHint: z.boolean(),
 });
-export type RouterSettings = z.infer<typeof RouterSettingsSchema>;
+export type RouterSettings = z.infer<typeof SavedRouterSettingsSchema>;
 
-export const DEFAULT_ROUTER_SETTINGS: RouterSettings = RouterSettingsSchema.parse({});
+export const DEFAULT_ROUTER_SETTINGS: RouterSettings = {
+  entries: ruleLists({}),
+  quotaThresholds: { fiveHour: 3, weekly: 3 },
+  quotaThresholdsByPool: {},
+  blockedProviders: ["codex"],
+  unknownUsagePolicy: "skip",
+  createGuardMode: "block-only",
+  midSessionSwitch: "handover",
+  profileModelsOnly: true,
+  injectAgentTool: true,
+  injectSystemPromptHint: true,
+};
 
-/** v1 stored one global floor (all windows) + optional per-pool weekly floors. */
-function migrateV1(values: unknown): unknown {
-  if (!values || typeof values !== "object") return values;
-  const { minRemainingPct, weeklyMinRemainingPctByPool, ...rest } = values as Record<string, unknown>;
-  const globalPct = typeof minRemainingPct === "number" ? minRemainingPct : 3;
-  const byPool: Record<string, PoolThresholdOverride> = {};
-  if (weeklyMinRemainingPctByPool && typeof weeklyMinRemainingPctByPool === "object") {
-    for (const [pool, pct] of Object.entries(weeklyMinRemainingPctByPool)) {
-      // v1 applied both floors to weekly windows, so the effective weekly floor was the max.
-      if (typeof pct === "number") byPool[pool] = { weekly: Math.max(globalPct, pct) };
-    }
-  }
-  return {
-    ...rest,
-    quotaThresholds: { fiveHour: globalPct, weekly: globalPct },
-    quotaThresholdsByPool: byPool,
-  };
-}
-
-/** v2 stored one list of roles, `orchestrator` among them: the seat of the user's own chat. */
-function migrateV2(values: unknown): unknown {
-  const entries = (values as { entries?: unknown } | null)?.entries;
-  if (!Array.isArray(entries)) return values;
-  return {
-    ...(values as object),
-    entries: entries.map((entry) => {
-      const roles: unknown = entry?.roles;
-      if (!Array.isArray(roles)) return entry;
-      return {
-        ...entry,
-        roles: { dev: roles.filter((role) => role !== "orchestrator"), orche: roles.includes("orchestrator") ? ["primary"] : [] },
-      };
-    }),
-  };
-}
-
-const V3CellsSchema = z.array(ProfileRoleSchema).default([]);
-const V3RolesSchema = z
-  .object({ dev: V3CellsSchema, art: V3CellsSchema, writing: V3CellsSchema, orche: V3CellsSchema })
-  .default({ dev: ["primary"], art: [], writing: [], orche: [] });
+const isEmpty = (values: unknown) =>
+  typeof values === "object" && values !== null && !Array.isArray(values) && Object.keys(values).length === 0;
 
 /**
- * v3 stored one list for all categories, with the roles per category. A category without roles becomes a switch that is off.
- * Broken roles stay as they are, for the schema to refuse: guessing could hand out a profile that is for the user's chat only.
+ * What Paseo hands the plugin. `{}` is what it passes when nothing is saved and on a reset: the defaults. Anything
+ * else is a saved document.
  */
-function migrateV3(values: unknown): unknown {
-  const entries = (values as { entries?: unknown } | null)?.entries;
-  if (!Array.isArray(entries)) return values;
-  const tables = entries.map((entry) => V3RolesSchema.safeParse(entry?.roles).data);
-  if (tables.includes(undefined)) return values;
-  const rule = (entry: object, index: number, category: Category) => {
-    const table = tables[index]!;
-    // Nothing anywhere meant "not set yet": the profile's default roles, in development.
-    const unset = category === "dev" && CATEGORIES.every((c) => table[c].length === 0);
-    const roles = table[category];
-    return unset || roles.length > 0 ? { ...entry, roles } : { ...entry, enabled: false, roles: ["primary"] };
-  };
-  return {
-    ...(values as object),
-    entries: Object.fromEntries(CATEGORIES.map((category) => [category, entries.map((entry, index) => rule(entry, index, category))])),
-  };
-}
+export const RouterSettingsSchema = z.preprocess(
+  (values) => (isEmpty(values) ? DEFAULT_ROUTER_SETTINGS : values),
+  SavedRouterSettingsSchema,
+);
 
+/** A document of another version is unreadable. Old shapes are not converted: that meant guessing who may work. */
 export const ROUTER_SETTINGS_VERSION = 4;
-
-export function migrateRouterSettings(values: unknown, fromVersion: number): unknown {
-  const v2 = fromVersion < 2 ? migrateV1(values) : values;
-  const v3 = fromVersion < 3 ? migrateV2(v2) : v2;
-  return fromVersion < 4 ? migrateV3(v3) : v3;
-}

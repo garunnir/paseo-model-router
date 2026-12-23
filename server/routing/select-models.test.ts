@@ -409,3 +409,11 @@ test("the chat going on in development follows the development order", () => {
   const entries = { ...world.settings.entries, orche: [...world.settings.entries.orche].reverse() };
   assert.deepEqual(ids(selectModels({ ...world, settings: { ...world.settings, entries }, usage: FULL, category: "orche", count: 5 })), ["direct_claude", "agy_neon"]);
 });
+
+test("diverse uses up the category asked for before it goes on in development", () => {
+  const world = withRoles({ agy_claude: { orche: ["primary"] }, direct_claude: { orche: ["primary"] }, agy_neon: { dev: ["primary"] }, agy_carbon: { orche: ["light"] } });
+  const ask = (count: number) => ids(selectModels({ ...world, usage: FULL, category: "orche", role: "diverse", count }));
+  // One of each family of orche, then its second Claude, and only then development.
+  assert.deepEqual(ask(2), ["agy_claude", "agy_carbon"]);
+  assert.deepEqual(ask(4), ["agy_claude", "agy_carbon", "direct_claude", "agy_neon"]);
+});

@@ -67,6 +67,8 @@ export type EffectiveProfileRow = z.infer<typeof EffectiveProfileRowSchema>;
 
 export const PreviewSnapshotSchema = z.object({
   fetchedAt: z.string(),
+  /** The saved policy all of this was computed from. The policy may be saved again before the answer arrives. */
+  policyRevision: z.string(),
   knownProviders: z.array(z.string()),
   disabledProviders: z.array(z.string()),
   /** Per category, in its priority order. */
