@@ -10,7 +10,7 @@ import { monthLabel, winnerOf } from "../../shared/staff/award.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
 import { rolesText } from "../labels.ts";
-import { useMonthRecords, useProfileRows } from "../profile-queries.ts";
+import { useMonthRecords, useProfileRows, useSpend } from "../profile-queries.ts";
 import { canPickPicture } from "../web/portrait-file.ts";
 import { StaffCardView } from "./roster-card.tsx";
 import { useRosterEdits } from "./use-roster-edits.ts";
@@ -25,6 +25,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
   const settings = useSettings(rosterSettings);
   const preview = useProfileRows();
   const record = useMonthRecords();
+  const spend = useSpend();
   const working = useAgents({
     hosts: [host.id],
     where: (agent) => !agent.background && agent.status === "running" && staffKey(agent.model) !== null,
@@ -77,6 +78,9 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
       {preview.failed ? (
         <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>할당량을 불러오지 못했습니다.</Text>
       ) : null}
+      {spend.isError ? (
+        <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>종량제 사용 금액을 불러오지 못했습니다.</Text>
+      ) : null}
       {record.isError ? (
         <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>이달의 직원 기록을 불러오지 못했습니다.</Text>
       ) : null}
@@ -103,6 +107,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
             months={months.slice(-SHOWN_MONTHS)}
             award={latestAward?.key === card.key ? latestAward.month : null}
             rows={rows.filter((row) => staffKey(row.profile.model) === card.key)}
+            spend={spend.data}
             roles={preview.shown ? rolesText(rowsOf(preview.shown.rows, card.key)) : ""}
             work={working.find((group) => group.key === card.key)?.items ?? []}
             onUpdate={(patch) => update(card.key, patch)}

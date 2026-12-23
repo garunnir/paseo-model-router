@@ -1,6 +1,7 @@
 import { CATEGORIES, type Category, type ProfileRole } from "../shared/policy.ts";
 import type { EffectiveProfileRow } from "../shared/route.ts";
-import type { QuotaWindowKind } from "../shared/usage.ts";
+import { type SpendReport, spendOf } from "../shared/spend.ts";
+import { QUOTA_WINDOW_KINDS, type QuotaWindowKind } from "../shared/usage.ts";
 import { isUsable, type Verdict } from "../shared/verdict.ts";
 
 export const KIND_LABEL: Record<QuotaWindowKind, string> = { fiveHour: "5시간", weekly: "주간" };
@@ -31,3 +32,19 @@ export const VERDICT_TEXT: Partial<Record<Verdict, string>> = {
   off: "라우터에서 꺼짐",
   "usage-unknown": "사용량 미확인",
 };
+
+/**
+ * A profile's quota in one line. Where nobody reports the usage but the cost is counted, the cost says what it is:
+ * paid per use once it has ever cost money, otherwise no charge (a plan or a free model). Money spent also shows on a
+ * profile that is switched off.
+ */
+export function quotaText(row: EffectiveProfileRow, report?: SpendReport): string {
+  const spend = spendOf(report, row.profile);
+  const metered = report && spend && spend.everUsd > 0 ? `종량제 · ${Number(report.month.slice(5))}월 $${spend.monthUsd.toFixed(2)}` : null;
+  if (row.verdict === "usage-unknown" && spend) return metered ?? "과금 없음";
+  const verdict = VERDICT_TEXT[row.verdict];
+  if (verdict) return metered ? `${verdict} · ${metered}` : verdict;
+  return QUOTA_WINDOW_KINDS.filter((kind) => row.remaining[kind] !== null)
+    .map((kind) => `${KIND_LABEL[kind]} ${row.remaining[kind]}%`)
+    .join(" · ");
+}

@@ -6,6 +6,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
+import type { SpendReport } from "../../shared/spend.ts";
 import { monthLabel, type MonthRecord, scoreLine } from "../../shared/staff/award.ts";
 import type { StaffMember } from "../../shared/staff/roster.ts";
 import type { StaffCard } from "../../shared/staff/staff-card.ts";
@@ -16,7 +17,7 @@ import { QuotaLines } from "./quota-lines.tsx";
 
 const MAX_WORK_LINES = 4;
 
-export function StaffCardView({ card, theme, compact, months, award, rows, roles, work, onUpdate, onOpenAgent }: {
+export function StaffCardView({ card, theme, compact, months, award, rows, spend, roles, work, onUpdate, onOpenAgent }: {
   card: StaffCard;
   theme: PluginTheme;
   compact: boolean;
@@ -24,6 +25,7 @@ export function StaffCardView({ card, theme, compact, months, award, rows, roles
   /** The month this employee won, when it is the latest award. */
   award: string | null;
   rows: readonly EffectiveProfileRow[];
+  spend: SpendReport | undefined;
   /** What the router asks them for; empty = nothing. */
   roles: string;
   work: readonly AgentRef[];
@@ -124,7 +126,7 @@ export function StaffCardView({ card, theme, compact, months, award, rows, roles
         const line = scoreLine(month, card.key);
         return line ? <Text key={month.month} style={muted}>{line}</Text> : null;
       })}
-      {rows.length > 0 ? <QuotaLines rows={rows} theme={theme} /> : <Text style={muted}>등록된 프로필 없음</Text>}
+      {rows.length > 0 ? <QuotaLines rows={rows} spend={spend} theme={theme} /> : <Text style={muted}>등록된 프로필 없음</Text>}
       <View style={{ gap: 4 }}>
         {work.length === 0 ? <Text style={muted}>지금 하는 일 없음</Text> : null}
         {work.slice(0, MAX_WORK_LINES).map((ref) => (

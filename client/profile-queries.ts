@@ -10,6 +10,7 @@ import {
   rosterSettings,
   routerSettings,
   staffRecordRpc,
+  staffSpendRpc,
 } from "../shared/contracts.ts";
 import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
 import { changed, previewQuery, type ProfileRows, profileRows, savedAs } from "./preview-rows.ts";
@@ -43,6 +44,16 @@ export function useProfileRows(staleTime = 60_000): ProfileRows {
 /** Keeps Paseo's model lists on the models the server names. Mounted with every composer. */
 export function useProfileModelsOnly() {
   useSubscription(pickerModelsSubscription, {}, ({ models }) => limitModelRows(models));
+}
+
+/** What the employees' models have cost, where that is counted. Shown beside the quota; nothing is decided from it. */
+export function useSpend() {
+  const fetchSpend = useRpc(staffSpendRpc);
+  return useQuery({
+    queryKey: ["model-router", "spend"],
+    queryFn: () => fetchSpend({}),
+    staleTime: 5 * 60_000,
+  });
 }
 
 /** Monthly regression counts, oldest month first. */
