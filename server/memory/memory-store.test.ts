@@ -133,7 +133,7 @@ describe("one instruction is one active entry", () => {
     await made(store.change({ kind: "add", text: "존댓말", category: "dev", project: null }));
     assert.deepEqual((await store.read()).map(({ text, status }) => [text, status]), [["답은 길게", "active"], ["존댓말", "active"]]);
   });
-  it("a change by the user does not push aside a candidate that is to replace another entry: they are told to approve it", async () => {
+  it("no change pushes aside a candidate that is to replace another entry: the user is told to approve it", async () => {
     const store = createMemoryStore(newFile());
     const old = await made(record(store, "답은 짧게"));
     const other = await made(record(store, "답은 길게"));
@@ -144,6 +144,8 @@ describe("one instruction is one active entry", () => {
     await refused(store.change({ kind: "add", text: "답은 길게", category: "dev", project: null }), reason);
     await refused(store.change({ kind: "edit", id: edited.id, rev: edited.rev, text: "답은 길게", category: "dev", project: null }), reason);
     await refused(store.change({ kind: "undo", id: edited.id, rev: edited.rev }), reason);
+    // Nor a record that puts the candidate's words in the place of a third entry.
+    await refused(record(store, "답은 길게", { replaces: edited.id }), reason);
     assert.deepEqual(await store.read(), before);
     // The entry it is to replace, edited to say the same: that is what the candidate asked for.
     await made(store.change({ kind: "edit", id: old.id, rev: old.rev, text: "답은 길게", category: "dev", project: null }));

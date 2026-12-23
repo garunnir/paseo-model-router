@@ -62,8 +62,9 @@ export function applyChange(
     const twins = entry ? entries.filter((other) => other.id !== entry.id && isSame(other, entry)) : [];
     const kept = twins.find(({ status }) => status === "active" || entry?.status === "pending");
     if (kept) return refuse(alreadyThere(kept));
-    // Dropped, such a candidate would leave the entry it is to replace standing beside its opposite. A record says what to replace itself.
-    for (const twin of change.kind === "record" ? [] : twins) {
+    // Dropped, such a candidate would leave the entry it is to replace standing beside its opposite. Whatever settles the
+    // candidate itself (an approval, a record put on it) took its place before this, so it is no twin here.
+    for (const twin of twins) {
       const old = replacedBy(entries, twin);
       if (old && old.id !== entry?.id) return refuse(`「${twin.text}」은(는) 「${old.text}」 대신 들어갈 후보로 이미 기다리고 있습니다 (${twin.id}). 이 변경 대신 그 후보를 승인해 주세요.`);
     }
