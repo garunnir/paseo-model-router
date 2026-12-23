@@ -3,6 +3,7 @@ import type { Category, ProfileRule } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { type DragState, dropIndex, shiftFor } from "./drag-reorder.tsx";
 import type { PolicyForm } from "./policy-form.ts";
+import { withUnseen } from "./saved-rules.ts";
 
 /** The profile rows of a category in their order, and the drag that changes it. */
 export function usePriorityOrder(category: Category, { values, preview, previewIsCurrent, save }: PolicyForm, onDragging: (dragging: boolean) => void) {
@@ -20,7 +21,7 @@ export function usePriorityOrder(category: Category, { values, preview, previewI
   // A preview of the policy before has that policy's rules: saving from it would bring them back.
   const rules = saved.map((row) => row.rule);
   const saveRules = async (next: ProfileRule[]) =>
-    previewIsCurrent && (await save({ entries: { ...values.entries, [category]: next } }));
+    previewIsCurrent && (await save({ entries: { ...values.entries, [category]: withUnseen(values.entries[category], next) } }));
   const setRule = (profileId: string, change: (rule: ProfileRule) => ProfileRule) =>
     void saveRules(rules.map((rule) => (rule.profileId === profileId ? change(rule) : rule)));
 

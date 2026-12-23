@@ -5,7 +5,8 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
-import { PREVIEW_KEY, useProfileRows } from "../profile-queries.ts";
+import { readAgain } from "../preview-rows.ts";
+import { useProfileRows } from "../profile-queries.ts";
 import { AdvancedSection } from "./advanced-section.tsx";
 import { CategoryTabs } from "./category-tabs.tsx";
 import { FloorsSection } from "./floors-section.tsx";
@@ -62,11 +63,9 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     setRefreshing(true);
     try {
       // Its answer is not shown. The daemon keeps the usage it fetched, so the preview's own read, the only one that
-      // fills it, gets that. A read under way was asked before the refresh: without cached data it would not be
-      // replaced by the invalidation, so it is dropped first.
+      // fills it, gets that; a failure of that read is a failure of the refresh.
       await fetchPreview({ refresh: true });
-      await queryClient.cancelQueries({ queryKey: PREVIEW_KEY });
-      await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
+      await readAgain(queryClient);
       toast.show("실시간 사용량을 새로고침했습니다.", { variant: "success" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "사용량 새로고침 실패");

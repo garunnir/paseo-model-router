@@ -32,7 +32,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
     groupBy: (agent) => staffKey(agent.model) ?? [],
   });
 
-  const update = useRosterEdits(settings, (preview.shown?.effectiveRows ?? []).map((row) => row.profile.model));
+  const update = useRosterEdits(settings, preview.shown?.effectiveRows.map((row) => row.profile.model));
 
   const page = { flex: 1, backgroundColor: theme.colors.surface0 } as const;
   if (settings.status === "loading" || preview.loading) {
