@@ -1,11 +1,13 @@
 import type { ProfileRule } from "../../shared/policy.ts";
 
 /**
- * The list to save after an edit: the rules on screen in their order, then the saved rules of profiles that are not on
- * it. A profile Paseo does not list now keeps what the user chose for it: back under the same id, a missing rule would
- * switch it on in development.
+ * The list to save after an edit: the saved list, where the rules on screen take, in their order, the places of the
+ * profiles that are on it; one that had no saved rule comes last. A profile Paseo does not list now keeps what the
+ * user chose for it and its place: back under the same id, a missing rule would switch it on in development, and a
+ * rule moved to the end would cost it its priority.
  */
 export function withUnseen(saved: readonly ProfileRule[], onScreen: readonly ProfileRule[]): ProfileRule[] {
   const seen = new Set(onScreen.map((rule) => rule.profileId));
-  return [...onScreen, ...saved.filter((rule) => !seen.has(rule.profileId))];
+  const next = [...onScreen];
+  return [...saved.flatMap((rule) => (seen.has(rule.profileId) ? next.splice(0, 1) : [rule])), ...next];
 }
