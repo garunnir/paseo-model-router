@@ -11,24 +11,28 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
     if (request.config.internal === true) return;
     if (request.metadata?.["model-router.bypass"] === true) return;
 
-    const settings = await policy.read();
-    if (!settings) {
-      // Refusing would stop every new chat, and nobody knows which providers the user blocked.
-      console.error("[model-router] policy unreadable: this agent is created unchecked.");
-      return;
-    }
     const reqProvider = request.config.provider.toLowerCase();
-    const blocked = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
-
-    if (blocked.has(reqProvider)) {
-      throw new Error(
-        `[model-router] Provider '${request.config.provider}' is blocked in Settings → Plugins → Model Router.`,
-      );
-    }
-
-    if (settings.createGuardMode !== "auto-fallback") return;
+    // The policy as saved now, while it has the guard look for another profile; refuses a blocked provider.
+    const guarding = async () => {
+      const settings = await policy.read();
+      if (!settings) {
+        // Refusing would stop every new chat, and nobody knows which providers the user blocked.
+        console.error("[model-router] policy unreadable: this agent is created unchecked.");
+        return null;
+      }
+      if (settings.blockedProviders.some((p) => p.toLowerCase() === reqProvider)) {
+        throw new Error(
+          `[model-router] Provider '${request.config.provider}' is blocked in Settings → Plugins → Model Router.`,
+        );
+      }
+      return settings.createGuardMode === "auto-fallback" ? settings : null;
+    };
+    if (!(await guarding())) return;
 
     const state = await fetchDaemonState(paseo, false);
+    // Asked again after the wait: the user may have saved meanwhile, and nothing waits between this read and the answer.
+    const settings = await guarding();
+    if (!settings) return;
     const plan = planReroute({
       profiles: state.profiles,
       disabledProviders: state.disabledProviders,

@@ -31,9 +31,10 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(previewRouteRpc, (input, { paseo }) => previewRoute(policy, paseo, Boolean(input.refresh)));
   server.handle(sendToStaffRpc, async ({ agentId, profileId, text, messageId }, { paseo }) => {
+    const { profiles, disabledProviders, usage } = await fetchDaemonState(paseo);
+    // Read after the wait: the profile may have been switched off meanwhile.
     const settings = await policy.read();
     if (!settings) throw new Error("라우터 설정을 읽지 못해 보내지 않았습니다.");
-    const { profiles, disabledProviders, usage } = await fetchDaemonState(paseo);
     const row = rowsForAnyWork(evaluateAllCategories(profiles, disabledProviders, usage, settings)).find((r) => r.profile.id === profileId);
     if (!row || !isUsable(row)) throw new Error("이 프로필은 지금 쓸 수 없습니다.");
     return sendWithProfile({ agentId, profile: row.profile, text, messageId });
