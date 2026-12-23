@@ -373,6 +373,28 @@ describe("remember_instruction", () => {
     assert.match(result.text, /\(common, every project\)\. Record a new entry, without `replaces`\. Correct the call, or tell the user\.$/);
     assert.deepEqual(saved(), [old]);
   });
+  it("the agent is asked to correct a call only where another call can be right", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    assert.match((await plugin.remember({ text: "답은 길게", replaces: "nobody" })).text, / Correct the call, or tell the user\.$/);
+    for (const input of [{}, { text: "존댓말", scope: "project" }]) {
+      const { text } = await plugin.remember(input);
+      assert.match(text, /^Not recorded: .* Tell the user\.$/);
+      assert.doesNotMatch(text, /Correct the call/);
+    }
+  });
+  it("a candidate says what it would replace only while its approval would", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    const [old] = saved();
+    await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 1, text: old.text, category: "dev", project: null } });
+    await plugin.remember({ text: "답은 길게", quote: "", replaces: old.id });
+    assert.equal(plugin.rows[1].data.replacing, "답은 짧게");
+    const [{ data }] = plugin.rows.slice(1);
+    await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 2, text: old.text, category: "common", project: null } });
+    await plugin.call("memory.change", { change: { kind: "approve", id: data.entry.id, rev: 9 }, row: { agentId: "a", rowId: data.rowId, text: data.text } });
+    assert.equal(plugin.rows[2].data.replacing, undefined);
+  });
   it("one project means the session's repository; outside of any, nothing is recorded for all of them instead", async () => {
     const shop = path.join(home, "Shop");
     mkdirSync(path.join(shop, ".git"), { recursive: true });

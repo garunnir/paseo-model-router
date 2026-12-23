@@ -4,6 +4,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { MemoryCategorySchema, projectName, TEXT_MAX } from "../../shared/memory.ts";
+import type { ChangeResult } from "../memory/apply-change.ts";
 import { isTooShort, messageWithQuote, QUOTE_MIN_LETTERS } from "../memory/find-quote.ts";
 import { showMemoryRow } from "../memory/memory-rpcs.ts";
 import type { MemoryStore } from "../memory/memory-store.ts";
@@ -29,7 +30,10 @@ export function createRememberTool(store: MemoryStore) {
       inferred: z.boolean().default(false).describe("true when the user did not say it as a standing instruction and you concluded it: always a candidate."),
     }),
     async execute(input, { agent, paseo }) {
-      const failed = (reason: string) => ({ text: `Not recorded: ${reason} Correct the call, or tell the user.`, isError: true });
+      const failed = (reason: string, correctable = false) => ({
+        text: `Not recorded: ${reason} ${correctable ? "Correct the call, or tell the user." : "Tell the user."}`,
+        isError: true,
+      });
       let project: string | null = null;
       if (input.scope === "project") {
         project = await projectKey(agent.cwd).catch(() => null);
@@ -60,8 +64,9 @@ export function createRememberTool(store: MemoryStore) {
           },
           ...(input.replaces ? { replaces: input.replaces } : {}),
         })
-        .catch((err: unknown) => ({ status: "refused" as const, reason: err instanceof Error ? err.message : String(err), entry: null }));
-      if (result.status === "refused" || !result.entry) return failed(result.status === "refused" ? result.reason : "nothing was saved.");
+        .catch((err: unknown): ChangeResult => ({ status: "refused", reason: err instanceof Error ? err.message : String(err), entry: null }));
+      if (result.status === "refused") return failed(result.reason, result.correctable);
+      if (!result.entry) return failed("nothing was saved.");
 
       const { entry } = result;
       const shown = await showMemoryRow(store, paseo, agent.id, { rowId: `memory-${entry.id}-${entry.rev}`, text: entry.text, entry }).then(

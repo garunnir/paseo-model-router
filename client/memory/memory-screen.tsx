@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { memoryChangedSubscription, memoryChangeRpc, memoryListRpc } from "../../shared/contracts.ts";
-import { MEMORY_CATEGORIES, type UserChange } from "../../shared/memory.ts";
+import { MEMORY_CATEGORIES, replacedBy, type UserChange } from "../../shared/memory.ts";
 import { mutedText } from "../settings/form-style.ts";
 import { Choice, TextButton } from "./buttons.tsx";
 import { MemoryCard } from "./memory-card.tsx";
@@ -111,7 +111,7 @@ export function MemoryScreen({ theme, layout, navigation }: PluginScreenProps) {
           <MemoryCard
             key={entry.id}
             entry={entry}
-            replacing={entries.find(({ id }) => id === entry.replaces)?.text}
+            replacing={replacedBy(entries, entry)?.text}
             projects={projects}
             theme={theme}
             busy={busy}

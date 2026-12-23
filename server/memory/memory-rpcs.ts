@@ -3,7 +3,7 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { input, output } from "zod";
 import type { memoryChangeRpc, memoryListRpc } from "../../shared/contracts.ts";
-import { MEMORY_ROW, type MemoryRow } from "../../shared/memory.ts";
+import { MEMORY_ROW, type MemoryRow, replacedBy } from "../../shared/memory.ts";
 import type { MemoryStore } from "./memory-store.ts";
 import { projectKey } from "./project-key.ts";
 
@@ -30,7 +30,7 @@ export async function showMemoryRow(
   agentId: string,
   { rowId, text, entry, stale }: Omit<MemoryRow, "replacing">,
 ): Promise<void> {
-  const target = entry?.replaces === undefined ? undefined : (await store.read()).find(({ id }) => id === entry.replaces);
+  const target = entry?.replaces === undefined ? undefined : replacedBy(await store.read(), entry);
   const row: MemoryRow = { rowId, text, entry, replacing: target?.text, stale };
   // Through JSON, so that a key without a value is left out.
   const data = JSON.parse(JSON.stringify(row));

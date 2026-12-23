@@ -133,6 +133,22 @@ describe("one instruction is one active entry", () => {
     await made(store.change({ kind: "add", text: "존댓말", category: "dev", project: null }));
     assert.deepEqual((await store.read()).map(({ text, status }) => [text, status]), [["답은 길게", "active"], ["존댓말", "active"]]);
   });
+  it("a change by the user does not push aside a candidate that is to replace another entry: they are told to approve it", async () => {
+    const store = createMemoryStore(newFile());
+    const old = await made(record(store, "답은 짧게"));
+    const other = await made(record(store, "답은 길게"));
+    const edited = await made(store.change({ kind: "edit", id: other.id, rev: other.rev, text: "존댓말", category: "dev", project: null }));
+    const candidate = await made(record(store, "답은 길게", { status: "pending", replaces: old.id }));
+    const before = await store.read();
+    const reason = new RegExp(`「답은 길게」.*「답은 짧게」.*${candidate.id}.*승인`);
+    await refused(store.change({ kind: "add", text: "답은 길게", category: "dev", project: null }), reason);
+    await refused(store.change({ kind: "edit", id: edited.id, rev: edited.rev, text: "답은 길게", category: "dev", project: null }), reason);
+    await refused(store.change({ kind: "undo", id: edited.id, rev: edited.rev }), reason);
+    assert.deepEqual(await store.read(), before);
+    // The entry it is to replace, edited to say the same: that is what the candidate asked for.
+    await made(store.change({ kind: "edit", id: old.id, rev: old.rev, text: "답은 길게", category: "dev", project: null }));
+    assert.deepEqual((await store.read()).map(({ text, status }) => [text, status]), [["답은 길게", "active"], ["존댓말", "active"]]);
+  });
   it("an undo that would bring back what was recorded again meanwhile is refused, and names that entry", async () => {
     const store = createMemoryStore(newFile());
     const old = await made(record(store, "답은 짧게"));
@@ -176,6 +192,17 @@ describe("the scope of a replacement", () => {
     const now = await made(record(store, "답은 짧게", { replaces: candidate.id }));
     assert.deepEqual([now.id, now.category], [candidate.id, "dev"]);
     await made(store.change({ kind: "edit", id: now.id, rev: now.rev, text: now.text, category: "common", project: "p" }));
+  });
+  it("an approval leaves an entry alone that the user gave another scope since: the candidate stands beside it, and waits again after an undo", async () => {
+    const store = createMemoryStore(newFile());
+    const old = await made(record(store, "답은 짧게"));
+    const candidate = await made(record(store, "답은 길게", { status: "pending", replaces: old.id }));
+    const wider = await made(store.change({ kind: "edit", id: old.id, rev: old.rev, text: old.text, category: "common", project: null }));
+    const approved = await made(store.change({ kind: "approve", id: candidate.id, rev: candidate.rev }));
+    assert.deepEqual([approved.id, approved.category], [candidate.id, "dev"]);
+    assert.deepEqual(await store.read(), [wider, approved]);
+    const back = await made(store.change({ kind: "undo", id: approved.id, rev: approved.rev }));
+    assert.deepEqual([back.status, back.replaces], ["pending", old.id]);
   });
   it("words found for a candidate whose entry the user gave another scope leave that entry alone", async () => {
     const store = createMemoryStore(newFile());

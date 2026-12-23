@@ -6,6 +6,8 @@ import {
   type MemoryState,
   overfilled,
   projectName,
+  replacedBy,
+  sameScope,
   SESSION_MAX,
   type UserChange,
 } from "../../shared/memory.ts";
@@ -18,26 +20,22 @@ export type MemoryChange = UserChange | RecordChange;
 export type ChangeResult =
   /** `entry`: what the change led to, null when that is no entry any more. */
   | { status: "done"; entry: MemoryEntry | null }
-  /** Nothing changed. `entry`: the one asked for as it is now, null when it is not there. */
-  | { status: "refused"; reason: string; entry: MemoryEntry | null };
+  /** Nothing changed. `entry`: the one asked for as it is now, null when it is not there. `correctable`: another `replaces`, or none, can be right. */
+  | { status: "refused"; reason: string; entry: MemoryEntry | null; correctable?: true };
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-const sameScope = (a: MemoryState, b: MemoryState) => a.category === b.category && a.project === b.project;
 const isSame = (a: MemoryState, b: MemoryState) => a.text === b.text && sameScope(a, b);
 const alreadyThere = ({ id, text }: MemoryEntry) => `같은 기억이 이미 있습니다 (${id}): 「${text}」`;
 const stateOf = ({ id: _id, rev: _rev, previous: _previous, ...state }: MemoryEntry): MemoryState => state;
 
-/** The entry whose place an active state takes when it is put on the target: the one a candidate was to replace, else the target. */
-const placeOf = (entries: readonly MemoryEntry[], target: MemoryEntry | undefined) =>
-  (target?.replaces && entries.find(({ id }) => id === target.replaces)) || target;
-
 /**
  * Puts a state in the place of an entry, or at the end as a new one. An active state put on a candidate that was to
- * replace another entry goes there, and the candidate is gone.
+ * replace another entry goes there, and the candidate is gone; but not where that would change what the other entry is for:
+ * only the user's edit of an entry does that, or other sessions would lose it.
  */
 function put(entries: readonly MemoryEntry[], state: MemoryState, target: MemoryEntry | undefined, newId: () => string) {
   const active = state.status === "active";
-  const place = active ? placeOf(entries, target) : target;
+  const place = (active && replacedBy(entries, { ...state, replaces: target?.replaces })) || target;
   const { replaces, ...plain } = state;
   const kept: MemoryState = active || replaces === undefined ? plain : state;
   if (!place) {
@@ -55,12 +53,20 @@ export function applyChange(
   { now, newId }: { now: string; newId: () => string },
 ): { entries: readonly MemoryEntry[]; result: ChangeResult } {
   const current = "id" in change ? before.find(({ id }) => id === change.id) : undefined;
-  const refuse = (reason: string) => ({ entries: before, result: { status: "refused" as const, reason, entry: current ?? null } });
+  const refuse = (reason: string, more: { correctable?: true } = {}) => ({
+    entries: before,
+    result: { status: "refused" as const, reason, entry: current ?? null, ...more },
+  });
   // Every change passes here, so that no instruction is there twice: a candidate that says what now holds asks for nothing any more.
   const done = ({ entries, entry }: { entries: readonly MemoryEntry[]; entry: MemoryEntry | null }) => {
     const twins = entry ? entries.filter((other) => other.id !== entry.id && isSame(other, entry)) : [];
     const kept = twins.find(({ status }) => status === "active" || entry?.status === "pending");
     if (kept) return refuse(alreadyThere(kept));
+    // Dropped, such a candidate would leave the entry it is to replace standing beside its opposite. A record says what to replace itself.
+    for (const twin of change.kind === "record" ? [] : twins) {
+      const old = replacedBy(entries, twin);
+      if (old && old.id !== entry?.id) return refuse(`「${twin.text}」은(는) 「${old.text}」 대신 들어갈 후보로 이미 기다리고 있습니다 (${twin.id}). 이 변경 대신 그 후보를 승인해 주세요.`);
+    }
     const after = entries.filter((other) => !twins.includes(other));
     const full = overfilled(before, after);
     if (full) {
@@ -80,16 +86,15 @@ export function applyChange(
     };
     if (!state.text) return refuse("기억할 내용이 비어 있습니다.");
     const named = state.replaces === undefined ? undefined : before.find(({ id }) => id === state.replaces);
-    if (state.replaces !== undefined && !named) return refuse(`바꿀 기억 ${state.replaces}이(가) 없습니다.`);
+    if (state.replaces !== undefined && !named) return refuse(`바꿀 기억 ${state.replaces}이(가) 없습니다.`, { correctable: true });
     const same = before.find((entry) => isSame(entry, state));
     if (same && (same.status === "active" || state.status === "pending")) return refuse(alreadyThere(same));
     // The words of a candidate, now found in the chat, settle it, also when the agent does not name it.
-    let target = named ?? (change.kind === "record" ? same : undefined);
-    const place = placeOf(before, target);
-    if (target && place?.status === "active" && !sameScope(place, state)) {
-      // Other sessions would lose it at once. Only the user changes what an entry is for.
-      if (named) return refuse(`${place.id} is for other work (${place.category}, ${place.project === null ? "every project" : projectName(place.project)}). Record a new entry, without \`replaces\`.`);
-      target = { ...target, replaces: undefined };
+    const target = named ?? (change.kind === "record" ? same : undefined);
+    const meant = named && (before.find(({ id }) => id === named.replaces) ?? named);
+    if (meant?.status === "active" && !sameScope(meant, state)) {
+      const where = `${meant.category}, ${meant.project === null ? "every project" : projectName(meant.project)}`;
+      return refuse(`${meant.id} is for other work (${where}). Record a new entry, without \`replaces\`.`, { correctable: true });
     }
     // A candidate leaves an active entry as it is until the user approves it.
     if (state.status === "pending" && target?.status === "active") return done(put(before, state, undefined, newId));

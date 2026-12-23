@@ -53,6 +53,16 @@ export const MemoryFileSchema = z.strictObject({ version: z.literal(MEMORY_VERSI
 /** An entry just made is taken back by removing it; one that was undone has no further step. */
 export const canUndo = (entry: MemoryEntry): boolean => entry.previous !== undefined || entry.rev === 1;
 
+export const sameScope = (a: Pick<MemoryState, "category" | "project">, b: Pick<MemoryState, "category" | "project">): boolean =>
+  a.category === b.category && a.project === b.project;
+
+/**
+ * The entry a candidate takes the place of once it holds: the one it names, while both are for the same work. The user may
+ * have given either another category or project since; then the candidate stands beside that entry.
+ */
+export const replacedBy = (entries: readonly MemoryEntry[], candidate: Pick<MemoryState, "replaces" | "category" | "project">) =>
+  entries.find((entry) => entry.id === candidate.replaces && sameScope(entry, candidate));
+
 const seen = { id: z.string(), rev: z.number().int() };
 const content = { text: TextSchema, category: MemoryCategorySchema, project: ProjectSchema };
 /** What the user can do on the screen and in the chat. */
