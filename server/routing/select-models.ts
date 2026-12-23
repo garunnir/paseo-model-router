@@ -216,8 +216,15 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
 
   const related = author ? picks.filter((p) => modelFamily(p.provider, p.model) === otherFam) : [];
   if (related.length > 0) {
-    const why = input.named ? "the pick was restricted to a named employee" : `no other model family is switched on and available in '${category}'`;
-    warnings.push(`Not an independent review: ${related.map((p) => p.name).join(", ")} is of the model family that made the work, because ${why}. Tell the user.`);
+    // The reason is true only when no pick is of another family: one of another family would have come first.
+    const why =
+      related.length < picks.length
+        ? ""
+        : input.named
+          ? ", because the pick was restricted to a named employee"
+          : `, because no profile of another model family is available in '${category}' for this call`;
+    const names = related.map((p) => p.name).join(", ");
+    warnings.push(`Not an independent review: ${names} ${related.length > 1 ? "are" : "is"} of the model family that made the work${why}. Tell the user.`);
   }
 
   if (input.readOnly && picks.length > 0) {

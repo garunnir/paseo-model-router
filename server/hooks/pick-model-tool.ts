@@ -13,9 +13,12 @@ import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
 
-/** `provider/model`, or a bare model id when its family can be read from the name; anything else is null. */
+/** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
 function parseAuthor(reviewOf: string) {
-  const [, provider = "", model] = /^(?:([^/]*)\/)?(.*)$/s.exec(reviewOf.trim())!;
+  const text = reviewOf.trim();
+  const slash = text.indexOf("/");
+  const [provider, model] = slash < 0 ? ["", text] : [text.slice(0, slash), text.slice(slash + 1)];
+  if (!model || (slash >= 0 && !provider)) return null;
   return modelFamily(provider, model) ? { provider, model } : null;
 }
 
@@ -51,7 +54,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         .string()
         .optional()
         .describe(
-          "Only with role 'advisor', when the pick is to review work: the model that made the work, as provider/model, copied from the earlier pick (or your own model if you made it). Picks another model family than that one when the category has one available, even one without the advisor role (outsideRole: true), so exclude nothing by hand; a warning says when the review is not independent.",
+          "Only with role 'advisor', when the pick is to review work: the model that made the work, as provider/model, copied from the earlier pick (or your own model if you made it). The first pick is of another model family than that one when the category has one available for this call, even a profile without the advisor role (outsideRole: true), so exclude nothing by hand; a warning names every pick that is of the author's family (a named `staff` stays as named).",
         ),
       staff: z
         .string()

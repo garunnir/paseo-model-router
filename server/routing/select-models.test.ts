@@ -401,7 +401,7 @@ test("a review by the author's own family says that it is not independent, and w
   const alone = selectModels({ ...withRoles({ codex_luna: { art: ["advisor"] }, direct_claude: { dev: ["advisor"] } }), ...ask });
   assert.deepEqual(ids(alone), ["codex_luna"]);
   assert.equal(alone.warnings.length, 1);
-  assert.match(alone.warnings[0], /Not an independent review: Codex Luna .*no other model family is switched on and available in 'art'/);
+  assert.match(alone.warnings[0], /Not an independent review: Codex Luna is of .*, because no profile of another model family is available in 'art' for this call\. Tell/);
   // Switched on, but at its floor: it may not work either.
   const both = withRoles({ codex_luna: { art: ["advisor"] }, direct_claude: { art: ["advisor"] } });
   const atFloor = selectModels({ ...both, ...ask, usage: CLAUDE_OUT });
@@ -415,6 +415,11 @@ test("the order for a review: family, role, provider, model, then the user's ord
   });
   const res = selectModels({ ...world, usage: FULL, role: "advisor", count: 5, author: { provider: "antigravity", model: "gemini-4-neon" } });
   assert.deepEqual(ids(res), ["direct_claude", "agy_claude", "codex_luna", "agy_carbon", "agy_neon"]);
+  // Other families were picked too: the two of the author's family are named, and no reason is given that would be false.
+  const [carbon, neon] = res.picks.slice(3).map((pick) => pick.name);
+  assert.deepEqual(res.warnings.filter((line) => NOT_INDEPENDENT.test(line)), [
+    `Not an independent review: ${carbon}, ${neon} are of the model family that made the work. Tell the user.`,
+  ]);
 });
 
 test("a review stays in the category asked for before it goes on in development for another family", () => {

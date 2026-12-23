@@ -181,7 +181,7 @@ describe("pick_model", () => {
   });
   it("reviewOf with another role, empty, or of no readable family picks nobody and says why", async () => {
     const plugin = start({});
-    for (const input of [{ role: "primary", reviewOf: "codex/gpt-6.3-astra" }, { role: "advisor", reviewOf: " " }, { role: "advisor", reviewOf: "Astra" }]) {
+    for (const input of [{ role: "primary", reviewOf: "codex/gpt-6.3-astra" }, { role: "advisor", reviewOf: " " }, { role: "advisor", reviewOf: "Astra" }, { role: "advisor", reviewOf: "codex/" }, { role: "advisor", reviewOf: "/gpt-6.3-astra" }]) {
       const result = await plugin.pick(input);
       assert.equal(result.isError, true, JSON.stringify(input));
       assert.match(result.text, /`reviewOf` goes only with role 'advisor'.*provider\/model/);
