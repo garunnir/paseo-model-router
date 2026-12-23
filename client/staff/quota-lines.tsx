@@ -2,22 +2,18 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
 import { isUsable } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
-import { QUOTA_WINDOW_KINDS } from "../../shared/usage.ts";
-import { KIND_LABEL, VERDICT_TEXT } from "../labels.ts";
-
-export const quotaText = (row: EffectiveProfileRow): string =>
-  VERDICT_TEXT[row.verdict] ??
-  QUOTA_WINDOW_KINDS.filter((kind) => row.remaining[kind] !== null)
-    .map((kind) => `${KIND_LABEL[kind]} ${row.remaining[kind]}%`)
-    .join(" · ");
+import type { SpendReport } from "../../shared/spend.ts";
+import { quotaText } from "../labels.ts";
 
 /** One line per provider the employee works through. */
 export function QuotaLines({
   rows,
+  spend,
   theme,
   currentProvider,
 }: {
   rows: readonly EffectiveProfileRow[];
+  spend: SpendReport | undefined;
   theme: PluginTheme;
   currentProvider?: string | null;
 }) {
@@ -41,7 +37,7 @@ export function QuotaLines({
               {row.profile.provider}
             </Text>
             <Text style={{ color: low ? theme.colors.statusDanger : theme.colors.foreground, fontSize: 12 }}>
-              {quotaText(row)}
+              {quotaText(row, spend)}
             </Text>
           </View>
         );

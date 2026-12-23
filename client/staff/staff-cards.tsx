@@ -5,11 +5,12 @@ import type { PluginComposer } from "@getpaseo/plugin/client";
 import { Pressable, Text, View } from "react-native";
 import { isUsable, profileFor } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
+import type { SpendReport } from "../../shared/spend.ts";
 import { staffCard, type StaffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
-import { useProfileRows, useRoster } from "../profile-queries.ts";
+import { quotaText } from "../labels.ts";
+import { useProfileRows, useRoster, useSpend } from "../profile-queries.ts";
 import { Portrait } from "./portrait.tsx";
-import { quotaText } from "./quota-lines.tsx";
 
 export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
   agent: PluginComposer["agent"];
@@ -20,6 +21,7 @@ export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
 }) {
   const roster = useRoster();
   const preview = useProfileRows();
+  const spend = useSpend().data;
   // A card is pressed to hand work over: only rows of the policy as saved now. Those of the policy before, or kept
   // after a failed read, may offer a profile that has been switched off since.
   const rows = preview.current?.effectiveRows ?? [];
@@ -38,6 +40,7 @@ export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
           key={key}
           card={staffCard(roster, key)}
           rows={rows.filter((row) => staffKey(row.profile.model) === key)}
+          spend={spend}
           stayOn={stayOn}
           active={key === currentKey}
           activeProvider={key === currentKey && key === runningKey ? agent.provider : null}
@@ -50,9 +53,10 @@ export function StaffCards({ agent, currentKey, stayOn, theme, onPick }: {
 }
 
 /** Pressing the card uses the best profile; an employee with several providers also lists them one by one. */
-function Candidate({ card, rows, stayOn, active, activeProvider, theme, onPick }: {
+function Candidate({ card, rows, spend, stayOn, active, activeProvider, theme, onPick }: {
   card: StaffCard;
   rows: readonly EffectiveProfileRow[];
+  spend: SpendReport | undefined;
   stayOn: string | null;
   active: boolean;
   /** Null while a switch waits for the next message. */
@@ -115,7 +119,7 @@ function Candidate({ card, rows, stayOn, active, activeProvider, theme, onPick }
             {row.profile.provider}
           </Text>
           <Text style={{ fontSize: 12, color: row.verdict === "at-floor" ? theme.colors.statusDanger : theme.colors.foreground }}>
-            {quotaText(row)}
+            {quotaText(row, spend)}
           </Text>
         </Pressable>
       ))}

@@ -4,6 +4,7 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 import { ROUTER_SETTINGS_VERSION, RouterSettingsSchema } from "./policy.ts";
 import { PreviewSnapshotSchema } from "./route.ts";
+import { SpendReportSchema } from "./spend.ts";
 import { MonthRecordSchema } from "./staff/award.ts";
 import { RosterSchema } from "./staff/roster.ts";
 
@@ -13,6 +14,9 @@ export const staffRecordRpc = defineRpc({
   /** Oldest month first. `unreadable`: file names left out. */
   output: z.object({ months: z.array(MonthRecordSchema), unreadable: z.array(z.string()) }),
 });
+
+/** What the employees' models have cost, where that is counted. Fails when a provider's count cannot be read. */
+export const staffSpendRpc = defineRpc({ name: "staff.spend", input: z.object({}), output: SpendReportSchema });
 
 export const routerSettings = defineSettings({
   id: "policy",

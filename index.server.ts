@@ -1,4 +1,4 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { execCommand, type PluginServerContext } from "@getpaseo/plugin/server";
 import {
   configWrittenSubscription,
   pickerModelsSubscription,
@@ -7,6 +7,7 @@ import {
   routerSettings,
   sendToStaffRpc,
   staffRecordRpc,
+  staffSpendRpc,
 } from "./shared/contracts.ts";
 import { isUsable } from "./shared/verdict.ts";
 import { startBackgroundJobs } from "./server/background-jobs.ts";
@@ -23,6 +24,7 @@ import { startPickerSync } from "./server/picker/picker-sync.ts";
 import { previewRoute } from "./server/preview.ts";
 import { evaluateAllCategories, rowsForAnyWork } from "./server/routing/profile-rows.ts";
 import { readMonths } from "./server/staff/month-record.ts";
+import { spendReport } from "./server/usage/opencode-spend.ts";
 
 export default function contribute(server: PluginServerContext) {
   const policyStore = server.registerSettings(routerSettings);
@@ -46,6 +48,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(staffRecordRpc, () => readMonths());
+  server.handle(staffSpendRpc, async (_input, { paseo }) => spendReport((await paseo.config.get()).config.agentProfiles ?? [], execCommand));
 
   const pickerSync = startPickerSync(async () => (await policy.read())?.profileModelsOnly ?? null);
   const configListeners = new Set<() => void>([pickerSync.changed]);
