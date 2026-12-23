@@ -199,7 +199,9 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   // Emergency fallback if zero eligible candidates exist because every non-blocked candidate was <= threshold.
   if (picks.length === 0 && exhaustedPool.length > 0) {
     const byRemaining = [...exhaustedPool].sort((a, b) => {
-      if ((a.roleRank === 0) !== (b.roleRank === 0)) return a.roleRank === 0 ? -1 : 1;
+      // The role, then the category; past it only what is left counts.
+      const rank = Math.min(a.roleRank, 2) - Math.min(b.roleRank, 2);
+      if (rank !== 0) return rank;
       const aRem = a.quota.minRemainingPct ?? -1;
       const bRem = b.quota.minRemainingPct ?? -1;
       if (aRem !== bRem) return bRem - aRem;

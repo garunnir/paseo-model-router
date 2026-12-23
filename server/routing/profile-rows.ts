@@ -8,7 +8,7 @@ import type { Verdict } from "../../shared/verdict.ts";
 import { matchQuotaWindows, type QuotaEvaluation } from "../usage/remaining.ts";
 import { evaluateQuotaThreshold, resolveQuotaThresholds } from "./quota-floors.ts";
 
-function resolveEffectiveRules(
+export function resolveEffectiveRules(
   profiles: readonly RouterProfile[],
   settings: RouterSettings,
 ): Array<{ profile: RouterProfile; rule: ProfileRule }> {

@@ -41,14 +41,14 @@ function parseArgs(argv: string[]): CliArgs {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--role" && argv[i + 1]) {
+    if (a === "--role") {
       const parsed = DelegateRoleSchema.safeParse(argv[++i]);
       if (parsed.success) args.role = parsed.data;
-      else args.unknown = `Unknown role '${argv[i]}'. Roles: ${DelegateRoleSchema.options.join(", ")}.`;
-    } else if (a === "--category" && argv[i + 1]) {
+      else args.unknown = `Unknown role '${argv[i] ?? ""}'. Roles: ${DelegateRoleSchema.options.join(", ")}.`;
+    } else if (a === "--category") {
       const parsed = CategorySchema.safeParse(argv[++i]);
       if (parsed.success) args.category = parsed.data;
-      else args.unknown = `Unknown category '${argv[i]}'. Categories: ${CategorySchema.options.join(", ")}.`;
+      else args.unknown = `Unknown category '${argv[i] ?? ""}'. Categories: ${CategorySchema.options.join(", ")}.`;
     } else if (a === "--count" && argv[i + 1]) {
       const n = Number(argv[++i]);
       if (Number.isFinite(n) && n >= 1) args.count = Math.min(5, Math.floor(n));

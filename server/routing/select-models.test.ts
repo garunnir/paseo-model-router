@@ -385,3 +385,9 @@ test("the user's chat: orche first, then development, never a profile of another
   // Nobody of orche has quota left: it goes where development work would.
   assert.equal(ids(selectModels({ ...world, usage: CLAUDE_OUT, category: "orche" }))[0], "agy_claude");
 });
+
+test("emergency fallback stays in the category while it can, even with less left", () => {
+  const world = withRoles({ agy_neon: { dev: ["primary"] }, direct_claude: { orche: ["light"] } });
+  const usage = makeCliUsage({ agy3p5h: 0, agy3pWk: 0, agyGem5h: 3, agyGemWk: 3, claude5h: 2, claudeWk: 2 });
+  assert.deepEqual(ids(selectModels({ ...world, usage, category: "orche" })), ["direct_claude"]);
+});

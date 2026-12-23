@@ -204,3 +204,20 @@ test("planReroute looks past any number of candidates that cannot take the sessi
   });
   assert.equal(plan.kind === "move" ? plan.target.profileId : plan.kind, "oc_plan");
 });
+
+test("planReroute keeps a new agent in the category its model is there for", () => {
+  const settings = (roles: Record<string, Parameters<typeof roleTable>[0]>): RouterSettings => ({
+    ...DEFAULT_ROUTER_SETTINGS,
+    quotaThresholdsByPool: { "antigravity:3p": { weekly: 99 } },
+    entries: PROFILES.map((p) => ({ profileId: p.id, enabled: p.id in roles, roles: roleTable(roles[p.id] ?? { dev: ["primary"] }) })),
+  });
+  const target = (roles: Parameters<typeof settings>[0]) => {
+    const plan = planReroute({
+      profiles: PROFILES, usage: USAGE, settings: settings(roles), provider: "antigravity", model: "claude-opus-5-5", requireOtherPool: false,
+    });
+    return plan.kind === "move" ? plan.target.profileId : plan.kind;
+  };
+  assert.equal(target({ agy_claude: { art: ["primary"] }, agy_neon: { dev: ["primary"] } }), "no-target");
+  assert.equal(target({ agy_claude: { art: ["primary"] }, agy_neon: { dev: ["primary"] }, null_model_profile: { art: ["light"] } }), "null_model_profile");
+  assert.equal(target({ agy_claude: { art: ["primary"], dev: ["light"] }, agy_neon: { dev: ["primary"] } }), "agy_neon");
+});

@@ -1,10 +1,11 @@
 // Whether a session has to leave its model, and for which one.
 
-import type { Category, RouterSettings } from "../../shared/policy.ts";
+import { CATEGORIES, type Category, type RouterSettings } from "../../shared/policy.ts";
 import { quotaPoolKey } from "../../shared/quota-pools.ts";
 import type { RoutePick, RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { matchQuotaWindows } from "../usage/remaining.ts";
+import { resolveEffectiveRules } from "./profile-rows.ts";
 import { evaluateQuotaThreshold, type QuotaThresholdViolation } from "./quota-floors.ts";
 import { selectModels } from "./select-models.ts";
 
@@ -20,7 +21,7 @@ export interface PlanRerouteInput {
   /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
   requireModel?: boolean;
   readOnly?: boolean;
-  /** "orche" when the session being moved is the user's own chat. Default "dev". */
+  /** "orche" when the session being moved is the user's own chat. Default: what the model being left is there for. */
   category?: Category;
   nowMs?: number;
 }
@@ -29,6 +30,14 @@ export type ReroutePlan =
   | { kind: "ok" }
   | { kind: "no-target"; violation: QuotaThresholdViolation }
   | { kind: "move"; target: RoutePick; violation: QuotaThresholdViolation };
+
+/** Nobody says what an agent is created for: development when its model does that, else the category it has roles in. */
+function categoryOf({ profiles, settings, provider, model }: PlanRerouteInput): Category {
+  const same = resolveEffectiveRules(profiles, settings).filter(
+    ({ profile }) => profile.provider.toLowerCase() === provider.toLowerCase() && profile.model === (model ?? null),
+  );
+  return CATEGORIES.find((category) => same.some(({ rule }) => rule.roles[category].length > 0)) ?? "dev";
+}
 
 /** Pure reroute decision shared by `agent.create.before` auto-fallback and `agent.turn.after` handover. */
 export function planReroute(input: PlanRerouteInput): ReroutePlan {
@@ -43,7 +52,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     disabledProviders: input.disabledProviders,
     usage: input.usage,
     settings: input.settings,
-    category: input.category,
+    category: input.category ?? categoryOf(input),
     // Every candidate: the conditions below may turn down any number of the first ones.
     count: input.profiles.length,
     callerProvider: input.provider,
