@@ -1,0 +1,59 @@
+// What a session's work is, and who the session answers to. Read by the server (what a session is given, where it moves)
+// and by the screens (what the composer shows), so both say the same.
+
+import { type Category, CategorySchema } from "./policy.ts";
+
+/**
+ * As metadata: the user's own choice in the composer. As a label: what the agent that created this one said, because
+ * `create_agent` takes labels and no metadata.
+ */
+export const CATEGORY_KEY = "model-router.category";
+
+/** Label: who the session answers to, as said by the agent that created it. */
+export const ORIGIN_LABEL = "model-router.origin";
+/** `root` = a chat the user talks in; `delegated` = it reports to another agent. */
+export type Origin = "root" | "delegated";
+
+/** Queue workers carry this label (session-queue runner). */
+export const QUEUE_WORKER_LABEL = "sq.run";
+/** Paseo puts it on every agent another agent created, a new tab for the user included. */
+const PARENT_LABEL = "paseo.parent-agent-id";
+
+export type Audience = "none" | "queue" | "helper" | "delegated" | "root";
+
+/** The part of an open request and of an agent's record that tells what the session is. */
+export interface SessionFacts {
+  purpose?: "interactive" | "history";
+  background?: boolean;
+  labels?: Readonly<Record<string, string>>;
+  metadata?: Readonly<Record<string, unknown>>;
+}
+
+/** none = opened to read its history; helper = hidden from the user. */
+export function sessionAudience({ purpose, background, labels = {} }: SessionFacts): Audience {
+  if (purpose === "history") return "none";
+  if (labels[QUEUE_WORKER_LABEL]) return "queue";
+  if (background) return "helper";
+  const origin = labels[ORIGIN_LABEL];
+  if (origin === "root" || origin === "delegated") return origin;
+  return labels[PARENT_LABEL] ? "delegated" : "root";
+}
+
+const asCategory = (value: unknown): Category | null => CategorySchema.safeParse(value).data ?? null;
+
+/** The category the user picked for the session, null when they picked none. */
+export const chosenCategory = (metadata: SessionFacts["metadata"]): Category | null => asCategory(metadata?.[CATEGORY_KEY]);
+
+/** The user's choice, else what its creator said, else development for work handed out (`pick_model`'s default) and `orche` for the user's chat. */
+export function sessionCategory(session: SessionFacts): Category {
+  const said = chosenCategory(session.metadata) ?? asCategory(session.labels?.[CATEGORY_KEY]);
+  if (said) return said;
+  const audience = sessionAudience(session);
+  return audience === "root" || audience === "none" ? "orche" : "dev";
+}
+
+/** The labels an agent created for this pick is to carry. `orche` primary is a new tab for the user; all else reports back. */
+export function delegationLabels(category: Category, role: string): Record<string, string> {
+  const origin: Origin = category === "orche" && role === "primary" ? "root" : "delegated";
+  return { [CATEGORY_KEY]: category, [ORIGIN_LABEL]: origin };
+}

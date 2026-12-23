@@ -6,6 +6,7 @@ import {
   rosterSettings,
   routerSettings,
   sendToStaffRpc,
+  setCategoryRpc,
   staffRecordRpc,
   staffSpendRpc,
 } from "./shared/contracts.ts";
@@ -16,6 +17,7 @@ import { withDisallowedTools } from "./server/hooks/disallowed-tools.ts";
 import { addModelRules, CREATED_MODEL_KEY } from "./server/hooks/model-rules.ts";
 import { addChatMove } from "./server/hooks/move-chat.ts";
 import { addSessionOpening } from "./server/hooks/open-session.ts";
+import { setCategory } from "./server/hooks/set-category.ts";
 import { watchConfig } from "./server/paseo/config-watch.ts";
 import { fetchDaemonState } from "./server/paseo/daemon-state.ts";
 import { createSettingsCache } from "./server/paseo/settings-cache.ts";
@@ -47,6 +49,7 @@ export default function contribute(server: PluginServerContext) {
     return sendWithProfile({ agentId, profile: row.profile, text, messageId });
   });
 
+  server.handle(setCategoryRpc, ({ agentId, category }, { paseo }) => setCategory(paseo, agentId, category));
   server.handle(staffRecordRpc, () => readMonths());
   server.handle(staffSpendRpc, async (_input, { paseo }) => spendReport((await paseo.config.get()).config.agentProfiles ?? [], execCommand));
 

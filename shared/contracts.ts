@@ -2,7 +2,7 @@
 
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { ROUTER_SETTINGS_VERSION, RouterSettingsSchema } from "./policy.ts";
+import { CategorySchema, ROUTER_SETTINGS_VERSION, RouterSettingsSchema } from "./policy.ts";
 import { PreviewSnapshotSchema } from "./route.ts";
 import { SpendReportSchema } from "./spend.ts";
 import { MonthRecordSchema } from "./staff/award.ts";
@@ -50,6 +50,13 @@ export const pickerModelsSubscription = defineSubscription({
 
 /** Says that Paseo's config was written, so profiles and providers may have changed. */
 export const configWrittenSubscription = defineSubscription({ name: "config.written", input: z.object({}), event: z.object({}) });
+
+/** Gives a chat at rest another category and reopens it. `refused`: nothing changed, `reason` tells the user why. */
+export const setCategoryRpc = defineRpc({
+  name: "category.set",
+  input: z.object({ agentId: z.string().min(1), category: CategorySchema }),
+  output: z.object({ status: z.enum(["set", "refused"]), reason: z.string().optional() }),
+});
 
 /** Sends `text` to a running chat and moves it to the profile's provider with it. */
 export const sendToStaffRpc = defineRpc({

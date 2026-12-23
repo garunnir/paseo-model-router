@@ -6,6 +6,7 @@ import { addChatMove } from "./move-chat.ts";
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto" },
   { id: "neon", name: "Neon", provider: "antigravity", model: "gemini-4-neon", modeId: "full-access" },
+  { id: "astra", name: "Astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access" },
 ];
 const usage = (providerId: string, id: string, remainingPct: number) => ({
   providerId, status: "available", fetchedAt: new Date().toISOString(), windows: [{ id, label: id, remainingPct }],
@@ -26,7 +27,7 @@ function start(send: (input: any) => Promise<any>, reads: object[] = []) {
     config: { get: async () => ({ config: { agentProfiles: PROFILES } }) },
     providers: {
       listAvailable: async () => null,
-      listUsage: async () => (during.usage?.(), { providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80)] }),
+      listUsage: async () => (during.usage?.(), { providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }),
     },
     agents: {
       ref: () => ({ refresh: async () => (during.chatState?.(), { agent: { status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }),
@@ -50,6 +51,17 @@ describe("moving a chat", () => {
     assert.match(sent[0].text, /moved from claude\/claude-opus-5-6 .*weekly quota <= 3%/);
     assert.equal(chat.notes.length, 1);
     assert.match(chat.notes[0].body, /→ Neon \(antigravity\/gemini-4-neon\)/);
+  });
+  it("goes to a profile of the chat's own category, as it is when the move is made", async () => {
+    const art = { labels: { "model-router.category": "art" } };
+    // The second read is the last one before the send: the category was changed while the usage was read.
+    for (const reads of [[art, art], [{}, art]]) {
+      const sent: any[] = [];
+      const chat = start(async (input) => (sent.push(input), { status: "sent" }), reads);
+      chat.saves({ blockedProviders: [], entries: ruleLists({ art: [{ profileId: "astra", enabled: true, roles: ["primary"] }] }) });
+      await chat.turnEnds();
+      assert.deepEqual(sent.map((input) => input.profile.provider), ["codex"]);
+    }
   });
   it("one move at a time, however many turns end meanwhile", async () => {
     let sends = 0;

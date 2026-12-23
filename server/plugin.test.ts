@@ -147,12 +147,23 @@ describe("pick_model", () => {
   });
   it("the models passed over are not in the answer, however low their quota", async () => {
     const result = await start({ left: { claude: 1 } }).pick({});
-    assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings"]);
+    assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings", "labels"]);
     assert.doesNotMatch(JSON.stringify(result), /opus/i);
+  });
+  it("an answer holds the labels the new agent is to carry, as text too", async () => {
+    const plugin = start({});
+    const labels = async (input: object) => {
+      const result = await plugin.pick(input);
+      assert.ok(result.text.endsWith(JSON.stringify(result.structuredContent.labels)), result.text);
+      return result.structuredContent.labels;
+    };
+    assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
+    assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
   });
   it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {
     const result = await start({}).pick({ category: "art" });
     assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.labels, undefined);
     assert.match(result.text, /No agent profile is switched on for 'art'.*Settings/);
   });
   it("keeps to a named employee, and says who there is when the name is unknown", async () => {
@@ -168,8 +179,8 @@ describe("pick_model", () => {
     const plugin = start({ policy: art });
     for (const reviewOf of ["codex/gpt-6.3-astra", "gpt-6.3-astra"]) {
       const result = await plugin.pick({ category: "art", role: "advisor", reviewOf });
-      assert.match(result.text, /^1\. Opus .*outside art\/advisor$/);
-      assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings"]);
+      assert.match(result.text, /^1\. Opus .*outside art\/advisor$/m);
+      assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings", "labels"]);
       assert.deepEqual(result.structuredContent.picks.map((p: any) => [p.profileId, p.outsideRole]), [["opus", true]]);
       assert.deepEqual(result.structuredContent.warnings, []);
     }
@@ -226,6 +237,13 @@ describe("agent creation", () => {
       "model-router.createdModel": "gemini-4-neon",
     });
   });
+  it("automatic fallback stays in the category the user picked for the chat", async () => {
+    const lists = ruleLists({ art: [{ profileId: "astra", enabled: true, roles: ["primary"] }] });
+    const plugin = start({ policy: { createGuardMode: "auto-fallback", entries: lists }, left: { claude: 1 } });
+    const createdFor = async (metadata: object) => (await plugin.create({ model: "claude-opus-5-6" }, { metadata })).config.provider;
+    assert.equal(await createdFor({}), "antigravity");
+    assert.equal(await createdFor({ "model-router.category": "art" }), "codex");
+  });
   it("the tool diet applies to the request the guard let through", async () => {
     const request = await start({}).create({ model: "claude-opus-5-6" }, { env: { MODEL_ROUTER_DISALLOWED_TOOLS: "Agent" } });
     assert.deepEqual(request.config.providerOptions.disallowedTools, ["Agent"]);
@@ -236,6 +254,12 @@ describe("after a turn", () => {
   const allOut = { claude: 1, gemini: 1, codex: 1 };
   it("a chat with quota left stays", async () => {
     const plugin = start({});
+    await plugin.turnEnds();
+    assert.deepEqual([plugin.notes, plugin.errors()], [[], []]);
+  });
+  it("a category whose list does not hold the chat's model moves nothing by itself", async () => {
+    const lists = ruleLists({ art: [{ profileId: "astra", enabled: true, roles: ["primary"] }] });
+    const plugin = start({ policy: { entries: lists }, agent: { metadata: { "model-router.category": "art" } } });
     await plugin.turnEnds();
     assert.deepEqual([plugin.notes, plugin.errors()], [[], []]);
   });
@@ -280,6 +304,12 @@ describe("after a turn", () => {
 });
 
 describe("screens", () => {
+  it("a chat at work keeps its category, and the user is told why", async () => {
+    const plugin = start({ agent: { status: "running", pendingPermissions: [] } });
+    const answer = await plugin.call("category.set", { agentId: "a", category: "art" });
+    assert.equal(answer.status, "refused");
+    assert.match(answer.reason, /작업 중/);
+  });
   it("the preview lists every profile and answers for each category and role", async () => {
     const preview = await start({}).call("router.preview", {});
     assert.deepEqual(preview.effectiveRows.map((row: any) => row.profile.id), ["opus", "neon", "astra"]);

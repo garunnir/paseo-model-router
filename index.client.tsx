@@ -1,6 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { limitModelRows } from "./client/web/model-rows.ts";
 import { ModelRouterSettingsScreen } from "./client/settings/settings-screen.tsx";
+import { CategorySelect } from "./client/staff/category-select.tsx";
 import { RosterScreen } from "./client/staff/roster-screen.tsx";
 import { ROSTER_SCREEN, RosterSidebarItem } from "./client/staff/roster-sidebar-item.tsx";
 import { StaffPicker } from "./client/staff/staff-picker.tsx";
@@ -34,6 +35,7 @@ export default function contribute(client: PluginClientContext) {
     installStaffButtonStyle(),
     () => limitModelRows(null),
     client.addComposerItem({ id: "staff", Component: StaffPicker }),
+    client.addComposerItem({ id: "category", Component: CategorySelect }),
     client.addComposerPillItem({ id: "staff", title: "담당 직원", Component: StaffPill }),
     client.addCommandCenterItem({
       id: "open-roster",
