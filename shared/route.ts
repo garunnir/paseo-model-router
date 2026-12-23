@@ -69,6 +69,9 @@ export const PreviewSnapshotSchema = z.object({
   fetchedAt: z.string(),
   knownProviders: z.array(z.string()),
   disabledProviders: z.array(z.string()),
+  /** Per category, in its priority order. */
+  rows: z.record(CategorySchema, z.array(EffectiveProfileRowSchema)),
+  /** Each profile once, for picking by hand: usable when it is in any category. */
   effectiveRows: z.array(EffectiveProfileRowSchema),
   poolRemaining: z.record(z.string(), QuotaRemainingSchema).default({}),
   decisions: z.record(CategorySchema, z.record(ProfileRoleSchema, RouteAnswerSchema)),

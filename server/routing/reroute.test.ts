@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, roleTable, type RouterSettings } from "../../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { normalizeUsageReports } from "../usage/normalize.ts";
 import { planReroute } from "./reroute.ts";
+import { listsOf, type RolesByCategory } from "./test-fixtures.ts";
 
 const PROFILES: RouterProfile[] = [
   {
@@ -164,7 +165,7 @@ test("planReroute for the user's chat moves to an orche profile first, else as a
   const settings = (chat: string): RouterSettings => ({
     ...DEFAULT_ROUTER_SETTINGS,
     quotaThresholdsByPool: { "antigravity:3p": { weekly: 20 } },
-    entries: profiles.map((p) => ({ profileId: p.id, enabled: true, roles: roleTable(p.id === chat ? { orche: ["primary"] } : { dev: ["primary"] }) })),
+    entries: listsOf(Object.fromEntries(profiles.map((p) => [p.id, { [p.id === chat ? "orche" : "dev"]: ["primary"] }]))),
   });
   const move = (chat: string, category?: "orche") => {
     const plan = planReroute({
@@ -193,10 +194,7 @@ test("planReroute looks past any number of candidates that cannot take the sessi
     ...DEFAULT_ROUTER_SETTINGS,
     unknownUsagePolicy: "allow",
     quotaThresholdsByPool: { claude: { weekly: 99 } },
-    entries: [
-      ...gemini.map((p) => ({ profileId: p.id, enabled: true, roles: roleTable({ orche: ["primary"] }) })),
-      { profileId: planCapable.id, enabled: true, roles: roleTable({ dev: ["primary"] }) },
-    ],
+    entries: listsOf({ ...Object.fromEntries(gemini.map((p) => [p.id, { orche: ["primary"] }])), [planCapable.id]: { dev: ["primary"] } }),
   };
   const plan = planReroute({
     profiles: [...gemini, planCapable], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5",
@@ -206,10 +204,10 @@ test("planReroute looks past any number of candidates that cannot take the sessi
 });
 
 test("planReroute keeps a new agent in the category its model is there for", () => {
-  const settings = (roles: Record<string, Parameters<typeof roleTable>[0]>): RouterSettings => ({
+  const settings = (roles: Record<string, RolesByCategory>): RouterSettings => ({
     ...DEFAULT_ROUTER_SETTINGS,
     quotaThresholdsByPool: { "antigravity:3p": { weekly: 99 } },
-    entries: PROFILES.map((p) => ({ profileId: p.id, enabled: p.id in roles, roles: roleTable(roles[p.id] ?? { dev: ["primary"] }) })),
+    entries: listsOf(Object.fromEntries(PROFILES.map((p) => [p.id, roles[p.id] ?? {}]))),
   });
   const target = (roles: Parameters<typeof settings>[0]) => {
     const plan = planReroute({

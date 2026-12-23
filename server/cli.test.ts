@@ -50,5 +50,5 @@ test("CLI refuses an unknown category or role and lists the known ones; a policy
   assert.equal(ask(0, "--category", "orche").pick.profileId, "chat");
   const known = ask(1, "--category", "art", "--role", "advisor");
   assert.deepEqual([known.category, known.role, "skipped" in known], ["art", "advisor", false]);
-  assert.match(known.warnings.at(-1), /No agent profile has a role in 'art'/);
+  assert.match(known.warnings.at(-1), /No agent profile is switched on for 'art'/);
 });

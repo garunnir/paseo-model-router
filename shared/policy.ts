@@ -15,14 +15,6 @@ export type ProfileRole = z.infer<typeof ProfileRoleSchema>;
 export const DelegateRoleSchema = z.enum([...ProfileRoleSchema.options, "diverse"]);
 export type DelegateRole = z.infer<typeof DelegateRoleSchema>;
 
-const CellsSchema = z.array(ProfileRoleSchema).default([]);
-/** The roles a profile has in each category; none in a category = never asked for that work. */
-export const RoleTableSchema = z.object({ dev: CellsSchema, art: CellsSchema, writing: CellsSchema, orche: CellsSchema });
-export type RoleTable = z.infer<typeof RoleTableSchema>;
-
-export const roleTable = (cells: Partial<RoleTable>): RoleTable => ({ dev: [], art: [], writing: [], orche: [], ...cells });
-export const hasRoles = (roles: RoleTable): boolean => CATEGORIES.some((category) => roles[category].length > 0);
-
 export const GuardModeSchema = z.enum(["block-only", "auto-fallback"]);
 export type GuardMode = z.infer<typeof GuardModeSchema>;
 
@@ -36,9 +28,16 @@ export type MidSessionSwitch = z.infer<typeof MidSessionSwitchSchema>;
 export const ProfileRuleSchema = z.object({
   profileId: z.string().min(1),
   enabled: z.boolean().default(true),
-  roles: RoleTableSchema.default(roleTable({ dev: ["primary"] })),
+  roles: z.array(ProfileRoleSchema).default(["primary"]),
 });
 export type ProfileRule = z.infer<typeof ProfileRuleSchema>;
+
+const RuleListSchema = z.array(ProfileRuleSchema).default([]);
+/** Each category has its own list: order, switches and roles in one say nothing about another. */
+export const RuleListsSchema = z.object({ dev: RuleListSchema, art: RuleListSchema, writing: RuleListSchema, orche: RuleListSchema });
+export type RuleLists = z.infer<typeof RuleListsSchema>;
+
+export const ruleLists = (lists: Partial<RuleLists>): RuleLists => ({ dev: [], art: [], writing: [], orche: [], ...lists });
 
 const PctSchema = z.number().min(0).max(99);
 
@@ -56,7 +55,7 @@ export const PoolThresholdOverrideSchema = z.object({
 export type PoolThresholdOverride = z.infer<typeof PoolThresholdOverrideSchema>;
 
 export const RouterSettingsSchema = z.object({
-  entries: z.array(ProfileRuleSchema).default([]),
+  entries: RuleListsSchema.default(ruleLists({})),
   quotaThresholds: QuotaThresholdsSchema.default({ fiveHour: 3, weekly: 3 }),
   quotaThresholdsByPool: z.record(z.string().min(1), PoolThresholdOverrideSchema).default({}),
   blockedProviders: z.array(z.string().min(1)).default(["codex"]),
@@ -108,9 +107,37 @@ function migrateV2(values: unknown): unknown {
   };
 }
 
-export const ROUTER_SETTINGS_VERSION = 3;
+const V3CellsSchema = z.array(ProfileRoleSchema).default([]);
+const V3RolesSchema = z
+  .object({ dev: V3CellsSchema, art: V3CellsSchema, writing: V3CellsSchema, orche: V3CellsSchema })
+  .default({ dev: ["primary"], art: [], writing: [], orche: [] });
+
+/**
+ * v3 stored one list for all categories, with the roles per category. A category without roles becomes a switch that is off.
+ * Broken roles stay as they are, for the schema to refuse: guessing could hand out a profile that is for the user's chat only.
+ */
+function migrateV3(values: unknown): unknown {
+  const entries = (values as { entries?: unknown } | null)?.entries;
+  if (!Array.isArray(entries)) return values;
+  const tables = entries.map((entry) => V3RolesSchema.safeParse(entry?.roles).data);
+  if (tables.includes(undefined)) return values;
+  const rule = (entry: object, index: number, category: Category) => {
+    const table = tables[index]!;
+    // Nothing anywhere meant "not set yet": the profile's default roles, in development.
+    const unset = category === "dev" && CATEGORIES.every((c) => table[c].length === 0);
+    const roles = table[category];
+    return unset || roles.length > 0 ? { ...entry, roles } : { ...entry, enabled: false, roles: ["primary"] };
+  };
+  return {
+    ...(values as object),
+    entries: Object.fromEntries(CATEGORIES.map((category) => [category, entries.map((entry, index) => rule(entry, index, category))])),
+  };
+}
+
+export const ROUTER_SETTINGS_VERSION = 4;
 
 export function migrateRouterSettings(values: unknown, fromVersion: number): unknown {
   const v2 = fromVersion < 2 ? migrateV1(values) : values;
-  return fromVersion < 3 ? migrateV2(v2) : v2;
+  const v3 = fromVersion < 3 ? migrateV2(v2) : v2;
+  return fromVersion < 4 ? migrateV3(v3) : v3;
 }

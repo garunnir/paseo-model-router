@@ -1,9 +1,9 @@
 // The choice itself: who gets the work.
 
-import { CATEGORIES, type Category, type DelegateRole, type RoleTable, type RouterSettings } from "../../shared/policy.ts";
+import { CATEGORIES, type Category, type DelegateRole, type RouterSettings } from "../../shared/policy.ts";
 import type { RouteDecision, RoutePick, RouterProfile, RouteSkipped } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
-import { evaluateProfiles, type EvaluatedProfile } from "./profile-rows.ts";
+import { evaluateAllCategories, type EvaluatedProfile } from "./profile-rows.ts";
 import { modelFamily, readOnlyModeForProvider, unattendedModeForProvider } from "./provider-traits.ts";
 import { formatWindowsSummary } from "./quota-floors.ts";
 
@@ -15,7 +15,7 @@ export interface SelectModelsInput {
   /** Default "dev". */
   category?: Category;
   role?: DelegateRole;
-  /** The user named who does it: a role in another category will do, except that `orche` alone stays the user's chat. */
+  /** The user named who does it: being on in another category will do, except that `orche` alone stays the user's chat. */
   named?: boolean;
   count?: number;
   callerProvider?: string | null;
@@ -29,8 +29,9 @@ export interface SelectModelsInput {
 
 interface Candidate extends EvaluatedProfile {
   modeId: string | null;
+  /** Within the category it answers from. */
   priorityIndex: number;
-  /** 0 = has the role asked for. */
+  /** The category first, then the role within it; 0 = has the role asked for. */
   roleRank: number;
   family: string;
 }
@@ -39,14 +40,6 @@ interface Candidate extends EvaluatedProfile {
 function openCategories(category: Category, named: boolean): Category[] {
   if (named) return [category, ...CATEGORIES.filter((c) => c !== category && (c !== "orche" || category === "orche"))];
   return category === "orche" ? ["orche", "dev"] : [category];
-}
-
-/** Category first, then the role within it; null = no role in any of them. */
-function rankRoles(roles: RoleTable, open: readonly Category[], role: DelegateRole): number | null {
-  const at = open.findIndex((category) => roles[category].length > 0);
-  if (at < 0) return null;
-  const cells = roles[open[at]];
-  return at * 2 + (role === "diverse" || cells.includes(role) ? 0 : 1);
 }
 
 export function selectModels(input: SelectModelsInput): RouteDecision {
@@ -60,33 +53,42 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   const excludedProviders = new Set((input.excludeProviders ?? []).map((p) => p.toLowerCase()));
   const excludedModels = new Set((input.excludeModels ?? []).map((m) => m.toLowerCase()));
 
-  const rows = evaluateProfiles(input.profiles, disabled, input.usage, settings, input.nowMs);
+  const lists = evaluateAllCategories(input.profiles, disabled, input.usage, settings, input.nowMs);
+  const placeIn = (c: Category, profileId: string) => {
+    const index = lists[c].findIndex((row) => row.profile.id === profileId);
+    return { index, row: lists[c][index] };
+  };
+  // Each profile answers from the first open category it is switched on in.
+  const rows = lists[category].map(({ profile }) => {
+    const places = open.map((c, at) => ({ at, ...placeIn(c, profile.id) }));
+    return places.find(({ row }) => row.verdict !== "off") ?? places[0];
+  });
   const eligible: Candidate[] = [];
   const exhaustedPool: Candidate[] = [];
   const skipped: RouteSkipped[] = [];
   const warnings: string[] = [];
-  if (rows.some((row) => row.quota.stale && row.profile.provider.toLowerCase() === "antigravity")) {
+  if (rows.some(({ row }) => row.quota.stale && row.profile.provider.toLowerCase() === "antigravity")) {
     warnings.push("Antigravity usage cache is older than 30m (manual refresh source); consider refreshing usage.");
   }
 
-  const refusal = ({ profile, rule, verdict, quota, floorReason }: EvaluatedProfile): string | null => {
+  const refusal = ({ profile, verdict, quota, floorReason }: EvaluatedProfile): string | null => {
     const provider = profile.provider.toLowerCase();
     const model = (profile.model ?? "").toLowerCase();
     if (verdict === "provider-blocked") return `provider '${profile.provider}' is blocked`;
     if (verdict === "provider-disabled") return `provider '${profile.provider}' is disabled in Paseo config`;
-    if (verdict === "off") return "disabled in Model Router settings";
+    // Before the quota, so that it is not the emergency fallback either.
+    if (verdict === "off") {
+      const elsewhere = CATEGORIES.filter((c) => placeIn(c, profile.id).row.verdict !== "off");
+      return elsewhere.length > 0 ? `not for ${category} work (only ${elsewhere.join(", ")})` : "disabled in Model Router settings";
+    }
     if (excludedProviders.has(provider) || (model && excludedModels.has(model)) || excludedModels.has(`${provider}/${model}`)) {
       return "excluded by caller";
-    }
-    // Before the quota, so that it is not the emergency fallback either.
-    if (rankRoles(rule.roles, open, role) === null) {
-      return `not for ${category} work (only ${CATEGORIES.filter((c) => rule.roles[c].length > 0).join(", ")})`;
     }
     if (verdict === "usage-unknown") return settings.unknownUsagePolicy === "skip" ? `usage ${quota.status} (policy: skip)` : null;
     return floorReason;
   };
 
-  rows.forEach((row, priorityIndex) => {
+  rows.forEach(({ row, at, index }) => {
     const { profile, rule } = row;
     const reason = refusal(row);
     const candidate: Candidate = {
@@ -96,8 +98,8 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
         : input.unattended
           ? unattendedModeForProvider(profile.provider, profile.modeId)
           : profile.modeId,
-      priorityIndex,
-      roleRank: rankRoles(rule.roles, open, role) ?? Number.MAX_SAFE_INTEGER,
+      priorityIndex: index,
+      roleRank: at * 2 + (role === "diverse" || rule.roles.includes(role) ? 0 : 1),
       family: modelFamily(profile.provider, profile.model),
     };
     if (reason === null) return void eligible.push(candidate);
@@ -225,12 +227,13 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   }
 
   if (picks.length === 0) {
-    const inCategory = new Set(rows.filter((row) => rankRoles(row.rule.roles, open, role) !== null).map((row) => row.profile.id));
+    // The switch alone: a blocked provider is a reason only for a profile that would have been asked.
+    const inCategory = new Set(open.flatMap((c) => lists[c].filter((row) => row.rule.enabled).map((row) => row.profile.id)));
     const reasons = skipped.filter((s) => inCategory.has(s.profileId)).map((s) => `${s.name}: ${s.reason}`);
     warnings.push(
       reasons.length > 0
         ? `Nobody is available for ${category} work. ${reasons.join("; ")}.`
-        : `No agent profile has a role in '${category}'. The user sets it in Settings → Plugins → Model Router.`,
+        : `No agent profile is switched on for '${category}'. The user does that in Settings → Plugins → Model Router.`,
     );
   }
 

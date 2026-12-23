@@ -5,12 +5,10 @@ import { type AgentRef, useAgent } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { isUsable } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { monthLabel, type MonthRecord, scoreLine } from "../../shared/staff/award.ts";
 import type { StaffMember } from "../../shared/staff/roster.ts";
 import type { StaffCard } from "../../shared/staff/staff-card.ts";
-import { rolesText } from "../labels.ts";
 import { canPickPicture, pickPortrait } from "../web/portrait-file.ts";
 import { EditableText } from "./editable-text.tsx";
 import { Portrait } from "./portrait.tsx";
@@ -18,7 +16,7 @@ import { QuotaLines } from "./quota-lines.tsx";
 
 const MAX_WORK_LINES = 4;
 
-export function StaffCardView({ card, theme, compact, months, award, rows, work, onUpdate, onOpenAgent }: {
+export function StaffCardView({ card, theme, compact, months, award, rows, roles, work, onUpdate, onOpenAgent }: {
   card: StaffCard;
   theme: PluginTheme;
   compact: boolean;
@@ -26,6 +24,8 @@ export function StaffCardView({ card, theme, compact, months, award, rows, work,
   /** The month this employee won, when it is the latest award. */
   award: string | null;
   rows: readonly EffectiveProfileRow[];
+  /** What the router asks them for; empty = nothing. */
+  roles: string;
   work: readonly AgentRef[];
   onUpdate(patch: Partial<StaffMember>): Promise<boolean>;
   onOpenAgent: ((agentId: string) => void) | null;
@@ -33,7 +33,6 @@ export function StaffCardView({ card, theme, compact, months, award, rows, work,
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
-  const roles = rolesText(rows.filter(isUsable).map((row) => row.rule.roles));
 
   const upload = async () => {
     setUploading(true);

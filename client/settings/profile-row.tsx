@@ -1,17 +1,21 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { isUsable } from "../../shared/verdict.ts";
-import { CATEGORIES } from "../../shared/policy.ts";
+import type { ProfileRole } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaWindowKind } from "../../shared/usage.ts";
-import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, ROLES, rolesText, VERDICT_TEXT } from "../labels.ts";
+import { KIND_LABEL, ROLE_LABEL, ROLES, VERDICT_TEXT } from "../labels.ts";
 import { DraggableRow } from "./drag-reorder.tsx";
 import { CARD_PADDING, FONT_BASE, FONT_SMALL, mutedText, remainingColor } from "./form-style.ts";
-import { toggleRole } from "./toggle-role.ts";
 import type { PriorityOrder } from "./use-priority-order.ts";
 
 const KIND_SHORT: Record<QuotaWindowKind, string> = { fiveHour: "5h", weekly: "주" };
+
+/** The last role cannot be taken away. */
+function toggleRole(roles: readonly ProfileRole[], role: ProfileRole): ProfileRole[] {
+  const next = roles.includes(role) ? roles.filter((r) => r !== role) : [...roles, role];
+  return next.length > 0 ? next : [role];
+}
 
 export function ProfileRow({ row, index, order, saving, theme }: {
   row: EffectiveProfileRow;
@@ -21,11 +25,10 @@ export function ProfileRow({ row, index, order, saving, theme }: {
   theme: PluginTheme;
 }) {
   const { dragged, y } = order.offsetOf(index);
-  const [open, setOpen] = useState(false);
   const routable = isUsable(row);
   // A profile switched off still shows its quota: that is what the user weighs before switching it on.
   const hasQuota = QUOTA_WINDOW_KINDS.some((kind) => row.remaining[kind] !== null);
-  const blockedText = row.verdict === "off" && hasQuota ? undefined : VERDICT_TEXT[row.verdict];
+  const blockedText = VERDICT_TEXT[row.verdict === "off" ? (hasQuota ? "ok" : "usage-unknown") : row.verdict];
   return (
     <View
       onLayout={(e) => order.measure(row.profile.id, e.nativeEvent.layout.height)}
@@ -116,18 +119,38 @@ export function ProfileRow({ row, index, order, saving, theme }: {
           opacity: routable ? 1 : 0.55,
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          accessibilityLabel={`${row.profile.name} 역할 ${open ? "접기" : "바꾸기"}`}
-          hitSlop={6}
-          onPress={() => setOpen(!open)}
-          style={{ flexShrink: 1 }}
-        >
-          <Text style={mutedText(theme)}>
-            {open ? "▾" : "▸"} {rolesText([row.rule.roles])}
-          </Text>
-        </Pressable>
+        {ROLES.map((role) => {
+          const label = ROLE_LABEL[role];
+          const active = row.rule.roles.includes(role);
+          return (
+            <Pressable
+              key={role}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: active }}
+              accessibilityLabel={`${row.profile.name} 역할 ${label}`}
+              disabled={saving}
+              onPress={() => order.setRule(row.profile.id, (rule) => ({ ...rule, roles: toggleRole(rule.roles, role) }))}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 3,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: active ? theme.colors.accent : theme.colors.border,
+                backgroundColor: active ? theme.colors.surface2 : theme.colors.surface1,
+              }}
+            >
+              <Text
+                style={{
+                  color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
+                  fontSize: FONT_SMALL - 1,
+                  fontWeight: active ? "600" : "400",
+                }}
+              >
+                {active ? `✓ ${label}` : label}
+              </Text>
+            </Pressable>
+          );
+        })}
         <View style={{ flex: 1 }} />
         {blockedText ? (
           <Text style={{ ...mutedText(theme), color: row.verdict === "provider-blocked" ? theme.colors.statusDanger : theme.colors.foregroundMuted }}>
@@ -150,45 +173,6 @@ export function ProfileRow({ row, index, order, saving, theme }: {
           })
         )}
       </View>
-      {open
-        ? CATEGORIES.map((category) => (
-            <View key={category} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-              <Text style={{ ...mutedText(theme), width: 96 }}>{CATEGORY_LABEL[category]}</Text>
-              {ROLES.map((role) => {
-                const label = ROLE_LABEL[role];
-                const active = row.rule.roles[category].includes(role);
-                return (
-                  <Pressable
-                    key={role}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: active }}
-                    accessibilityLabel={`${row.profile.name} 역할 ${CATEGORY_LABEL[category]} ${label}`}
-                    disabled={saving}
-                    onPress={() => order.setRule(row.profile.id, (rule) => ({ ...rule, roles: toggleRole(rule.roles, category, role) }))}
-                    style={{
-                      paddingHorizontal: 9,
-                      paddingVertical: 3,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: active ? theme.colors.accent : theme.colors.border,
-                      backgroundColor: active ? theme.colors.surface2 : theme.colors.surface1,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
-                        fontSize: FONT_SMALL - 1,
-                        fontWeight: active ? "600" : "400",
-                      }}
-                    >
-                      {active ? `✓ ${label}` : label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ))
-        : null}
     </View>
   );
 }

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { ProfileRule } from "../../shared/policy.ts";
+import type { Category, ProfileRule } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { currentRules } from "./current-rules.ts";
 import { type DragState, dropIndex, shiftFor } from "./drag-reorder.tsx";
 import type { PolicyForm } from "./policy-form.ts";
 
-/** The profile rows in their order, and the drag that changes it. */
-export function usePriorityOrder({ values, preview, save }: PolicyForm, onDragging: (dragging: boolean) => void) {
+/** The profile rows of a category in their order, and the drag that changes it. */
+export function usePriorityOrder(category: Category, { values, preview, save }: PolicyForm, onDragging: (dragging: boolean) => void) {
   // Order shown until the saved one comes back in a fresh preview (no snap-back after a drop).
   const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
   useEffect(() => setPendingOrder(null), [preview]);
@@ -14,18 +14,20 @@ export function usePriorityOrder({ values, preview, save }: PolicyForm, onDraggi
     const index = pendingOrder?.indexOf(id) ?? -1;
     return index < 0 ? Number.MAX_SAFE_INTEGER : index;
   };
-  const saved = preview?.effectiveRows ?? [];
+  const saved = preview?.rows[category] ?? [];
   const rows = pendingOrder ? [...saved].sort((a, b) => rank(a.profile.id) - rank(b.profile.id)) : saved;
 
-  const rules = preview ? currentRules(values.entries, saved) : values.entries;
+  const entries = values.entries[category];
+  const rules = preview ? currentRules(entries, saved) : entries;
+  const saveRules = (next: ProfileRule[]) => save({ entries: { ...values.entries, [category]: next } });
   const setRule = (profileId: string, change: (rule: ProfileRule) => ProfileRule) =>
-    void save({ entries: rules.map((rule) => (rule.profileId === profileId ? change(rule) : rule)) });
+    void saveRules(rules.map((rule) => (rule.profileId === profileId ? change(rule) : rule)));
 
   const commitOrder = async (ids: string[]) => {
     setPendingOrder(ids);
     const byId = new Map(rules.map((rule) => [rule.profileId, rule]));
     const moved = ids.flatMap((id) => byId.get(id) ?? []);
-    const ok = await save({ entries: [...moved, ...rules.filter((rule) => !ids.includes(rule.profileId))] });
+    const ok = await saveRules([...moved, ...rules.filter((rule) => !ids.includes(rule.profileId))]);
     if (!ok) setPendingOrder(null);
   };
 
