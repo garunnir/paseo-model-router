@@ -21,8 +21,8 @@ export function AdvancedSection({ values, saving, save, onReset }: PolicyForm & 
           onValueChange={(createGuardMode) => void save({ createGuardMode })}
         />
         <SettingsSwitch
-          label="pick_model 툴 주입"
-          hint="모든 에이전트에 결정론적 모델 조회 툴을 제공합니다."
+          label="에이전트 툴 주입"
+          hint="모든 에이전트에 모델 조회 툴(pick_model)을, 직접 대화하는 채팅에는 지시를 기억하는 툴(remember_instruction)도 제공합니다."
           value={values.injectAgentTool}
           disabled={saving}
           onValueChange={(injectAgentTool) => void save({ injectAgentTool })}

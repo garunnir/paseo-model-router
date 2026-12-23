@@ -1,5 +1,5 @@
 import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
-import { Loading, ScrollView, SettingsAction, useToast } from "@getpaseo/plugin/client/ui";
+import { Loading, ScrollView, SettingsAction, SettingsCard, SettingsSection, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
@@ -16,7 +16,7 @@ import { PreviewSection } from "./preview-section.tsx";
 import { PrioritySection } from "./priority-section.tsx";
 import { ProvidersSection } from "./providers-section.tsx";
 
-export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps) {
+export function ModelRouterSettingsScreen({ theme, layout, onOpenMemory }: PluginSurfaceProps & { onOpenMemory(): void }) {
   const settings = useSettings(routerSettings);
   const preview = useProfileRows(10_000);
   const fetchPreview = useRpc(previewRouteRpc);
@@ -92,6 +92,11 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       <Text style={mutedText(theme)}>아래 설정은 모든 탭에 함께 적용됩니다.</Text>
       <FloorsSection {...form} />
       <ProvidersSection {...form} />
+      <SettingsSection title="기억">
+        <SettingsCard>
+          <SettingsAction label="기억한 지시" hint="「앞으로는 …」 하고 말한 지시를 보고, 승인하고, 고칩니다." actionLabel="열기" onPress={onOpenMemory} />
+        </SettingsCard>
+      </SettingsSection>
       <AdvancedSection {...form} onReset={() => void reset()} />
     </ScrollView>
   );

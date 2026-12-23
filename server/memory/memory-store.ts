@@ -31,7 +31,7 @@ async function readEntries(file: string): Promise<MemoryEntry[]> {
     // Said below: broken text is of no known shape either.
   }
   const parsed = MemoryFileSchema.safeParse(raw);
-  if (!parsed.success) throw new Error(`기억 파일이 깨졌거나 다른 버전의 것입니다. 파일은 그대로 두었습니다 (${file}).`);
+  if (!parsed.success) throw new Error(`기억 파일이 깨졌거나 다른 버전의 것입니다 (${file}). 파일은 그대로 두었고, 고쳐질 때까지 기억은 세션에 전달되지도 새로 저장되지도 않습니다.`);
   return parsed.data.entries;
 }
 
