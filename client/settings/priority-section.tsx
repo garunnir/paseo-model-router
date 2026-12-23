@@ -1,7 +1,7 @@
 import { SettingsCard, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import type { Category } from "../../shared/policy.ts";
-import { CATEGORY_LABEL } from "../labels.ts";
+import { CATEGORY_LABEL } from "../../shared/session-category.ts";
 import { CARD_PADDING, divider, mutedText } from "./form-style.ts";
 import type { PolicyForm } from "./policy-form.ts";
 import { ProfileRow } from "./profile-row.tsx";

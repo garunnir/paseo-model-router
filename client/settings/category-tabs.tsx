@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Pressable, Text, View } from "react-native";
 import { CATEGORIES, type Category } from "../../shared/policy.ts";
-import { CATEGORY_LABEL } from "../labels.ts";
+import { CATEGORY_LABEL } from "../../shared/session-category.ts";
 import { FONT_BASE } from "./form-style.ts";
 
 /** One tab per category: each has its own priorities. */

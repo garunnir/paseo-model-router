@@ -1,5 +1,6 @@
 import { CATEGORIES, type Category, type ProfileRole } from "../shared/policy.ts";
 import type { EffectiveProfileRow } from "../shared/route.ts";
+import { CATEGORY_LABEL } from "../shared/session-category.ts";
 import { type SpendReport, spendOf } from "../shared/spend.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaWindowKind } from "../shared/usage.ts";
 import { isUsable, type Verdict } from "../shared/verdict.ts";
@@ -13,8 +14,6 @@ export const ROLE_LABEL: Record<ProfileRole, string> = {
   advisor: "어드바이저",
 };
 export const ROLES = Object.keys(ROLE_LABEL) as ProfileRole[];
-
-export const CATEGORY_LABEL: Record<Category, string> = { dev: "개발", art: "아트", writing: "글쓰기", orche: "오케스트레이터" };
 
 /** "개발 기본·어드바이저 / 글쓰기 기본": what the profiles of these rows are asked for; empty = nothing. */
 export function rolesText(rows: Record<Category, readonly EffectiveProfileRow[]>): string {

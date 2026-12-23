@@ -3,6 +3,9 @@
 
 import { type Category, CategorySchema } from "./policy.ts";
 
+/** What the user reads for a category. */
+export const CATEGORY_LABEL: Record<Category, string> = { dev: "개발", art: "아트", writing: "글쓰기", orche: "오케스트레이터" };
+
 /**
  * As metadata: the user's own choice in the composer. As a label: what the agent that created this one said, because
  * `create_agent` takes labels and no metadata.

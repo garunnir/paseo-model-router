@@ -4,8 +4,7 @@ import { type PluginComposerItemProps, useAgent, useComposer, useRpc } from "@ge
 import { Select } from "@getpaseo/plugin/client/ui";
 import { setCategoryRpc } from "../../shared/contracts.ts";
 import { CATEGORIES, type Category } from "../../shared/policy.ts";
-import { CATEGORY_KEY, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
-import { CATEGORY_LABEL } from "../labels.ts";
+import { CATEGORY_KEY, CATEGORY_LABEL, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
 import { AGENT_ID_KEY } from "./staff-panel.tsx";
 
 const OPTIONS = CATEGORIES.map((value) => ({ value, label: CATEGORY_LABEL[value] }));
