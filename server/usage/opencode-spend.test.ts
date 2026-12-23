@@ -29,10 +29,19 @@ test("every model OpenCode has run has its cost ever and since the 1st, also whe
     month: "2026-12",
     models: { opencode: { "anthropic/claude-opus-5-6": { everUsd: 9.75, monthUsd: 0 }, "opencode/deepseek-v4.1-flash-free": { everUsd: 0, monthUsd: 0 } } },
   });
-  assert.deepEqual(asked.map((args) => args.join(" ")).sort(), [
-    "opencode stats --models --json --standalone --all",
-    "opencode stats --models --json --standalone --days 23",
+  assert.deepEqual(asked.map((args) => args.slice(1).join(" ")).sort(), [
+    "stats --models --json --standalone --all",
+    "stats --models --json --standalone --days 23",
   ]);
+});
+
+test("the monthly snapshot can contain a first charge or a new model", async () => {
+  const { run } = opencode([row("a", "first", 1), row("a", "new", 2)], FIRST, [row("a", "first", 0)]);
+  const report = await spendReport([{ provider: "opencode" }], run, NOW);
+  assert.deepEqual(report.models.opencode, {
+    "a/first": { everUsd: 1, monthUsd: 1 },
+    "a/new": { everUsd: 2, monthUsd: 2 },
+  });
 });
 
 test("a month figure for other days than since the 1st is refused", async () => {

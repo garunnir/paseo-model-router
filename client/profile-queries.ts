@@ -2,7 +2,7 @@
 
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   configWrittenSubscription,
   pickerModelsSubscription,
@@ -48,9 +48,18 @@ export function useProfileModelsOnly() {
 
 /** What the employees' models have cost, where that is counted. Shown beside the quota; nothing is decided from it. */
 export function useSpend() {
+  const [date, setDate] = useState(() => new Date());
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  useEffect(() => {
+    const next = new Date(year, month + 1, 1).getTime();
+    // A month can exceed the maximum timer delay. Recheck at least daily.
+    const timer = setTimeout(() => setDate(new Date()), Math.min(next - Date.now(), 86_400_000));
+    return () => clearTimeout(timer);
+  }, [date]);
   const fetchSpend = useRpc(staffSpendRpc);
   return useQuery({
-    queryKey: ["model-router", "spend"],
+    queryKey: ["model-router", "spend", year, month],
     queryFn: () => fetchSpend({}),
     staleTime: 5 * 60_000,
   });
