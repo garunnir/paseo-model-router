@@ -16,7 +16,7 @@ function formatRemainingSummary(remaining: QuotaRemaining): string | undefined {
 
 function formatDecisionLine(decision: RouteAnswer): string {
   const first = decision.picks[0];
-  if (!first) return "없음";
+  if (!first) return "맡을 모델 없음";
   const modelText = first.model ? `${first.provider}/${first.model}` : first.provider;
   const emerg = first.emergencyFallback ? " ⚠ 비상 폴백" : "";
   return `${first.name} · ${modelText}${emerg}`;
@@ -24,7 +24,7 @@ function formatDecisionLine(decision: RouteAnswer): string {
 
 function decisionHint(decision: RouteAnswer): string | undefined {
   const first = decision.picks[0];
-  if (!first) return "이 탭에서 켠 모델이 없거나, 켠 모델을 지금 쓸 수 없습니다.";
+  if (!first) return undefined;
   const summary = formatRemainingSummary(first.remaining) ?? "사용량 미확인";
   const fellBack = first.outsideRole ? " · 역할 밖 대체" : "";
   const emerg = first.emergencyFallback ? " · 모든 후보가 하한 이하라 잔여 최대 후보를 반환" : "";
