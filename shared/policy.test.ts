@@ -56,3 +56,9 @@ test("v2 settings migrate: orchestrator becomes orche primary, every other role 
   assert.deepEqual(migrate(["advisor", "orchestrator", "primary"]).dev[0].roles, ["advisor", "primary"]);
   assert.throws(() => migrate(["boss"]));
 });
+
+test("a policy with broken roles is refused, not repaired", () => {
+  const read = (roles: unknown) => RouterSettingsSchema.parse(migrateRouterSettings({ entries: [{ profileId: "p", roles }] }, 3));
+  for (const roles of [["orchestrator"], null, "primary", { orche: ["boss"] }, { orche: "primary" }]) assert.throws(() => read(roles), JSON.stringify(roles));
+  assert.deepEqual(read(undefined).entries.dev, [{ profileId: "p", enabled: true, roles: ["primary"] }]);
+});

@@ -3,7 +3,7 @@ import { Pressable, Text } from "react-native";
 import type { Category } from "../../shared/policy.ts";
 import type { RouteAnswer } from "../../shared/route.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaRemaining } from "../../shared/usage.ts";
-import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, ROLES } from "../labels.ts";
+import { KIND_LABEL, ROLE_LABEL, ROLES } from "../labels.ts";
 import { FONT_SMALL, mutedText } from "./form-style.ts";
 import type { PolicyForm } from "./policy-form.ts";
 
@@ -45,7 +45,7 @@ export function PreviewSection({ category, theme, preview, failed, refreshing, o
 }) {
   return (
     <SettingsSection
-      title={`${CATEGORY_LABEL[category]}에서 지금 선택되는 모델`}
+      title="지금 선택되는 모델"
       trailing={
         <Pressable
           accessibilityRole="button"

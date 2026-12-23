@@ -54,10 +54,13 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   const excludedModels = new Set((input.excludeModels ?? []).map((m) => m.toLowerCase()));
 
   const lists = evaluateAllCategories(input.profiles, disabled, input.usage, settings, input.nowMs);
-  const rowIn = (c: Category, profileId: string) => lists[c].findIndex((row) => row.profile.id === profileId);
+  const placeIn = (c: Category, profileId: string) => {
+    const index = lists[c].findIndex((row) => row.profile.id === profileId);
+    return { index, row: lists[c][index] };
+  };
   // Each profile answers from the first open category it is switched on in.
   const rows = lists[category].map(({ profile }) => {
-    const places = open.map((c, at) => ({ at, index: rowIn(c, profile.id), row: lists[c][rowIn(c, profile.id)] }));
+    const places = open.map((c, at) => ({ at, ...placeIn(c, profile.id) }));
     return places.find(({ row }) => row.verdict !== "off") ?? places[0];
   });
   const eligible: Candidate[] = [];
@@ -75,7 +78,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     if (verdict === "provider-disabled") return `provider '${profile.provider}' is disabled in Paseo config`;
     // Before the quota, so that it is not the emergency fallback either.
     if (verdict === "off") {
-      const elsewhere = CATEGORIES.filter((c) => lists[c][rowIn(c, profile.id)].verdict !== "off");
+      const elsewhere = CATEGORIES.filter((c) => placeIn(c, profile.id).row.verdict !== "off");
       return elsewhere.length > 0 ? `not for ${category} work (only ${elsewhere.join(", ")})` : "disabled in Model Router settings";
     }
     if (excludedProviders.has(provider) || (model && excludedModels.has(model)) || excludedModels.has(`${provider}/${model}`)) {

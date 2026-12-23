@@ -16,6 +16,9 @@ test("a save the preview does not show yet is kept, its order too", () => {
 test("a rule without roles gets the ones shown, and a deleted profile's rule goes", () => {
   assert.deepEqual(currentRules([rule("gone", true), rule("a", false, [])], rows), [rule("a", false), rows[1].rule, rows[2].rule]);
 });
+test("of two rules for one profile the first is kept, as routing goes by it", () => {
+  assert.deepEqual(currentRules([rule("a", false), rule("a", true), rule("b", true)], rows).slice(0, 2), [rule("a", false), rule("b", true)]);
+});
 test("the roles text joins an employee's profiles per category and leaves out what is switched off", () => {
   const row = (roles: ProfileRule["roles"], verdict = "ok") => ({ rule: rule("x", true, roles), verdict }) as EffectiveProfileRow;
   const text = rolesText({ dev: [row(["advisor"]), row(["primary"])], art: [row(["light"], "off")], writing: [row(["primary"])], orche: [] });

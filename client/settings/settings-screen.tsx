@@ -1,7 +1,7 @@
 import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Loading, ScrollView, SettingsAction, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
@@ -21,6 +21,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   const fetchPreview = useRpc(previewRouteRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
+  const saves = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [category, setCategory] = useState<Category>("dev");
@@ -51,8 +52,10 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
 
   const save = async (patch: Partial<RouterSettings>): Promise<boolean> => {
     const ok = await settings.save({ ...settings.values, ...patch }, settings.revision);
-    if (ok) await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
-    else toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
+    if (ok) {
+      saves.current += 1;
+      await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
+    } else toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
     return ok;
   };
   const reset = async () => {
@@ -61,9 +64,13 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     toast.show("Model Router 설정을 초기화했습니다.", { variant: "info" });
   };
   const refreshUsage = async () => {
+    const before = saves.current;
     setRefreshing(true);
     try {
-      queryClient.setQueryData(PREVIEW_KEY, await fetchPreview({ refresh: true }));
+      const fresh = await fetchPreview({ refresh: true });
+      queryClient.setQueryData(PREVIEW_KEY, fresh);
+      // A save meanwhile makes this answer the old one.
+      if (saves.current !== before) await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
       toast.show("실시간 사용량을 새로고침했습니다.", { variant: "success" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "사용량 새로고침 실패");

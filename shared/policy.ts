@@ -107,20 +107,30 @@ function migrateV2(values: unknown): unknown {
   };
 }
 
-/** v3 stored one list for all categories, with the roles per category. A category without roles becomes a switch that is off. */
+const V3CellsSchema = z.array(ProfileRoleSchema).default([]);
+const V3RolesSchema = z
+  .object({ dev: V3CellsSchema, art: V3CellsSchema, writing: V3CellsSchema, orche: V3CellsSchema })
+  .default({ dev: ["primary"], art: [], writing: [], orche: [] });
+
+/**
+ * v3 stored one list for all categories, with the roles per category. A category without roles becomes a switch that is off.
+ * Broken roles stay as they are, for the schema to refuse: guessing could hand out a profile that is for the user's chat only.
+ */
 function migrateV3(values: unknown): unknown {
   const entries = (values as { entries?: unknown } | null)?.entries;
   if (!Array.isArray(entries)) return values;
-  const rule = (entry: any, category: Category) => {
-    const table = entry?.roles ?? { dev: ["primary"] };
+  const tables = entries.map((entry) => V3RolesSchema.safeParse(entry?.roles).data);
+  if (tables.includes(undefined)) return values;
+  const rule = (entry: object, index: number, category: Category) => {
+    const table = tables[index]!;
     // Nothing anywhere meant "not set yet": the profile's default roles, in development.
-    const unset = category === "dev" && CATEGORIES.every((c) => !table[c]?.length);
-    const roles = table[category] ?? [];
+    const unset = category === "dev" && CATEGORIES.every((c) => table[c].length === 0);
+    const roles = table[category];
     return unset || roles.length > 0 ? { ...entry, roles } : { ...entry, enabled: false, roles: ["primary"] };
   };
   return {
     ...(values as object),
-    entries: Object.fromEntries(CATEGORIES.map((category) => [category, entries.map((entry) => rule(entry, category))])),
+    entries: Object.fromEntries(CATEGORIES.map((category) => [category, entries.map((entry, index) => rule(entry, index, category))])),
   };
 }
 

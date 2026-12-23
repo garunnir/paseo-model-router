@@ -28,7 +28,7 @@ export function ProfileRow({ row, index, order, saving, theme }: {
   const routable = isUsable(row);
   // A profile switched off still shows its quota: that is what the user weighs before switching it on.
   const hasQuota = QUOTA_WINDOW_KINDS.some((kind) => row.remaining[kind] !== null);
-  const blockedText = row.verdict === "off" && hasQuota ? undefined : VERDICT_TEXT[row.verdict];
+  const blockedText = VERDICT_TEXT[row.verdict === "off" ? (hasQuota ? "ok" : "usage-unknown") : row.verdict];
   return (
     <View
       onLayout={(e) => order.measure(row.profile.id, e.nativeEvent.layout.height)}
