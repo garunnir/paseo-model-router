@@ -1,7 +1,7 @@
 import { SettingsCard, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "react-native";
-import { CATEGORIES } from "../../shared/policy.ts";
-import type { RouteAnswer } from "../../shared/route.ts";
+import { CATEGORIES, type Category } from "../../shared/policy.ts";
+import type { PreviewSnapshot, RouteAnswer } from "../../shared/route.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaRemaining } from "../../shared/usage.ts";
 import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, ROLES } from "../labels.ts";
 import { FONT_SMALL, mutedText } from "./form-style.ts";
@@ -30,6 +30,11 @@ function decisionHint(decision: RouteAnswer): string | undefined {
   const emerg = first.emergencyFallback ? " · 모든 후보가 하한 이하라 잔여 최대 후보를 반환" : "";
   return `${summary}${fellBack}${emerg}`;
 }
+
+/** No profile has a role in it, and nobody stands in (as development does for the user's chat). */
+const isUnset = (preview: PreviewSnapshot, category: Category): boolean =>
+  preview.effectiveRows.every((row) => row.rule.roles[category].length === 0) &&
+  ROLES.every((role) => preview.decisions[category][role].picks.length === 0);
 
 function clockText(iso: string): string {
   const time = new Date(iso);
@@ -62,7 +67,11 @@ export function PreviewSection({ theme, preview, failed, refreshing, onRefresh }
       }
     >
       <SettingsCard>
-        {CATEGORIES.flatMap((category) => ROLES.map((role) => {
+        {CATEGORIES.flatMap((category) => preview && isUnset(preview, category) ? [
+          <SettingsRow key={category} label={CATEGORY_LABEL[category]}>
+            <Text style={mutedText(theme)}>역할을 지정한 모델 없음</Text>
+          </SettingsRow>,
+        ] : ROLES.map((role) => {
           const decision = preview?.decisions[category][role];
           const emergency = decision?.picks[0]?.emergencyFallback ?? false;
           const none = decision ? decision.picks.length === 0 : false;
