@@ -114,7 +114,7 @@ function start(world: World) {
     /** What was put in a chat, in order. */
     rows,
     errors: () => errors.calls.map((call) => call.arguments.join(" ")).filter((line) => !line.includes("picker model sync")),
-    open: (request: object = {}) => chain("agent.open.before", { purpose: "interactive", reason: "create", provider: "claude", agentId: "a", cwd: home, tools: [], ...request }),
+    open: (request: object = {}) => chain("agent.open.before", { purpose: "interactive", reason: "create", provider: "claude", agentId: "a", workspaceId: "w", cwd: home, tools: [], ...request }),
     create: (config: object, rest: object = {}) => chain("agent.create.before", { config: { provider: "claude", ...config }, ...rest }),
     turnEnds: async (agent: object = {}, outcome = "completed") => {
       const event = { agent: { id: "a", provider: "claude", workspaceId: "w", ...agent }, outcome: { kind: outcome } };
@@ -167,6 +167,10 @@ describe("session open", () => {
     assert.deepEqual(told(await plugin.open({ background: true })), ["Model Router is active", "Session category", "- Engineering principles"]);
     const tab = await plugin.open({ labels: { ...parent, "model-router.origin": "root", "model-router.category": "orche" } });
     assert.deepEqual(told(tab).slice(2), ["Paseo interactive-session rules", "Rules for handing out work", "Standing memory"]);
+  });
+  it("a session Paseo runs for itself, such as the one that names a branch, is in no workspace and is given nothing", async () => {
+    const { tools, appendSystemPrompt } = await start({}).open({ workspaceId: null, background: false, labels: {}, metadata: {} });
+    assert.deepEqual([tools, appendSystemPrompt], [[], undefined]);
   });
   it("a queue worker gets the engineering principles and no tool; a history open gets nothing", async () => {
     const plugin = start({});

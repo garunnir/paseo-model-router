@@ -27,15 +27,21 @@ export type Audience = "none" | "queue" | "helper" | "delegated" | "root";
 /** The part of an open request and of an agent's record that tells what the session is. */
 export interface SessionFacts {
   purpose?: "interactive" | "history";
+  /** null = in no workspace, as an open request says it; left out = not known, which tells nothing (an agent's record). */
+  workspaceId?: string | null;
   background?: boolean;
   labels?: Readonly<Record<string, string>>;
   metadata?: Readonly<Record<string, unknown>>;
 }
 
-/** none = opened to read its history; helper = hidden from the user. */
-export function sessionAudience({ purpose, background, labels = {} }: SessionFacts): Audience {
+/**
+ * none = opened to read its history, or run by Paseo for itself (it names a branch, writes a commit message): Paseo marks
+ * those in no way a plugin sees, but every chat has a workspace from its first opening on. helper = hidden from the user.
+ */
+export function sessionAudience({ purpose, workspaceId, background, labels = {} }: SessionFacts): Audience {
   if (purpose === "history") return "none";
   if (labels[QUEUE_WORKER_LABEL]) return "queue";
+  if (workspaceId === null) return "none";
   if (background) return "helper";
   const origin = labels[ORIGIN_LABEL];
   if (origin === "root" || origin === "delegated") return origin;

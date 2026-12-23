@@ -19,6 +19,9 @@ describe("who a session answers to, and its category when nobody said one", () =
     ["a background helper stays one, whatever its labels say", { background: true, labels: origin("root") }, "helper", "dev"],
     ["a queue worker", { labels: queue }, "queue", "dev"],
     ["a queue worker stays one, whatever its labels say", { labels: { ...queue, ...origin("root") } }, "queue", "dev"],
+    ["one Paseo runs for itself: the open request says it is in no workspace", { workspaceId: null }, "none", "orche"],
+    ["a record that does not say its workspace", { workspaceId: undefined }, "root", "orche"],
+    ["a queue worker without a workspace is still one", { workspaceId: null, labels: queue }, "queue", "dev"],
     ["a history open", { purpose: "history", labels: queue }, "none", "orche"],
   ];
   for (const [name, session, audience, expected] of cases) {
