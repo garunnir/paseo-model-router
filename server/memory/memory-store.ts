@@ -52,7 +52,7 @@ async function writeEntries(file: string, entries: readonly MemoryEntry[], move:
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temp, `${JSON.stringify({ version: MEMORY_VERSION, entries }, null, 2)}\n`, "utf8");
+    await writeFile(temp, `${JSON.stringify({ version: MEMORY_VERSION, entries }, null, 2)}\n`, { encoding: "utf8", flush: true });
     await replaceFile(temp, file, move);
   } catch (err) {
     await rm(temp, { force: true }).catch(() => {});

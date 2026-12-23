@@ -18,6 +18,7 @@ const saved = (file: string) => JSON.parse(readFileSync(file, "utf8")).entries a
 const SAID = { kind: "said", quote: "앞으로 짧게", agentId: "a", messageId: "msg_1_a", at: "2026-12-23T00:00:00.000Z" } as const;
 const state = (text: string, rest: Partial<MemoryState> = {}): MemoryState => ({ text, category: "dev", project: null, status: "active", source: SAID, ...rest });
 const record = (store: MemoryStore, text: string, rest: Partial<MemoryState> = {}) => store.change({ kind: "record", ...state(text, rest) });
+const active = async (store: MemoryStore) => (await store.read()).filter(({ status }) => status === "active").map(({ text }) => text);
 async function made(change: Promise<ChangeResult>): Promise<MemoryEntry> {
   const result = await change;
   assert.equal(result.status, "done", JSON.stringify(result));
@@ -44,8 +45,8 @@ describe("changing the memory", () => {
   it("a replacement keeps the ID, and an undo brings the old entry back once", async () => {
     const store = createMemoryStore(newFile());
     const old = await made(record(store, "답은 짧게"));
-    const now = await made(record(store, "답은 길게", { replaces: old.id, category: "common" }));
-    assert.deepEqual([now.id, now.text, now.category, now.replaces], [old.id, "답은 길게", "common", undefined]);
+    const now = await made(record(store, "답은 길게", { replaces: old.id }));
+    assert.deepEqual([now.id, now.text, now.replaces], [old.id, "답은 길게", undefined]);
     assert.equal((await store.read()).length, 1);
     const back = await made(store.change({ kind: "undo", id: now.id, rev: now.rev }));
     assert.deepEqual([back.text, back.category], ["답은 짧게", "dev"]);
@@ -110,6 +111,79 @@ describe("changing the memory", () => {
     await refused(record(store, "답은 짧게"), /이미/);
     await refused(record(store, "답은 짧게", { status: "pending" }), /이미/);
     await made(record(store, "답은 짧게", { category: "art" }));
+  });
+});
+
+describe("one instruction is one active entry", () => {
+  it("the user's words found on a second try take the candidate's place, also when the agent does not name it", async () => {
+    const store = createMemoryStore(newFile());
+    const old = await made(record(store, "답은 짧게"));
+    const alone = await made(record(store, "존댓말", { status: "pending" }));
+    assert.equal((await made(record(store, "존댓말"))).id, alone.id);
+    await made(record(store, "답은 길게", { status: "pending", replaces: old.id }));
+    assert.equal((await made(record(store, "답은 길게"))).id, old.id);
+    assert.deepEqual((await store.read()).map(({ text, status }) => [text, status]), [["답은 길게", "active"], ["존댓말", "active"]]);
+  });
+  it("a candidate that says what now holds is gone, whichever change made it hold", async () => {
+    const store = createMemoryStore(newFile());
+    const old = await made(record(store, "답은 짧게"));
+    await made(record(store, "답은 길게", { status: "pending" }));
+    await made(record(store, "답은 길게", { replaces: old.id }));
+    await made(record(store, "존댓말", { status: "pending" }));
+    await made(store.change({ kind: "add", text: "존댓말", category: "dev", project: null }));
+    assert.deepEqual((await store.read()).map(({ text, status }) => [text, status]), [["답은 길게", "active"], ["존댓말", "active"]]);
+  });
+  it("an undo that would bring back what was recorded again meanwhile is refused, and names that entry", async () => {
+    const store = createMemoryStore(newFile());
+    const old = await made(record(store, "답은 짧게"));
+    const now = await made(record(store, "답은 길게", { replaces: old.id }));
+    const again = await made(record(store, "답은 짧게"));
+    const before = await store.read();
+    await refused(store.change({ kind: "undo", id: now.id, rev: now.rev }), new RegExp(`이미 있습니다.*${again.id}.*「답은 짧게」`));
+    assert.deepEqual(await store.read(), before);
+  });
+  it("an entry is not edited, nor a candidate, to the text of another in the same category and project", async () => {
+    const store = createMemoryStore(newFile());
+    await made(record(store, "답은 짧게"));
+    for (const status of ["active", "pending"] as const) {
+      const other = await made(record(store, `${status}`, { status }));
+      const edit = (category: "dev" | "art") => store.change({ kind: "edit", id: other.id, rev: other.rev, text: "답은 짧게", category, project: null });
+      await refused(edit("dev"), /이미 있습니다/);
+      if (status === "active") await made(edit("art"));
+    }
+    assert.deepEqual(await active(store), ["답은 짧게", "답은 짧게"]);
+  });
+});
+
+describe("the scope of a replacement", () => {
+  it("a record does not take the place of an entry for another category or project, not even as a candidate", async () => {
+    const store = createMemoryStore(newFile());
+    const old = await made(record(store, "답은 짧게", { category: "common" }));
+    const candidate = await made(record(store, "답은 길게", { category: "common", status: "pending", replaces: old.id }));
+    const before = await store.read();
+    for (const status of ["active", "pending"] as const) {
+      for (const replaces of [old.id, candidate.id]) {
+        for (const scope of [{ category: "dev" as const }, { category: "common" as const, project: "z:/work/shop/.git" }]) {
+          await refused(record(store, "답은 세 줄로", { status, replaces, ...scope }), /`replaces`/);
+        }
+      }
+    }
+    assert.deepEqual(await store.read(), before);
+  });
+  it("a candidate that replaces nothing may be recorded again for another category, and the user may change any scope", async () => {
+    const store = createMemoryStore(newFile());
+    const candidate = await made(record(store, "답은 짧게", { category: "common", status: "pending" }));
+    const now = await made(record(store, "답은 짧게", { replaces: candidate.id }));
+    assert.deepEqual([now.id, now.category], [candidate.id, "dev"]);
+    await made(store.change({ kind: "edit", id: now.id, rev: now.rev, text: now.text, category: "common", project: "p" }));
+  });
+  it("words found for a candidate whose entry the user gave another scope leave that entry alone", async () => {
+    const store = createMemoryStore(newFile());
+    const old = await made(record(store, "답은 짧게"));
+    const candidate = await made(record(store, "답은 길게", { status: "pending", replaces: old.id }));
+    await made(store.change({ kind: "edit", id: old.id, rev: old.rev, text: old.text, category: "common", project: null }));
+    assert.equal((await made(record(store, "답은 길게"))).id, candidate.id);
+    assert.deepEqual(await active(store), ["답은 짧게", "답은 길게"]);
   });
 });
 

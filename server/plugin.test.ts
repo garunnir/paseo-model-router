@@ -336,6 +336,15 @@ describe("remember_instruction", () => {
     assert.deepEqual([plugin.rows[2].id, plugin.rows[2].data.entry.id, plugin.rows[2].data.entry.status], [data.rowId, old.id, "active"]);
     assert.deepEqual(saved().map((entry: any) => entry.text), ["답은 길게"]);
   });
+  it("an instruction for one kind of work does not replace one for all of them; the agent is told to record a new one", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({ category: "common" });
+    const [old] = saved();
+    const result = await plugin.remember({ text: "답은 길게", replaces: old.id });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /\(common, every project\)\. Record a new entry, without `replaces`\. Correct the call, or tell the user\.$/);
+    assert.deepEqual(saved(), [old]);
+  });
   it("one project means the session's repository; outside of any, nothing is recorded for all of them instead", async () => {
     const shop = path.join(home, "Shop");
     mkdirSync(path.join(shop, ".git"), { recursive: true });

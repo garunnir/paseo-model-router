@@ -25,11 +25,11 @@ export function createRememberTool(store: MemoryStore) {
       replaces: z
         .string()
         .optional()
-        .describe("Only when the user changed an earlier instruction: its ID from the standing memory list. An exception for one project or category is a new entry."),
+        .describe("Only when the user changed an earlier instruction: its ID from the standing memory list. Same category and scope as that entry: an exception for one project or category is a new entry."),
       inferred: z.boolean().default(false).describe("true when the user did not say it as a standing instruction and you concluded it: always a candidate."),
     }),
     async execute(input, { agent, paseo }) {
-      const failed = (reason: string) => ({ text: `Not recorded: ${reason} Tell the user.`, isError: true });
+      const failed = (reason: string) => ({ text: `Not recorded: ${reason} Correct the call, or tell the user.`, isError: true });
       let project: string | null = null;
       if (input.scope === "project") {
         project = await projectKey(agent.cwd).catch(() => null);
