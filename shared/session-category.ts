@@ -61,6 +61,23 @@ export function sessionCategory(session: SessionFacts): Category {
   return audience === "root" || audience === "none" ? "orche" : "dev";
 }
 
+interface AgentActivity {
+  status: string;
+  backgroundWork?: { count: number; runningCount?: number };
+}
+
+/**
+ * Work of the agent that a reopening would end. The daemon counts heartbeats in `count` but not in `runningCount`, which it
+ * gives only when the two differ; all that the agent's own process runs is in both.
+ */
+export const hasBackgroundWork = ({ backgroundWork }: Pick<AgentActivity, "backgroundWork">): boolean =>
+  (backgroundWork?.runningCount ?? backgroundWork?.count ?? 0) > 0;
+
+export const isWorking = ({ status }: Pick<AgentActivity, "status">): boolean => status === "running" || status === "initializing";
+
+/** Whether the composer offers another category; the server asks again, with more to go by (`set-category.ts`). */
+export const atRest = (agent: AgentActivity): boolean => !isWorking(agent) && !hasBackgroundWork(agent);
+
 /** The labels an agent created for this pick is to carry. `orche` primary is a new tab for the user; all else reports back. */
 export function delegationLabels(category: Category, role: string): Record<string, string> {
   const origin: Origin = category === "orche" && role === "primary" ? "root" : "delegated";

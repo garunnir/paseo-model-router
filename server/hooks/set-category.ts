@@ -5,7 +5,7 @@ import type { PaseoApi } from "@getpaseo/client";
 import type { output } from "zod";
 import type { setCategoryRpc } from "../../shared/contracts.ts";
 import type { Category } from "../../shared/policy.ts";
-import { CATEGORY_KEY, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
+import { CATEGORY_KEY, hasBackgroundWork, isWorking, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
 
 type Agent = NonNullable<Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>>>["agent"];
 
@@ -13,11 +13,13 @@ type Agent = NonNullable<Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]
 function refusal(agent: Agent | null): string | null {
   if (!agent || agent.archivedAt) return "보관되었거나 없는 대화입니다.";
   if (sessionAudience(agent) === "queue") return "연속 세션이 돌리는 대화라 역할을 바꿀 수 없습니다.";
-  if (agent.status === "running" || agent.status === "initializing" || agent.activeTurn) {
+  if (isWorking(agent) || agent.activeTurn) {
     return "작업 중에는 역할을 바꿀 수 없습니다. 답이 끝난 뒤 다시 골라 주세요.";
   }
   if (agent.pendingPermissions.length > 0) return "권한 요청에 먼저 답한 뒤 역할을 바꿔 주세요.";
-  if ((agent.backgroundWork?.count ?? 0) > 0) return "백그라운드 작업이 끝난 뒤 역할을 바꿔 주세요.";
+  // Not seen here: a subagent the provider itself runs, which a reopening ends too. No field of the record tells of it, and
+  // the daemon's list of them can hold one as running for good.
+  if (hasBackgroundWork(agent)) return "백그라운드 작업이 끝난 뒤 역할을 바꿔 주세요.";
   return null;
 }
 

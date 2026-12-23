@@ -46,6 +46,7 @@ describe("changing a chat's category", () => {
       [{ activeTurn: { turnId: "t" } }, /작업 중/],
       [{ pendingPermissions: [{}] }, /권한 요청/],
       [{ backgroundWork: { count: 1 } }, /백그라운드/],
+      [{ backgroundWork: { count: 2, runningCount: 1, heartbeatCount: 1 } }, /백그라운드/],
     ];
     for (const [state, reason] of cases) {
       const busy = chat([state]);
@@ -54,6 +55,11 @@ describe("changing a chat's category", () => {
       assert.match(result.reason ?? "", reason);
       assert.deepEqual(busy.did, []);
     }
+  });
+  it("a heartbeat does not stand in the way: Paseo keeps it, and it outlives the reopening", async () => {
+    const waiting = chat([{ backgroundWork: { count: 1, runningCount: 0, heartbeatCount: 1 } }]);
+    assert.deepEqual(await waiting.set("art"), { status: "set" });
+    assert.deepEqual(waiting.did, ["art", "reload"]);
   });
   it("a turn that starts meanwhile is not interrupted, and the old choice comes back", async () => {
     const started = chat([{ metadata: { [KEY]: "writing" } }, { status: "running" }]);

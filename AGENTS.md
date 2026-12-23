@@ -7,7 +7,7 @@ Paseo plugin that decides which agent profile gets work. What it does for the us
 Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` apart; both may import `shared/`, never each other.
 
 - `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, what a model has cost (`spend.ts`), every RPC (`contracts.ts`); `staff/` = who an employee is
-- `shared/session-category.ts`: what a session's work is and who it answers to, read from its metadata and labels; nothing else reads those keys
+- `shared/session-category.ts`: what a session's work is and who it answers to, read from its metadata and labels; nothing else reads those keys. Also whether a chat is at rest, for a change of category
 - `prompts/`: the texts sessions are given; `server/session-prompts.ts` says which session gets which
 - `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else

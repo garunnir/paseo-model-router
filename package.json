@@ -12,6 +12,7 @@
     "index.server.ts",
     "index.server.tsx",
     "client/",
+    "prompts/",
     "rules/",
     "server/",
     "shared/"

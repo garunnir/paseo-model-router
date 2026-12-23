@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { delegationLabels, type SessionFacts, sessionAudience, sessionCategory } from "./session-category.ts";
+import { atRest, delegationLabels, type SessionFacts, sessionAudience, sessionCategory } from "./session-category.ts";
 
 const parent = { "paseo.parent-agent-id": "p" };
 const queue = { "sq.run": "20261223-2111" };
@@ -39,6 +39,20 @@ describe("a category somebody said", () => {
     assert.equal(sessionCategory({ labels: category("music"), metadata: { "model-router.category": 3 } }), "orche");
     assert.equal(sessionCategory({ labels: category("art"), metadata: { "model-router.category": null } }), "art");
   });
+});
+
+it("the composer lets the category be changed only at rest: a heartbeat is rest, work a reopening would end is not", () => {
+  const cases: [Parameters<typeof atRest>[0], boolean][] = [
+    // As the daemon says it, and as the app gives it to a screen: there `count` leaves the heartbeats out already.
+    [{ status: "idle", backgroundWork: { count: 1, runningCount: 0 } }, true],
+    [{ status: "idle", backgroundWork: { count: 0 } }, true],
+    [{ status: "closed" }, true],
+    [{ status: "idle", backgroundWork: { count: 2, runningCount: 1 } }, false],
+    [{ status: "idle", backgroundWork: { count: 1 } }, false],
+    [{ status: "running", backgroundWork: { count: 0 } }, false],
+    [{ status: "initializing" }, false],
+  ];
+  for (const [agent, expected] of cases) assert.equal(atRest(agent), expected, JSON.stringify(agent));
 });
 
 it("a pick's labels make the session what the pick was for", () => {
