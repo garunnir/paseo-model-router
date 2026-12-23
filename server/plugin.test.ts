@@ -123,6 +123,7 @@ describe("session open", () => {
     assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model"]);
     assert.equal(request.appendSystemPrompt.length, 3);
     assert.match(request.appendSystemPrompt[2], /칸나 = Claude Opus 5\.6/);
+    assert.match(request.appendSystemPrompt[1], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
   });
   it("a helper gets the tool and the hint; a queue worker and a history open get nothing", async () => {
     const plugin = start({});
@@ -160,6 +161,32 @@ describe("pick_model", () => {
     const unknown = await plugin.pick({ staff: "아무개" });
     assert.equal(unknown.isError, true);
     assert.match(unknown.text, /네온 \(Gemini Neon 4\)/);
+  });
+  // The only advisor for art is of the author's family; the caller is Claude.
+  const art = { entries: ruleLists({ art: [{ profileId: "astra", enabled: true, roles: ["advisor"] }, { profileId: "opus", enabled: true, roles: ["primary"] }] }) };
+  it("a review goes to another family than the model that made the work, named with or without its provider", async () => {
+    const plugin = start({ policy: art });
+    for (const reviewOf of ["codex/gpt-6.3-astra", "gpt-6.3-astra"]) {
+      const result = await plugin.pick({ category: "art", role: "advisor", reviewOf });
+      assert.match(result.text, /^1\. Opus .*outside art\/advisor$/);
+      assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings"]);
+      assert.deepEqual(result.structuredContent.picks.map((p: any) => [p.profileId, p.outsideRole]), [["opus", true]]);
+      assert.deepEqual(result.structuredContent.warnings, []);
+    }
+  });
+  it("a review by a named employee of the author's family is answered with the warning", async () => {
+    const result = await start({ policy: art }).pick({ category: "art", role: "advisor", reviewOf: "codex/gpt-6.3-astra", staff: "Astra" });
+    assert.equal(result.structuredContent.picks[0].profileId, "astra");
+    assert.match(result.text, /Not an independent review: Astra .*restricted to a named employee/);
+  });
+  it("reviewOf with another role, empty, or of no readable family picks nobody and says why", async () => {
+    const plugin = start({});
+    for (const input of [{ role: "primary", reviewOf: "codex/gpt-6.3-astra" }, { role: "advisor", reviewOf: " " }, { role: "advisor", reviewOf: "Astra" }]) {
+      const result = await plugin.pick(input);
+      assert.equal(result.isError, true, JSON.stringify(input));
+      assert.match(result.text, /`reviewOf` goes only with role 'advisor'.*provider\/model/);
+      assert.equal(result.structuredContent, undefined);
+    }
   });
   it("tells the agent to ask the user when the named employee is at the floor", async () => {
     const result = await start({ left: { gemini: 1 } }).pick({ staff: "Neon" });
