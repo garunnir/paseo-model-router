@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
+import { isPreviewOf } from "../preview-of.ts";
 import { PREVIEW_KEY, useProfileRows } from "../profile-queries.ts";
 import { AdvancedSection } from "./advanced-section.tsx";
 import { CategoryTabs } from "./category-tabs.tsx";
@@ -75,7 +76,14 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     }
   };
 
-  const form: PolicyForm = { theme, values: settings.values, saving: settings.saving, preview: preview.data, save };
+  const form: PolicyForm = {
+    theme,
+    values: settings.values,
+    saving: settings.saving,
+    preview: preview.data,
+    previewIsCurrent: isPreviewOf(settings.revision, preview.data),
+    save,
+  };
   return (
     <ScrollView
       scrollEnabled={!dragging}

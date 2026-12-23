@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { Category, ProfileRule } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
-import { currentRules } from "./current-rules.ts";
 import { type DragState, dropIndex, shiftFor } from "./drag-reorder.tsx";
 import type { PolicyForm } from "./policy-form.ts";
 
 /** The profile rows of a category in their order, and the drag that changes it. */
-export function usePriorityOrder(category: Category, { values, preview, save }: PolicyForm, onDragging: (dragging: boolean) => void) {
+export function usePriorityOrder(category: Category, { values, preview, previewIsCurrent, save }: PolicyForm, onDragging: (dragging: boolean) => void) {
   // Order shown until the saved one comes back in a fresh preview (no snap-back after a drop).
   const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
   useEffect(() => setPendingOrder(null), [preview]);
@@ -17,9 +16,11 @@ export function usePriorityOrder(category: Category, { values, preview, save }: 
   const saved = preview?.rows[category] ?? [];
   const rows = pendingOrder ? [...saved].sort((a, b) => rank(a.profile.id) - rank(b.profile.id)) : saved;
 
-  const entries = values.entries[category];
-  const rules = preview ? currentRules(entries, saved) : entries;
-  const saveRules = (next: ProfileRule[]) => save({ entries: { ...values.entries, [category]: next } });
+  // What is edited is the rule of every profile as the server made it of the saved policy, the defaults filled in.
+  // A preview of the policy before has that policy's rules: saving from it would bring them back.
+  const rules = saved.map((row) => row.rule);
+  const saveRules = async (next: ProfileRule[]) =>
+    previewIsCurrent && (await save({ entries: { ...values.entries, [category]: next } }));
   const setRule = (profileId: string, change: (rule: ProfileRule) => ProfileRule) =>
     void saveRules(rules.map((rule) => (rule.profileId === profileId ? change(rule) : rule)));
 

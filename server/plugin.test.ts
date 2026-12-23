@@ -235,6 +235,8 @@ describe("screens", () => {
     assert.deepEqual(preview.rows.dev.map((row: any) => row.verdict), ["ok", "ok", "ok"]);
     assert.deepEqual(preview.rows.art.map((row: any) => row.verdict), ["off", "off", "off"]);
     assert.equal(preview.poolRemaining.claude.weekly, 80);
+    // Which saved policy it was computed from: the screen cannot tell from when it asked.
+    assert.equal(preview.policyRevision, "1");
   });
   it("a send to a profile switched off is refused before the daemon is asked", async () => {
     const plugin = start({ policy: { entries: ruleLists({ dev: [{ profileId: "neon", enabled: false, roles: ["primary"] }] }) } });

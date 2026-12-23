@@ -11,8 +11,10 @@ test("a slow read does not replace what the store said meanwhile", async () => {
   };
   const cache = createSettingsCache(store as any);
   const pending = cache.read();
-  tell({ status: "ready", values: "new" });
-  answer({ status: "ready", values: "old" });
+  tell({ status: "ready", values: "new", revision: "2" });
+  answer({ status: "ready", values: "old", revision: "1" });
   assert.equal(await pending, "new");
   assert.equal(await cache.read(), "new");
+  // The values and the revision of one saved document, never of two.
+  assert.deepEqual(await cache.readSaved(), { values: "new", revision: "2" });
 });

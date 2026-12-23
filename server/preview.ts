@@ -14,8 +14,9 @@ export async function previewRoute(
   paseo: PaseoApi,
   refresh: boolean,
 ): Promise<PreviewSnapshot> {
-  const settings = await policy.read();
-  if (!settings) throw new Error("라우터 설정을 읽지 못했습니다.");
+  const saved = await policy.readSaved();
+  if (!saved) throw new Error("라우터 설정을 읽지 못했습니다.");
+  const settings = saved.values;
   const state = await fetchDaemonState(paseo, refresh);
   const nowMs = Date.now();
   const common = {
@@ -34,6 +35,7 @@ export async function previewRoute(
 
   return {
     fetchedAt: new Date(nowMs).toISOString(),
+    policyRevision: saved.revision,
     knownProviders: state.knownProviders,
     disabledProviders: Array.from(state.disabledProviders).sort(),
     rows: Object.fromEntries(CATEGORIES.map((category) => [category, rows[category].map(toShow)])) as PreviewSnapshot["rows"],

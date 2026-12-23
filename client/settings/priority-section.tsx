@@ -19,7 +19,7 @@ export function PrioritySection({ category, onDragging, ...form }: PolicyForm & 
   category: Category;
   onDragging(dragging: boolean): void;
 }) {
-  const { theme, saving, preview } = form;
+  const { theme, saving, preview, previewIsCurrent } = form;
   const order = usePriorityOrder(category, form, onDragging);
   return (
     <SettingsSection title={`${CATEGORY_LABEL[category]} 우선순위`}>
@@ -36,7 +36,7 @@ export function PrioritySection({ category, onDragging, ...form }: PolicyForm & 
           />
         ) : null}
         {order.rows.map((row, index) => (
-          <ProfileRow key={row.profile.id} row={row} index={index} order={order} saving={saving} theme={theme} />
+          <ProfileRow key={row.profile.id} row={row} index={index} order={order} locked={saving || !previewIsCurrent} theme={theme} />
         ))}
       </SettingsCard>
     </SettingsSection>

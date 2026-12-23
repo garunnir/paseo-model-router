@@ -11,6 +11,7 @@ import {
   staffRecordRpc,
 } from "../shared/contracts.ts";
 import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
+import { previewOf } from "./preview-of.ts";
 import { limitModelRows } from "./web/model-rows.ts";
 
 export const PREVIEW_KEY = ["model-router", "preview"];
@@ -30,17 +31,18 @@ function useProfileChanges() {
 }
 
 /**
- * Profiles in priority order with their remaining quota. An answer belongs to the policy it was asked under: after a
- * save or a reset, here or on another client, it is asked again, and a late answer for the policy before stays apart.
- * Until the new one is there the one before is shown.
+ * Profiles in priority order with their remaining quota, asked once per saved policy: after a save or a reset, here or
+ * on another client, it is asked again. Only an answer computed from that policy is kept as its preview. Until it is
+ * there the one of the policy before is shown: `isPreviewOf` tells them apart.
  */
 export function useProfileRows(staleTime = 60_000) {
   useProfileChanges();
   const fetchPreview = useRpc(previewRouteRpc);
   const policy = useSettings(routerSettings);
+  const revision = "revision" in policy ? policy.revision : null;
   return useQuery({
-    queryKey: [...PREVIEW_KEY, "revision" in policy ? policy.revision : null],
-    queryFn: () => fetchPreview({ refresh: false }),
+    queryKey: [...PREVIEW_KEY, revision],
+    queryFn: async () => previewOf(revision, await fetchPreview({ refresh: false })),
     enabled: policy.status !== "loading",
     staleTime,
     placeholderData: (before) => before,
