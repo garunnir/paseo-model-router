@@ -69,7 +69,9 @@ describe("moving a chat", () => {
       assert.deepEqual([sends, chat.notes], [0, []]);
     }
   });
-  it("goes by the policy as saved when it sends, not as it was when the turn ended", async () => {
+  it("goes by the policy as saved when it sends, not as it was when the turn ended", async (t) => {
+    // The hook logs what it throws: a move that failed would look like one that was not made.
+    const error = t.mock.method(console, "error", () => {});
     const off = [{ profileId: "neon", enabled: false, roles: ["primary" as const] }];
     const neonOff = { entries: ruleLists({ dev: off, orche: off }) };
     // Saved while the usage is read: a profile switched off is not moved to, and with the moving switched off nothing is said.
@@ -87,6 +89,7 @@ describe("moving a chat", () => {
     chat.during.chatState = () => void ((asked += 1) === 2 && chat.saves(neonOff));
     await chat.turnEnds();
     assert.deepEqual([asked, sends, chat.notes], [2, 0, []]);
+    assert.deepEqual(error.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("move failed")), []);
   });
   it("a refused move is not reported as done", async (t) => {
     const error = t.mock.method(console, "error", () => {});

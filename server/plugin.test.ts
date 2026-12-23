@@ -28,6 +28,8 @@ interface World {
   staff?: Record<string, { nickname: string }>;
   left?: { claude?: number; gemini?: number; codex?: number };
   agent?: Record<string, unknown>;
+  /** Paseo does not answer for its config. */
+  daemon?: "down";
 }
 
 let stop: (() => unknown) | undefined;
@@ -51,7 +53,12 @@ function start(world: World) {
   const told: Record<string, ((state: unknown) => void)[]> = {};
   let whileUsageIsRead: (() => void) | undefined;
   const paseo = {
-    config: { get: async () => ({ config: { agentProfiles: PROFILES, providers: {} } }) },
+    config: {
+      get: async () => {
+        if (world.daemon === "down") throw new Error("the daemon does not answer");
+        return { config: { agentProfiles: PROFILES, providers: {} } };
+      },
+    },
     providers: {
       listAvailable: async () => ({ providers: [] }),
       listUsage: async () => {
@@ -159,9 +166,10 @@ describe("pick_model", () => {
     assert.equal(result.isError, true);
     assert.match(result.text, /not available: .*quota.*Ask the user/);
   });
-  it("picks nobody while the policy cannot be read", async () => {
-    const result = await start({ policy: "unreadable" }).pick({});
+  it("picks nobody while the policy cannot be read, and says so whatever the daemon answers", async () => {
+    const result = await start({ policy: "unreadable", daemon: "down" }).pick({});
     assert.equal(result.isError, true);
+    assert.match(result.text, /could not read its policy/);
     assert.equal(result.structuredContent, undefined);
   });
 });
@@ -300,8 +308,8 @@ describe("while the policy cannot be read, nothing acts on the defaults", () => 
   it("the screens get an error instead of profiles that look switched on", async () => {
     await assert.rejects(start({ policy: "unreadable" }).call("router.preview", {}), /읽지 못했습니다/);
   });
-  it("a send to an employee is refused", async () => {
-    const send = start({ policy: "unreadable" }).call("staff.send", { agentId: "a", profileId: "opus", text: "x", messageId: "m" });
+  it("a send to an employee is refused, for that reason whatever the daemon answers", async () => {
+    const send = start({ policy: "unreadable", daemon: "down" }).call("staff.send", { agentId: "a", profileId: "opus", text: "x", messageId: "m" });
     await assert.rejects(send, /읽지 못해/);
   });
   it("an agent is created as asked, Codex too, and the log says it was not checked", async () => {
