@@ -1,7 +1,7 @@
 import { type PluginSurfaceProps, useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Loading, ScrollView, SettingsAction, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
@@ -21,8 +21,6 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   const fetchPreview = useRpc(previewRouteRpc);
   const queryClient = useQueryClient();
   const toast = useToast();
-  /** Saves and resets so far: a preview asked for before one of them shows the policy as it was. */
-  const policyEdits = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [category, setCategory] = useState<Category>("dev");
@@ -53,24 +51,22 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
 
   const save = async (patch: Partial<RouterSettings>): Promise<boolean> => {
     const ok = await settings.save({ ...settings.values, ...patch }, settings.revision);
-    policyEdits.current += 1;
     if (ok) await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
     else toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
     return ok;
   };
   const reset = async () => {
-    policyEdits.current += 1;
     if (!(await settings.reset())) return;
     await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
     toast.show("Model Router 설정을 초기화했습니다.", { variant: "info" });
   };
   const refreshUsage = async () => {
-    const before = policyEdits.current;
     setRefreshing(true);
     try {
-      const fresh = await fetchPreview({ refresh: true });
-      if (policyEdits.current === before) queryClient.setQueryData(PREVIEW_KEY, fresh);
-      else await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
+      // Its answer is not shown: the policy may have been saved since it was asked for. The daemon keeps the usage it
+      // fetched, so the preview's own read, the only one that fills it, gets that and the policy as it is by then.
+      await fetchPreview({ refresh: true });
+      await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
       toast.show("실시간 사용량을 새로고침했습니다.", { variant: "success" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "사용량 새로고침 실패");

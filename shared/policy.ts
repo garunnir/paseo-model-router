@@ -1,4 +1,5 @@
 // The router's settings document: what the user decides on the settings screen.
+// Every object in it is strict: with a misspelt key dropped and its default taken, a profile the user switched off would work.
 
 import { z } from "zod";
 
@@ -25,7 +26,7 @@ export type UnknownUsagePolicy = z.infer<typeof UnknownUsagePolicySchema>;
 export const MidSessionSwitchSchema = z.enum(["off", "handover"]);
 export type MidSessionSwitch = z.infer<typeof MidSessionSwitchSchema>;
 
-export const ProfileRuleSchema = z.object({
+export const ProfileRuleSchema = z.strictObject({
   profileId: z.string().min(1),
   enabled: z.boolean(),
   /** Empty = the profile's default roles. */
@@ -45,20 +46,20 @@ export const ruleLists = (lists: Partial<RuleLists>): RuleLists => ({ dev: [], a
 
 const PctSchema = z.number().min(0).max(99);
 
-export const QuotaThresholdsSchema = z.object({
+export const QuotaThresholdsSchema = z.strictObject({
   fiveHour: PctSchema.default(3),
   weekly: PctSchema.default(3),
 });
 export type QuotaThresholds = z.infer<typeof QuotaThresholdsSchema>;
 
 /** Per-pool override; a missing kind inherits the global default. */
-export const PoolThresholdOverrideSchema = z.object({
+export const PoolThresholdOverrideSchema = z.strictObject({
   fiveHour: PctSchema.optional(),
   weekly: PctSchema.optional(),
 });
 export type PoolThresholdOverride = z.infer<typeof PoolThresholdOverrideSchema>;
 
-export const RouterSettingsSchema = z.object({
+export const RouterSettingsSchema = z.strictObject({
   entries: RuleListsSchema.default(ruleLists({})),
   quotaThresholds: QuotaThresholdsSchema.default({ fiveHour: 3, weekly: 3 }),
   quotaThresholdsByPool: z.record(z.string().min(1), PoolThresholdOverrideSchema).default({}),
