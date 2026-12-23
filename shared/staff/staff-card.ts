@@ -41,6 +41,12 @@ export function staffCard(roster: Roster, key: string): StaffCard {
   };
 }
 
+/** Whether the name `key` goes by is also what another employee goes by: the nickname, or the model's name without one. */
+export function nameTaken(roster: Roster, models: readonly (string | null)[], key: string): boolean {
+  const name = staffCard(roster, key).name.toLowerCase();
+  return staffKeys(roster, models).some((other) => other !== key && staffCard(roster, other).name.toLowerCase() === name);
+}
+
 /** Every employee: the agent profiles' models in their order, then those the user described that no profile runs any more. */
 export function staffKeys(roster: Roster, models: readonly (string | null)[]): string[] {
   const keys = models.map(staffKey).filter((key): key is string => key !== null);

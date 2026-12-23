@@ -3,7 +3,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useRef } from "react";
 import type { rosterSettings } from "../../shared/contracts.ts";
 import { type StaffMember, StaffMemberSchema } from "../../shared/staff/roster.ts";
-import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
+import { nameTaken, staffCard } from "../../shared/staff/staff-card.ts";
 
 /**
  * Saves changes to one employee at a time; `models` are those of the agent profiles, for the names already taken.
@@ -27,24 +27,21 @@ export function useRosterEdits(
       const current = latest.current;
       if (current.status === "ready") {
         const { staff } = current.values;
-        const nickname = patch.nickname?.trim().toLowerCase();
-        const profileModels = known.current;
-        if (nickname && !profileModels) {
-          toast.error("직원 목록을 불러오지 못해 지금은 이름을 바꿀 수 없습니다.");
-          return false;
-        }
-        const taken =
-          nickname &&
-          staffKeys(current.values, profileModels ?? [])
-            .filter((other) => other !== key)
-            .map((other) => staffCard(current.values, other))
-            .some((card) => [card.nickname, card.name].some((name) => name.toLowerCase() === nickname));
-        if (taken) {
-          toast.error(`'${patch.nickname?.trim()}'은(는) 다른 직원이 쓰는 이름입니다.`);
-          return false;
-        }
         const member = StaffMemberSchema.parse({ ...staff[key], ...patch });
-        if (await current.save({ staff: { ...staff, [key]: member } }, current.revision)) return true;
+        const after = { ...current.values, staff: { ...staff, [key]: member } };
+        // Giving a nickname and taking one away both change what the employee goes by.
+        if ("nickname" in patch) {
+          const profileModels = known.current;
+          if (!profileModels) {
+            toast.error("직원 목록을 불러오지 못해 지금은 이름을 바꿀 수 없습니다.");
+            return false;
+          }
+          if (nameTaken(after, profileModels, key)) {
+            toast.error(`'${staffCard(after, key).name}'은(는) 다른 직원이 쓰는 이름입니다.`);
+            return false;
+          }
+        }
+        if (await current.save(after, current.revision)) return true;
       }
       await current.reload();
       // Let the reloaded document render into `latest`.

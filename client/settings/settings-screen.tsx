@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
-import { readAgain } from "../preview-rows.ts";
+import { refreshUsage as refreshPreviewUsage } from "../preview-rows.ts";
 import { useProfileRows } from "../profile-queries.ts";
 import { AdvancedSection } from "./advanced-section.tsx";
 import { CategoryTabs } from "./category-tabs.tsx";
@@ -51,7 +51,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   }
 
   const save = async (patch: Partial<RouterSettings>): Promise<boolean> => {
-    // The preview follows by itself: it is asked per saved policy (useProfileRows).
+    // The preview follows by itself: it is asked again for the policy saved (useProfileRows).
     const ok = await settings.save({ ...settings.values, ...patch }, settings.revision);
     if (!ok) toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
     return ok;
@@ -62,10 +62,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   const refreshUsage = async () => {
     setRefreshing(true);
     try {
-      // Its answer is not shown. The daemon keeps the usage it fetched, so the preview's own read, the only one that
-      // fills it, gets that; a failure of that read is a failure of the refresh.
-      await fetchPreview({ refresh: true });
-      await readAgain(queryClient);
+      await refreshPreviewUsage(queryClient, () => fetchPreview({ refresh: true }));
       toast.show("실시간 사용량을 새로고침했습니다.", { variant: "success" });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "사용량 새로고침 실패");
