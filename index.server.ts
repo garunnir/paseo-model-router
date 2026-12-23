@@ -21,7 +21,7 @@ import { createSettingsCache } from "./server/paseo/settings-cache.ts";
 import { sendWithProfile } from "./server/paseo/switch-provider.ts";
 import { startPickerSync } from "./server/picker/picker-sync.ts";
 import { previewRoute } from "./server/preview.ts";
-import { evaluateProfiles } from "./server/routing/profile-rows.ts";
+import { evaluateAllCategories, rowsForAnyWork } from "./server/routing/profile-rows.ts";
 import { readMonths } from "./server/staff/month-record.ts";
 
 export default function contribute(server: PluginServerContext) {
@@ -34,7 +34,7 @@ export default function contribute(server: PluginServerContext) {
     const settings = await policy.read();
     if (!settings) throw new Error("라우터 설정을 읽지 못해 보내지 않았습니다.");
     const { profiles, disabledProviders, usage } = await fetchDaemonState(paseo);
-    const row = evaluateProfiles(profiles, disabledProviders, usage, settings).find((r) => r.profile.id === profileId);
+    const row = rowsForAnyWork(evaluateAllCategories(profiles, disabledProviders, usage, settings)).find((r) => r.profile.id === profileId);
     if (!row || !isUsable(row)) throw new Error("이 프로필은 지금 쓸 수 없습니다.");
     return sendWithProfile({ agentId, profile: row.profile, text, messageId });
   });

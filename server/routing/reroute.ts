@@ -31,12 +31,13 @@ export type ReroutePlan =
   | { kind: "no-target"; violation: QuotaThresholdViolation }
   | { kind: "move"; target: RoutePick; violation: QuotaThresholdViolation };
 
-/** Nobody says what an agent is created for: development when its model does that, else the category it has roles in. */
+/** Nobody says what an agent is created for: development when its model does that, else the category it is switched on in. */
 function categoryOf({ profiles, settings, provider, model }: PlanRerouteInput): Category {
-  const same = resolveEffectiveRules(profiles, settings).filter(
-    ({ profile }) => profile.provider.toLowerCase() === provider.toLowerCase() && profile.model === (model ?? null),
-  );
-  return CATEGORIES.find((category) => same.some(({ rule }) => rule.roles[category].length > 0)) ?? "dev";
+  const isSame = (profile: RouterProfile) =>
+    profile.provider.toLowerCase() === provider.toLowerCase() && profile.model === (model ?? null);
+  const serves = (category: Category) =>
+    resolveEffectiveRules(category, profiles, settings).some(({ profile, rule }) => rule.enabled && isSame(profile));
+  return CATEGORIES.find(serves) ?? "dev";
 }
 
 /** Pure reroute decision shared by `agent.create.before` auto-fallback and `agent.turn.after` handover. */

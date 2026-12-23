@@ -1,14 +1,15 @@
-// The agent profiles in priority order, each with its rule and its quota.
+// The agent profiles in the priority order of a category, each with its rule there and its quota.
 
-import { inferDefaultEnabled, inferDefaultRoles } from "../../shared/default-rules.ts";
-import { hasRoles, type ProfileRule, type RouterSettings } from "../../shared/policy.ts";
+import { defaultRule } from "../../shared/default-rules.ts";
+import { CATEGORIES, type Category, type ProfileRule, type RouterSettings } from "../../shared/policy.ts";
 import type { EffectiveProfileRow, RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
-import type { Verdict } from "../../shared/verdict.ts";
+import { isUsable, type Verdict } from "../../shared/verdict.ts";
 import { matchQuotaWindows, type QuotaEvaluation } from "../usage/remaining.ts";
 import { evaluateQuotaThreshold, resolveQuotaThresholds } from "./quota-floors.ts";
 
 export function resolveEffectiveRules(
+  category: Category,
   profiles: readonly RouterProfile[],
   settings: RouterSettings,
 ): Array<{ profile: RouterProfile; rule: ProfileRule }> {
@@ -16,7 +17,7 @@ export function resolveEffectiveRules(
   const seen = new Set<string>();
   const ordered: Array<{ profile: RouterProfile; rule: ProfileRule }> = [];
 
-  for (const entry of settings.entries) {
+  for (const entry of settings.entries[category]) {
     const profile = byId.get(entry.profileId);
     if (!profile || seen.has(profile.id)) continue;
     seen.add(profile.id);
@@ -25,7 +26,7 @@ export function resolveEffectiveRules(
       rule: {
         profileId: profile.id,
         enabled: entry.enabled,
-        roles: hasRoles(entry.roles) ? entry.roles : inferDefaultRoles(profile),
+        roles: entry.roles.length > 0 ? entry.roles : defaultRule(profile, category, settings.blockedProviders).roles,
       },
     });
   }
@@ -33,14 +34,7 @@ export function resolveEffectiveRules(
   for (const profile of profiles) {
     if (seen.has(profile.id)) continue;
     seen.add(profile.id);
-    ordered.push({
-      profile,
-      rule: {
-        profileId: profile.id,
-        enabled: inferDefaultEnabled(profile, settings.blockedProviders),
-        roles: inferDefaultRoles(profile),
-      },
-    });
+    ordered.push({ profile, rule: defaultRule(profile, category, settings.blockedProviders) });
   }
 
   return ordered;
@@ -52,8 +46,9 @@ export interface EvaluatedProfile extends EffectiveProfileRow {
   floorReason: string | null;
 }
 
-/** Every profile once, in priority order, with the one verdict that the router and the screens go by. */
+/** Every profile once, in the category's order, with the one verdict there that the router and the screens go by. */
 export function evaluateProfiles(
+  category: Category,
   profiles: readonly RouterProfile[],
   disabledProviders: ReadonlySet<string>,
   usage: readonly NormalizedUsageProvider[],
@@ -61,7 +56,7 @@ export function evaluateProfiles(
   nowMs?: number,
 ): EvaluatedProfile[] {
   const blocked = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
-  return resolveEffectiveRules(profiles, settings).map(({ profile, rule }) => {
+  return resolveEffectiveRules(category, profiles, settings).map(({ profile, rule }) => {
     const provider = profile.provider.toLowerCase();
     const quota = matchQuotaWindows(provider, profile.model, usage, nowMs);
     const violation = evaluateQuotaThreshold(quota, provider, profile.model, settings);
@@ -84,3 +79,16 @@ export function evaluateProfiles(
     };
   });
 }
+
+export type RowsByCategory = Record<Category, EvaluatedProfile[]>;
+
+export const evaluateAllCategories = (...args: DropFirst<Parameters<typeof evaluateProfiles>>): RowsByCategory =>
+  Object.fromEntries(CATEGORIES.map((category) => [category, evaluateProfiles(category, ...args)])) as RowsByCategory;
+type DropFirst<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
+
+/** Each profile once, in development order, for work the user hands out in person: a switch that is on anywhere counts. */
+export const rowsForAnyWork = (rows: RowsByCategory): EvaluatedProfile[] =>
+  rows.dev.map((dev) => {
+    const own = CATEGORIES.flatMap((category) => rows[category].filter((row) => row.profile.id === dev.profile.id));
+    return own.find(isUsable) ?? dev;
+  });

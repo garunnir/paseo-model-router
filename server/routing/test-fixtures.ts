@@ -1,3 +1,4 @@
+import { CATEGORIES, type Category, type ProfileRole, type RuleLists } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { normalizeUsageReports } from "../usage/normalize.ts";
 
@@ -100,3 +101,13 @@ export function makeCliUsage(opts: {
 }
 
 export const NOW = Date.parse("2026-12-11T03:10:00.000Z");
+
+export type RolesByCategory = Partial<Record<Category, ProfileRole[]>>;
+/** The same order in every category; a profile is on where it is given roles. */
+export const listsOf = (roles: Record<string, RolesByCategory>): RuleLists =>
+  Object.fromEntries(
+    CATEGORIES.map((category) => [
+      category,
+      Object.entries(roles).map(([profileId, own]) => ({ profileId, enabled: !!own[category], roles: own[category] ?? ["primary"] })),
+    ]),
+  ) as RuleLists;

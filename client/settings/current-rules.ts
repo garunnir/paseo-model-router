@@ -1,8 +1,8 @@
-import { hasRoles, type ProfileRule } from "../../shared/policy.ts";
+import type { ProfileRule } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 
 /**
- * The rule of every profile as saved now, in priority order. The preview comes back later than a save, so its rules only
+ * The rule of every profile in one category as saved now, in priority order. The preview comes back later than a save, so its rules only
  * fill in for profiles without one of their own; editing them instead would undo the save before.
  */
 export function currentRules(entries: readonly ProfileRule[], rows: readonly EffectiveProfileRow[]): ProfileRule[] {
@@ -10,7 +10,7 @@ export function currentRules(entries: readonly ProfileRule[], rows: readonly Eff
   const saved = entries.flatMap((entry) => {
     const rule = shown.get(entry.profileId);
     if (!rule) return [];
-    return [hasRoles(entry.roles) ? entry : { ...entry, roles: rule.roles }];
+    return [entry.roles.length > 0 ? entry : { ...entry, roles: rule.roles }];
   });
   const known = new Set(saved.map((rule) => rule.profileId));
   return [...saved, ...rows.map((row) => row.rule).filter((rule) => !known.has(rule.profileId))];

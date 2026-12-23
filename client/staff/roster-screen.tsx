@@ -4,9 +4,12 @@ import { type PluginScreenProps, useAgents, useSettings } from "@getpaseo/plugin
 import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { rosterSettings } from "../../shared/contracts.ts";
+import { CATEGORIES } from "../../shared/policy.ts";
+import type { PreviewSnapshot } from "../../shared/route.ts";
 import { monthLabel, winnerOf } from "../../shared/staff/award.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
+import { rolesText } from "../labels.ts";
 import { useMonthRecords, useProfileRows } from "../profile-queries.ts";
 import { canPickPicture } from "../web/portrait-file.ts";
 import { StaffCardView } from "./roster-card.tsx";
@@ -14,6 +17,9 @@ import { useRosterEdits } from "./use-roster-edits.ts";
 
 /** The running month, and the one before it until the 8th closes it. */
 const SHOWN_MONTHS = 2;
+
+const rowsOf = (rows: PreviewSnapshot["rows"], key: string) =>
+  Object.fromEntries(CATEGORIES.map((c) => [c, rows[c].filter((row) => staffKey(row.profile.model) === key)])) as PreviewSnapshot["rows"];
 
 export function RosterScreen({ theme, layout, host, navigation }: PluginScreenProps) {
   const settings = useSettings(rosterSettings);
@@ -97,6 +103,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
             months={months.slice(-SHOWN_MONTHS)}
             award={latestAward?.key === card.key ? latestAward.month : null}
             rows={rows.filter((row) => staffKey(row.profile.model) === card.key)}
+            roles={preview.data ? rolesText(rowsOf(preview.data.rows, card.key)) : ""}
             work={working.find((group) => group.key === card.key)?.items ?? []}
             onUpdate={(patch) => update(card.key, patch)}
             onOpenAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : null}

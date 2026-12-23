@@ -25,7 +25,7 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 
 - `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder
 - `rules/<model id>.md` and `server/interactive-prompt.ts`: named in the standing Paseo prompt
-- the shape of `policy.json` (`entries[].roles`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
+- the shape of `policy.json` (`entries.dev[]`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - tool `pick_model` and its input; settings ids `policy`, `roster`; RPC names; metadata keys `model-router.*`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
 
 ## Working here

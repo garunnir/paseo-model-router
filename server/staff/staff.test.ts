@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { profileFor } from "../../shared/verdict.ts";
-import { DEFAULT_ROUTER_SETTINGS, roleTable } from "../../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { applyThroughComposer } from "../../shared/staff/apply-profile.ts";
 import { findStaff, staffKeyOfLabel } from "../../shared/staff/find-staff.ts";
@@ -9,7 +9,8 @@ import { RosterSchema } from "../../shared/staff/roster.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
-import { evaluateProfiles } from "../routing/profile-rows.ts";
+import { evaluateAllCategories, rowsForAnyWork } from "../routing/profile-rows.ts";
+import { listsOf } from "../routing/test-fixtures.ts";
 import { selectStaff } from "./select-staff.ts";
 import { staffPrompt } from "./staff-prompt.ts";
 
@@ -28,14 +29,10 @@ const settings = {
   ...DEFAULT_ROUTER_SETTINGS,
   unknownUsagePolicy: "allow" as const,
   blockedProviders: ["opencode"],
-  entries: [
-    { profileId: "agy_opus", enabled: true, roles: roleTable({ dev: ["primary"] }) },
-    { profileId: "opus55", enabled: true, roles: roleTable({ dev: ["primary"] }) },
-    { profileId: "opus", enabled: true, roles: roleTable({ dev: ["primary"] }) },
-    { profileId: "sonnet", enabled: true, roles: roleTable({ dev: ["light"] }) },
-    { profileId: "fable", enabled: false, roles: roleTable({ dev: ["advisor"] }) },
-    { profileId: "oc_fable", enabled: true, roles: roleTable({ dev: ["primary"] }) },
-  ],
+  entries: listsOf({
+    agy_opus: { dev: ["primary"] }, opus55: { dev: ["primary"] }, opus: { dev: ["primary"] }, sonnet: { dev: ["light"] },
+    fable: {}, oc_fable: { dev: ["primary"] },
+  }),
 };
 const roster = RosterSchema.parse({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
 const cards = staffKeys(roster, PROFILES.map((p) => p.model)).map((key) => staffCard(roster, key));
@@ -83,7 +80,7 @@ describe("staff", () => {
     assert.deepEqual(picksOf("claude-fable-5-2", "primary"), []);
   });
   it("naming wins over the category, except for an employee who only has the user's chat", () => {
-    const chatOnly = { ...settings, entries: settings.entries.map((e) => (e.profileId === "opus" ? { ...e, roles: roleTable({ orche: ["primary"] }) } : e)) };
+    const chatOnly = { ...settings, entries: listsOf({ opus: { orche: ["primary"] } }) };
     const decision = selectStaff({ profiles: PROFILES, settings: chatOnly, usage: [], role: "primary" }, "claude-opus-5-6");
     assert.deepEqual(decision.picks, []);
     assert.match(decision.skipped[0].reason, /not for dev work \(only orche\)/);
@@ -109,12 +106,16 @@ describe("staff", () => {
       providerId: provider, status: "available", fetchedAt: new Date().toISOString(),
       windows: ["weekly", "3p-weekly"].map((id) => ({ id, label: id, remainingPct: left, usedPct: 100 - left, resetsAt: null })),
     });
-    const pick = (key: string, stayOn: string | null, agy: number, claude = 50, off: string[] = []) =>
+    const pick = (key: string, stayOn: string | null, agy: number, claude = 50, off: string[] = [], inArt: string[] = []) =>
       profileFor(
-        evaluateProfiles(PROFILES, new Set(), [usage("claude", claude), usage("antigravity", agy)], {
+        rowsForAnyWork(evaluateAllCategories(PROFILES, new Set(), [usage("claude", claude), usage("antigravity", agy)], {
           ...settings,
-          entries: settings.entries.map((entry) => (off.includes(entry.profileId) ? { ...entry, enabled: false } : entry)),
-        })
+          entries: {
+            ...settings.entries,
+            dev: settings.entries.dev.map((entry) => (off.includes(entry.profileId) ? { ...entry, enabled: false } : entry)),
+            art: settings.entries.art.map((entry) => ({ ...entry, enabled: inArt.includes(entry.profileId) })),
+          },
+        }))
           .filter((row) => staffKey(row.profile.model) === key),
         stayOn,
       )?.profile.id;
@@ -124,6 +125,8 @@ describe("staff", () => {
     assert.equal(pick("claude-opus-5-5", "antigravity", 50, 50, ["agy_opus"]), "opus55");
     assert.equal(pick("claude-opus-5-5", null, 50, 1, ["agy_opus"]), "opus55");
     assert.equal(pick("claude-fable-5-2", null, 50), undefined);
+    // On in one category is enough.
+    assert.equal(pick("claude-fable-5-2", null, 50, 50, [], ["fable"]), "fable");
   });
   it("applies a whole profile; a composer already on the provider is not asked to change it", async () => {
     const calls: string[] = [];

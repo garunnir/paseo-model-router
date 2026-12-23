@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it, mock } from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, roleTable, type RouterSettings } from "../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
 process.env.PASEO_HOME = home;
@@ -127,7 +127,7 @@ describe("pick_model", () => {
   it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {
     const result = await start({}).pick({ category: "art" });
     assert.equal(result.isError, true);
-    assert.match(result.text, /No agent profile has a role in 'art'.*Settings/);
+    assert.match(result.text, /No agent profile is switched on for 'art'.*Settings/);
   });
   it("keeps to a named employee, and says who there is when the name is unknown", async () => {
     const plugin = start({ staff: { "gemini-neon-4": { nickname: "네온" } } });
@@ -232,15 +232,17 @@ describe("screens", () => {
     assert.deepEqual(preview.effectiveRows.map((row: any) => row.profile.id), ["opus", "neon", "astra"]);
     assert.deepEqual(Object.keys(preview.decisions), ["dev", "art", "writing", "orche"]);
     assert.deepEqual(Object.keys(preview.decisions.art), ["primary", "light", "advisor"]);
+    assert.deepEqual(preview.rows.dev.map((row: any) => row.verdict), ["ok", "ok", "ok"]);
+    assert.deepEqual(preview.rows.art.map((row: any) => row.verdict), ["off", "off", "off"]);
     assert.equal(preview.poolRemaining.claude.weekly, 80);
   });
   it("a send to a profile switched off is refused before the daemon is asked", async () => {
-    const plugin = start({ policy: { entries: [{ profileId: "neon", enabled: false, roles: roleTable({ dev: ["primary"] }) }] } });
+    const plugin = start({ policy: { entries: ruleLists({ dev: [{ profileId: "neon", enabled: false, roles: ["primary"] }] }) } });
     await assert.rejects(plugin.call("staff.send", { agentId: "a", profileId: "neon", text: "x", messageId: "m" }), /쓸 수 없습니다/);
   });
   it("one verdict per profile, whatever else is true of it", async () => {
     const plugin = start({
-      policy: { blockedProviders: ["codex"], entries: [{ profileId: "astra", enabled: false, roles: roleTable({ dev: ["primary"] }) }, { profileId: "neon", enabled: false, roles: roleTable({ dev: ["primary"] }) }] },
+      policy: { blockedProviders: ["codex"], entries: ruleLists({ dev: [{ profileId: "astra", enabled: false, roles: ["primary"] }, { profileId: "neon", enabled: false, roles: ["primary"] }] }) },
       left: { claude: 1, gemini: 1, codex: 1 },
     });
     const { effectiveRows, decisions } = await plugin.call("router.preview", {});

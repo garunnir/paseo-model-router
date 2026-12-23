@@ -2,10 +2,10 @@
 
 import type { PaseoApi } from "@getpaseo/client";
 import { CATEGORIES, type Category, type ProfileRole, ProfileRoleSchema, type RouterSettings } from "../shared/policy.ts";
-import { type PreviewSnapshot, type RouteAnswer, toAnswer } from "../shared/route.ts";
+import { type EffectiveProfileRow, type PreviewSnapshot, type RouteAnswer, toAnswer } from "../shared/route.ts";
 import { fetchDaemonState } from "./paseo/daemon-state.ts";
 import type { SettingsCache } from "./paseo/settings-cache.ts";
-import { evaluateProfiles } from "./routing/profile-rows.ts";
+import { evaluateAllCategories, type EvaluatedProfile, rowsForAnyWork } from "./routing/profile-rows.ts";
 import { computePoolRemaining } from "./routing/quota-floors.ts";
 import { selectModels } from "./routing/select-models.ts";
 
@@ -29,13 +29,15 @@ export async function previewRoute(
   const byRole = (category: Category) =>
     Object.fromEntries(ProfileRoleSchema.options.map((role) => [role, answer(category, role)])) as Record<ProfileRole, RouteAnswer>;
 
+  const rows = evaluateAllCategories(state.profiles, state.disabledProviders, state.usage, settings, nowMs);
+  const toShow = ({ quota: _quota, floorReason: _reason, ...row }: EvaluatedProfile): EffectiveProfileRow => row;
+
   return {
     fetchedAt: new Date(nowMs).toISOString(),
     knownProviders: state.knownProviders,
     disabledProviders: Array.from(state.disabledProviders).sort(),
-    effectiveRows: evaluateProfiles(state.profiles, state.disabledProviders, state.usage, settings, nowMs).map(
-      ({ quota: _quota, floorReason: _reason, ...row }) => row,
-    ),
+    rows: Object.fromEntries(CATEGORIES.map((category) => [category, rows[category].map(toShow)])) as PreviewSnapshot["rows"],
+    effectiveRows: rowsForAnyWork(rows).map(toShow),
     poolRemaining: computePoolRemaining(state.knownProviders, state.usage, settings, nowMs),
     decisions: Object.fromEntries(CATEGORIES.map((category) => [category, byRole(category)])) as PreviewSnapshot["decisions"],
   };

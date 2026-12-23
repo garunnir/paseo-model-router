@@ -1,11 +1,14 @@
-// The rule a profile gets until the user has set one.
+// The rule a profile gets in a category until the user has set one.
 
-import { type ProfileRole, type RoleTable, roleTable } from "./policy.ts";
+import type { Category, ProfileRole, ProfileRule } from "./policy.ts";
 import type { RouterProfile } from "./route.ts";
 
-/** Development only: which models are good at the rest is the user's to say. */
-export const inferDefaultRoles = (profile: Pick<RouterProfile, "provider" | "model" | "name">): RoleTable =>
-  roleTable({ dev: inferDevRoles(profile) });
+/** On in development only: which models are good at the rest is the user's to say. */
+export const defaultRule = (profile: RouterProfile, category: Category, blockedProviders: readonly string[]): ProfileRule => ({
+  profileId: profile.id,
+  enabled: category === "dev" && inferDefaultEnabled(profile, blockedProviders),
+  roles: category === "dev" ? inferDevRoles(profile) : ["primary"],
+});
 
 function inferDevRoles(profile: Pick<RouterProfile, "provider" | "model" | "name">): ProfileRole[] {
   const haystack = `${profile.provider}/${profile.model ?? ""} ${profile.name}`.toLowerCase();
@@ -21,7 +24,7 @@ function inferDevRoles(profile: Pick<RouterProfile, "provider" | "model" | "name
   return ["primary"];
 }
 
-export function inferDefaultEnabled(
+function inferDefaultEnabled(
   profile: Pick<RouterProfile, "provider">,
   blockedProviders: readonly string[],
 ): boolean {
