@@ -136,7 +136,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
       const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role) : undefined;
-      const labelsLine = labels ? `\nlabels for create_agent (pass unchanged): ${JSON.stringify(labels)}` : "";
+      const labelsLine = labels ? `\nlabels for create_agent: ${JSON.stringify(labels)}` : "";
 
       return {
         text: `${summary}${warningBlock}${labelsLine}`,

@@ -302,6 +302,12 @@ describe("after a turn", () => {
     await plugin.turnEnds();
     assert.equal(plugin.notes.length, 2);
   });
+  it("a tab an agent made for the user counts as the user's chat", async () => {
+    const labels = { "paseo.parent-agent-id": "p", "model-router.origin": "root" };
+    const plugin = start({ left: { ...allOut }, agent: { labels } });
+    await plugin.turnEnds({ parentAgentId: "p" });
+    assert.deepEqual(plugin.notes.map((note) => note.key), ["handover-none-a"]);
+  });
   it("never touches these", async () => {
     const quiet = async (world: World, agent?: object, outcome?: string) => {
       const plugin = start({ left: allOut, ...world });
@@ -312,7 +318,9 @@ describe("after a turn", () => {
     };
     await quiet({}, {}, "canceled");
     await quiet({}, { background: true });
-    await quiet({}, { parentAgentId: "p" });
+    await quiet({ agent: { labels: { "paseo.parent-agent-id": "p" } } }, { parentAgentId: "p" });
+    await quiet({ agent: { labels: { "paseo.parent-agent-id": "p", "model-router.origin": "delegated" } } }, { parentAgentId: "p" });
+    await quiet({ agent: { labels: { "model-router.origin": "delegated" } } });
     await quiet({}, { workspaceId: null });
     await quiet({ agent: { labels: { "sq.run": "1" } } });
     await quiet({ agent: { status: "running" } });

@@ -63,6 +63,12 @@ describe("moving a chat", () => {
       assert.deepEqual(sent.map((input) => input.profile.provider), ["codex"]);
     }
   });
+  it("moves a tab an agent made for the user like any other chat", async () => {
+    const tab = { labels: { "paseo.parent-agent-id": "p", "model-router.origin": "root" } };
+    const sent: any[] = [];
+    await start(async (input) => (sent.push(input), { status: "sent" }), [tab, tab]).turnEnds();
+    assert.deepEqual(sent.map((input) => input.profile.provider), ["antigravity"]);
+  });
   it("one move at a time, however many turns end meanwhile", async () => {
     let sends = 0;
     const chat = start(async () => {

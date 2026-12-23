@@ -1,9 +1,9 @@
-// Mid-session move: after a turn, an interactive root agent whose quota pool is at or below its floor goes on in another
+// Mid-session move: after a turn, a chat of the user's whose quota pool is at or below its floor goes on in another
 // pool, in the same chat. Paseo gives the new provider the chat's history.
 
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
-import { QUEUE_WORKER_LABEL, type SessionFacts, sessionCategory } from "../../shared/session-category.ts";
+import { type SessionFacts, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
 import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
@@ -22,7 +22,8 @@ export function addChatMove(
 
   return server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
     if (outcome.kind === "canceled") return;
-    if (agent.background || agent.parentAgentId || !agent.workspaceId) return;
+    // The notice of a move opens the chat in its workspace.
+    if (!agent.workspaceId) return;
     if (handingOver.has(agent.id)) return;
 
     // Claimed before the first wait, or a second turn end could slip in.
@@ -41,7 +42,7 @@ export function addChatMove(
         return live && live.status !== "running" && !live.activeTurn && !live.archivedAt ? live : null;
       };
       const live = await readIdle();
-      if (!live || live.labels?.[QUEUE_WORKER_LABEL]) return;
+      if (!live || sessionAudience({ background: agent.background, labels: live.labels }) !== "root") return;
       const model = live.model ?? null;
 
       const isReadOnly = live.currentModeId === "plan";

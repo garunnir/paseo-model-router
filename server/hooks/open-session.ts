@@ -11,7 +11,7 @@ import { staffPrompt } from "../staff/staff-prompt.ts";
 import { createPickModelTool } from "./pick-model-tool.ts";
 
 const SYSTEM_PROMPT_HINT =
-  "Model Router is active: before creating or delegating to another agent (subagent, advisor, arena, handover, schedule), call `pick_model` to obtain the policy- and quota-approved provider, model, and mode instead of choosing manually. Pass the `labels` it returns to `create_agent` unchanged: they tell the new session what kind of work it has and whether it answers to you or to the user (`create_schedule` takes none).";
+  "Model Router is active: before creating or delegating to another agent (subagent, advisor, arena, handover, schedule), call `pick_model` to obtain the policy- and quota-approved provider, model, and mode instead of choosing manually. Pass the `labels` it returns to `create_agent`, unchanged unless a rule names the change: they tell the new session what kind of work it has and whether it answers to you or to the user (`create_schedule` takes none).";
 
 export function addSessionOpening(
   server: PluginServerContext,
