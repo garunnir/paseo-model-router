@@ -20,6 +20,8 @@ export interface SelectModelsInput {
   count?: number;
   callerProvider?: string | null;
   callerModel?: string | null;
+  /** Role advisor only: who made the work to review. The advisor then differs from them, not from the caller. A bare model has provider "". */
+  author?: { provider: string; model: string };
   excludeProviders?: readonly string[];
   excludeModels?: readonly string[];
   unattended?: boolean;
@@ -111,28 +113,34 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     if (reason === row.floorReason) exhaustedPool.push(candidate);
   });
 
-  const callerProv = (input.callerProvider ?? "").toLowerCase();
-  const callerModelLower = (input.callerModel ?? "").toLowerCase();
-  const callerFam = callerProv ? modelFamily(callerProv, input.callerModel ?? null) : null;
+  const author = role === "advisor" ? input.author : undefined;
+  // Whom an advisor is to differ from.
+  const otherProv = (author ? author.provider : (input.callerProvider ?? "")).toLowerCase();
+  const otherModel = (author ? author.model : (input.callerModel ?? "")).toLowerCase();
+  const otherFam = author || otherProv ? modelFamily(otherProv, otherModel) : null;
 
   const sortForRole = (list: Candidate[]): Candidate[] => {
     const copy = [...list];
     copy.sort((a, b) => {
+      const aDiffFam = a.family !== otherFam ? 0 : 1;
+      const bDiffFam = b.family !== otherFam ? 0 : 1;
+      // For a review another family counts more than the role, though not more than the category.
+      const review = author ? a.categoryRank - b.categoryRank || aDiffFam - bDiffFam : 0;
+      if (review !== 0) return review;
+
       const rank = a.roleRank - b.roleRank;
       if (rank !== 0) return rank;
 
-      if (role === "advisor" && callerFam) {
-        const aDiffFam = a.family !== callerFam ? 0 : 1;
-        const bDiffFam = b.family !== callerFam ? 0 : 1;
+      if (role === "advisor" && otherFam) {
         if (aDiffFam !== bDiffFam) return aDiffFam - bDiffFam;
 
-        const aDiffProv = a.profile.provider.toLowerCase() !== callerProv ? 0 : 1;
-        const bDiffProv = b.profile.provider.toLowerCase() !== callerProv ? 0 : 1;
+        const aDiffProv = a.profile.provider.toLowerCase() !== otherProv ? 0 : 1;
+        const bDiffProv = b.profile.provider.toLowerCase() !== otherProv ? 0 : 1;
         if (aDiffProv !== bDiffProv) return aDiffProv - bDiffProv;
 
-        if (callerModelLower) {
-          const aDiffModel = (a.profile.model ?? "").toLowerCase() !== callerModelLower ? 0 : 1;
-          const bDiffModel = (b.profile.model ?? "").toLowerCase() !== callerModelLower ? 0 : 1;
+        if (otherModel) {
+          const aDiffModel = (a.profile.model ?? "").toLowerCase() !== otherModel ? 0 : 1;
+          const bDiffModel = (b.profile.model ?? "").toLowerCase() !== otherModel ? 0 : 1;
           if (aDiffModel !== bDiffModel) return aDiffModel - bDiffModel;
         }
       }
@@ -204,6 +212,19 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     warnings.push(
       `All enabled candidates were at or below their 5h/weekly quota floors; returned highest-remaining non-blocked candidate (${best.profile.name}).`,
     );
+  }
+
+  const related = author ? picks.filter((p) => modelFamily(p.provider, p.model) === otherFam) : [];
+  if (related.length > 0) {
+    // The reason is true only when no pick is of another family: one of another family would have come first.
+    const why =
+      related.length < picks.length
+        ? ""
+        : input.named
+          ? ", because the pick was restricted to a named employee"
+          : `, because no profile of another model family is available in '${category}' for this call`;
+    const names = related.map((p) => p.name).join(", ");
+    warnings.push(`Not an independent review: ${names} ${related.length > 1 ? "are" : "is"} of the model family that made the work${why}. Tell the user.`);
   }
 
   if (input.readOnly && picks.length > 0) {

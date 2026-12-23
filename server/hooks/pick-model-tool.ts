@@ -9,8 +9,18 @@ import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
+import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
+
+/** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
+function parseAuthor(reviewOf: string) {
+  const text = reviewOf.trim();
+  const slash = text.indexOf("/");
+  const [provider, model] = slash < 0 ? ["", text] : [text.slice(0, slash), text.slice(slash + 1)];
+  if (!model || (slash >= 0 && !provider)) return null;
+  return modelFamily(provider, model) ? { provider, model } : null;
+}
 
 export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>) {
   return defineAgentTool({
@@ -40,6 +50,12 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         .array(z.string())
         .optional()
         .describe("Optional model IDs or provider/model pairs to exclude for this call."),
+      reviewOf: z
+        .string()
+        .optional()
+        .describe(
+          "Only with role 'advisor', when the pick is to review work: the model that made the work, as provider/model, copied from the earlier pick (or your own model if you made it). The first pick is of another model family than that one when the category has one available for this call, even a profile without the advisor role (outsideRole: true), so exclude nothing by hand; a warning names every pick that is of the author's family (a named `staff` stays as named).",
+        ),
       staff: z
         .string()
         .optional()
@@ -61,6 +77,13 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       // Fail closed: the defaults know neither the OFF switches nor which profile is for the user's chat only.
       const unreadable = { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
       if (!(await policy.read())) return unreadable;
+      const author = input.reviewOf === undefined ? undefined : parseAuthor(input.reviewOf);
+      if (author === null || (author && input.role !== "advisor")) {
+        return {
+          text: "Nobody was picked: `reviewOf` goes only with role 'advisor' and names the model that made the work, as provider/model. Correct the call, or leave `reviewOf` out if this is not a review.",
+          isError: true,
+        };
+      }
       const [state, callerRefetch] = await Promise.all([
         fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
         context.paseo.agents
@@ -89,6 +112,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         count: input.count,
         callerProvider: context.agent.provider,
         callerModel,
+        author,
         excludeProviders: input.excludeProviders,
         excludeModels: input.excludeModels,
         readOnly: Boolean(input.readOnly),

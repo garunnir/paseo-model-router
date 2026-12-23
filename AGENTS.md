@@ -33,4 +33,4 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 
 - `Z:\Work\Project\paseo-model-router` is live. The daemon loads it on `paseo plugin reload model-router`, but the queue runs `server/cli.ts` straight from disk: do larger work in a git worktree. A reload reopens every open chat before its next prompt.
 - Check: `npm test` and `npm run typecheck`. Client tests cover pure functions only; look at the screens in Paseo.
-- Topic branch, then `merge: <topic> - <result>`.
+- Topic branch, then `merge: <topic> - <result>`, then `git push origin main`: the private GitHub repository is the only copy outside this disk (user 2026-12-23, push with every merge).

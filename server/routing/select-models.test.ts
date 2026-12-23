@@ -369,6 +369,66 @@ test("within a category the role comes first, then the category's other roles", 
   assert.match(res.picks[1].reason, /outside writing\/primary/);
 });
 
+const LUNA = { provider: "codex", model: "gpt-6-luna" };
+const BY_CLAUDE = { callerProvider: "claude", callerModel: "claude-opus-5-5" };
+const BY_LUNA = { callerProvider: "codex", callerModel: "gpt-6-luna" };
+const NOT_INDEPENDENT = /Not an independent review/;
+
+test("a review goes to another family than the author's, whoever asks", () => {
+  const world = withRoles({ codex_luna: { art: ["advisor"] }, direct_claude: { art: ["advisor"] } });
+  for (const caller of [BY_CLAUDE, BY_LUNA, {}]) {
+    const res = selectModels({ ...world, ...caller, usage: FULL, category: "art", role: "advisor", author: LUNA });
+    assert.deepEqual(res.picks.map((p) => [p.profileId, p.outsideRole]), [["direct_claude", false]]);
+    assert.deepEqual(res.warnings, []);
+  }
+});
+
+test("a review goes to another family even without the advisor role; a plain advisor pick keeps to the role", () => {
+  const world = withRoles({ codex_luna: { art: ["advisor"] }, direct_claude: { art: ["primary"] } });
+  const ask = { ...world, usage: FULL, category: "art", role: "advisor" } as const;
+  const review = selectModels({ ...ask, ...BY_CLAUDE, author: LUNA });
+  assert.deepEqual(review.picks.map((p) => [p.profileId, p.outsideRole]), [["direct_claude", true]]);
+  assert.deepEqual(review.warnings, []);
+  for (const caller of [BY_CLAUDE, BY_LUNA]) {
+    const plain = selectModels({ ...ask, ...caller });
+    assert.deepEqual(plain.picks.map((p) => [p.profileId, p.outsideRole]), [["codex_luna", false]]);
+    assert.deepEqual(plain.warnings, []);
+  }
+});
+
+test("a review by the author's own family says that it is not independent, and why", () => {
+  const ask = { usage: FULL, category: "art", role: "advisor", author: LUNA } as const;
+  const alone = selectModels({ ...withRoles({ codex_luna: { art: ["advisor"] }, direct_claude: { dev: ["advisor"] } }), ...ask });
+  assert.deepEqual(ids(alone), ["codex_luna"]);
+  assert.equal(alone.warnings.length, 1);
+  assert.match(alone.warnings[0], /Not an independent review: Codex Luna is of .*, because no profile of another model family is available in 'art' for this call\. Tell/);
+  // Switched on, but at its floor: it may not work either.
+  const both = withRoles({ codex_luna: { art: ["advisor"] }, direct_claude: { art: ["advisor"] } });
+  const atFloor = selectModels({ ...both, ...ask, usage: CLAUDE_OUT });
+  assert.deepEqual(ids(atFloor), ["codex_luna"]);
+  assert.match(atFloor.warnings.join(), NOT_INDEPENDENT);
+});
+
+test("the order for a review: family, role, provider, model, then the user's order", () => {
+  const world = withRoles({
+    agy_neon: { dev: ["advisor"] }, agy_carbon: { dev: ["advisor"] }, codex_luna: { dev: ["primary"] }, agy_claude: { dev: ["advisor"] }, direct_claude: { dev: ["advisor"] },
+  });
+  const res = selectModels({ ...world, usage: FULL, role: "advisor", count: 5, author: { provider: "antigravity", model: "gemini-4-neon" } });
+  assert.deepEqual(ids(res), ["direct_claude", "agy_claude", "codex_luna", "agy_carbon", "agy_neon"]);
+  // Other families were picked too: the two of the author's family are named, and no reason is given that would be false.
+  const [carbon, neon] = res.picks.slice(3).map((pick) => pick.name);
+  assert.deepEqual(res.warnings.filter((line) => NOT_INDEPENDENT.test(line)), [
+    `Not an independent review: ${carbon}, ${neon} are of the model family that made the work. Tell the user.`,
+  ]);
+});
+
+test("a review stays in the category asked for before it goes on in development for another family", () => {
+  const world = withRoles({ direct_claude: { dev: ["advisor"] }, codex_luna: { orche: ["primary"] } });
+  const res = selectModels({ ...world, usage: FULL, category: "orche", role: "advisor", count: 2, author: LUNA });
+  assert.deepEqual(ids(res), ["codex_luna", "direct_claude"]);
+  assert.match(res.warnings.join(), NOT_INDEPENDENT);
+});
+
 test("nobody picked: the warning gives the reasons of that category's profiles only", () => {
   const world = withRoles({ direct_claude: { art: ["primary"] }, agy_neon: { dev: ["primary"] } });
   const [warning] = selectModels({ ...world, usage: FULL, category: "art", excludeProviders: ["claude", "antigravity"] }).warnings;
