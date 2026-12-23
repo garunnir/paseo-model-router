@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { DEFAULT_ROUTER_SETTINGS } from "../shared/policy.ts";
 
 test("CLI refuses broken policy envelopes and inaccessible paths before querying usage", (t) => {
   const home = fs.mkdtempSync(path.resolve(".policy-test-"));
@@ -28,7 +29,7 @@ test("CLI refuses broken policy envelopes and inaccessible paths before querying
   check();
 });
 
-test("CLI: an unknown category or role is refused with the list, and a policy of another version or without a list is not read", (t) => {
+test("CLI: an unknown category or role is refused with the list, and a policy of another version or not whole is not read", (t) => {
   const home = fs.mkdtempSync(path.resolve(".policy-test-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, "plugin-settings", "model-router");
@@ -36,7 +37,7 @@ test("CLI: an unknown category or role is refused with the list, and a policy of
   const list = (on: string | null) => ["chat", "a"].map((profileId) => ({ profileId, enabled: profileId === on, roles: ["primary"] }));
   const lists = { dev: list("a"), art: list(null), writing: list(null), orche: list("chat") };
   const save = (version: number, entries: object) =>
-    fs.writeFileSync(path.join(dir, "policy.json"), JSON.stringify({ version, values: { unknownUsagePolicy: "allow", entries } }));
+    fs.writeFileSync(path.join(dir, "policy.json"), JSON.stringify({ version, values: { ...DEFAULT_ROUTER_SETTINGS, unknownUsagePolicy: "allow", entries } }));
   const profile = (id: string) => ({ id, name: id, provider: "claude", model: `claude-${id}` });
   fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ daemon: { agentProfiles: [profile("chat"), profile("a")] } }));
   const ask = (status: number, ...args: string[]) => {
@@ -59,5 +60,10 @@ test("CLI: an unknown category or role is refused with the list, and a policy of
   for (const [version, entries] of [[3, lists], [5, lists], [4, { orche: lists.orche }], [4, lists.dev]] as const) {
     save(version, entries);
     assert.match(ask(1).warnings[0], /could not be read; nobody is picked/, JSON.stringify([version, entries]));
+  }
+  // A file that is there is a saved document: settings left out are not filled in with the defaults.
+  for (const values of [{ entries: lists }, { ...DEFAULT_ROUTER_SETTINGS, entries: undefined }, {}, null]) {
+    fs.writeFileSync(path.join(dir, "policy.json"), JSON.stringify({ version: 4, values }));
+    assert.match(ask(1).warnings[0], /could not be read; nobody is picked/, JSON.stringify(values));
   }
 });

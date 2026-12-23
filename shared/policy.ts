@@ -1,5 +1,6 @@
 // The router's settings document: what the user decides on the settings screen.
-// Every object in it is strict: with a misspelt key dropped and its default taken, a profile the user switched off would work.
+// A saved document is whole: every key is there and no other. A default standing in for a key that is missing or
+// misspelt would let a profile work that the user switched off.
 
 import { z } from "zod";
 
@@ -34,7 +35,10 @@ export const ProfileRuleSchema = z.strictObject({
 });
 export type ProfileRule = z.infer<typeof ProfileRuleSchema>;
 
-const RuleListSchema = z.array(ProfileRuleSchema);
+/** One rule for a profile: with two it would have two switches. */
+const RuleListSchema = z
+  .array(ProfileRuleSchema)
+  .refine((rules) => new Set(rules.map((rule) => rule.profileId)).size === rules.length, "a profile is listed twice");
 /**
  * Each category has its own list: order, switches and roles in one say nothing about another. A saved document has all
  * four and no other: a profile missing from a list gets its default rule, which is on in development.
@@ -47,8 +51,8 @@ export const ruleLists = (lists: Partial<RuleLists>): RuleLists => ({ dev: [], a
 const PctSchema = z.number().min(0).max(99);
 
 export const QuotaThresholdsSchema = z.strictObject({
-  fiveHour: PctSchema.default(3),
-  weekly: PctSchema.default(3),
+  fiveHour: PctSchema,
+  weekly: PctSchema,
 });
 export type QuotaThresholds = z.infer<typeof QuotaThresholdsSchema>;
 
@@ -59,22 +63,46 @@ export const PoolThresholdOverrideSchema = z.strictObject({
 });
 export type PoolThresholdOverride = z.infer<typeof PoolThresholdOverrideSchema>;
 
-export const RouterSettingsSchema = z.strictObject({
-  entries: RuleListsSchema.default(ruleLists({})),
-  quotaThresholds: QuotaThresholdsSchema.default({ fiveHour: 3, weekly: 3 }),
-  quotaThresholdsByPool: z.record(z.string().min(1), PoolThresholdOverrideSchema).default({}),
-  blockedProviders: z.array(z.string().min(1)).default(["codex"]),
-  unknownUsagePolicy: UnknownUsagePolicySchema.default("skip"),
-  createGuardMode: GuardModeSchema.default("block-only"),
-  midSessionSwitch: MidSessionSwitchSchema.default("handover"),
+/** The document as saved. Nothing in it has a default. */
+export const SavedRouterSettingsSchema = z.strictObject({
+  entries: RuleListsSchema,
+  quotaThresholds: QuotaThresholdsSchema,
+  quotaThresholdsByPool: z.record(z.string().min(1), PoolThresholdOverrideSchema),
+  blockedProviders: z.array(z.string().min(1)),
+  unknownUsagePolicy: UnknownUsagePolicySchema,
+  createGuardMode: GuardModeSchema,
+  midSessionSwitch: MidSessionSwitchSchema,
   /** Model pickers show only the models of the agent profiles (server/picker/). */
-  profileModelsOnly: z.boolean().default(true),
-  injectAgentTool: z.boolean().default(true),
-  injectSystemPromptHint: z.boolean().default(true),
+  profileModelsOnly: z.boolean(),
+  injectAgentTool: z.boolean(),
+  injectSystemPromptHint: z.boolean(),
 });
-export type RouterSettings = z.infer<typeof RouterSettingsSchema>;
+export type RouterSettings = z.infer<typeof SavedRouterSettingsSchema>;
 
-export const DEFAULT_ROUTER_SETTINGS: RouterSettings = RouterSettingsSchema.parse({});
+export const DEFAULT_ROUTER_SETTINGS: RouterSettings = {
+  entries: ruleLists({}),
+  quotaThresholds: { fiveHour: 3, weekly: 3 },
+  quotaThresholdsByPool: {},
+  blockedProviders: ["codex"],
+  unknownUsagePolicy: "skip",
+  createGuardMode: "block-only",
+  midSessionSwitch: "handover",
+  profileModelsOnly: true,
+  injectAgentTool: true,
+  injectSystemPromptHint: true,
+};
+
+const isEmpty = (values: unknown) =>
+  typeof values === "object" && values !== null && !Array.isArray(values) && Object.keys(values).length === 0;
+
+/**
+ * What Paseo hands the plugin. `{}` is what it passes when nothing is saved and on a reset: the defaults. Anything
+ * else is a saved document.
+ */
+export const RouterSettingsSchema = z.preprocess(
+  (values) => (isEmpty(values) ? DEFAULT_ROUTER_SETTINGS : values),
+  SavedRouterSettingsSchema,
+);
 
 /** A document of another version is unreadable. Old shapes are not converted: that meant guessing who may work. */
 export const ROUTER_SETTINGS_VERSION = 4;

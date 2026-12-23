@@ -50,22 +50,22 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
   }
 
   const save = async (patch: Partial<RouterSettings>): Promise<boolean> => {
+    // The preview follows by itself: it is asked per saved policy (useProfileRows).
     const ok = await settings.save({ ...settings.values, ...patch }, settings.revision);
-    if (ok) await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
-    else toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
+    if (!ok) toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
     return ok;
   };
   const reset = async () => {
-    if (!(await settings.reset())) return;
-    await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
-    toast.show("Model Router 설정을 초기화했습니다.", { variant: "info" });
+    if (await settings.reset()) toast.show("Model Router 설정을 초기화했습니다.", { variant: "info" });
   };
   const refreshUsage = async () => {
     setRefreshing(true);
     try {
-      // Its answer is not shown: the policy may have been saved since it was asked for. The daemon keeps the usage it
-      // fetched, so the preview's own read, the only one that fills it, gets that and the policy as it is by then.
+      // Its answer is not shown. The daemon keeps the usage it fetched, so the preview's own read, the only one that
+      // fills it, gets that. A read under way was asked before the refresh: without cached data it would not be
+      // replaced by the invalidation, so it is dropped first.
       await fetchPreview({ refresh: true });
+      await queryClient.cancelQueries({ queryKey: PREVIEW_KEY });
       await queryClient.invalidateQueries({ queryKey: PREVIEW_KEY });
       toast.show("실시간 사용량을 새로고침했습니다.", { variant: "success" });
     } catch (err) {

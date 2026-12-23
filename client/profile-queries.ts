@@ -7,6 +7,7 @@ import {
   pickerModelsSubscription,
   previewRouteRpc,
   rosterSettings,
+  routerSettings,
   staffRecordRpc,
 } from "../shared/contracts.ts";
 import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
@@ -28,14 +29,21 @@ function useProfileChanges() {
   });
 }
 
-/** Profiles in priority order with their remaining quota. */
+/**
+ * Profiles in priority order with their remaining quota. An answer belongs to the policy it was asked under: after a
+ * save or a reset, here or on another client, it is asked again, and a late answer for the policy before stays apart.
+ * Until the new one is there the one before is shown.
+ */
 export function useProfileRows(staleTime = 60_000) {
   useProfileChanges();
   const fetchPreview = useRpc(previewRouteRpc);
+  const policy = useSettings(routerSettings);
   return useQuery({
-    queryKey: PREVIEW_KEY,
+    queryKey: [...PREVIEW_KEY, "revision" in policy ? policy.revision : null],
     queryFn: () => fetchPreview({ refresh: false }),
+    enabled: policy.status !== "loading",
     staleTime,
+    placeholderData: (before) => before,
   });
 }
 

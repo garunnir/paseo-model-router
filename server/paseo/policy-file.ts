@@ -6,10 +6,13 @@ import {
   DEFAULT_ROUTER_SETTINGS,
   ROUTER_SETTINGS_VERSION,
   type RouterSettings,
-  RouterSettingsSchema,
+  SavedRouterSettingsSchema,
 } from "../../shared/policy.ts";
 
-/** `settings: null` = a policy file is there but cannot be read: the defaults must not stand in for it. */
+/**
+ * `settings: null` = a policy file is there but cannot be read: the defaults must not stand in for it, nor for a part of
+ * it. A file that is there holds a saved document, so the empty one that means "nothing saved" is not read either.
+ */
 export function loadSettings(paseoHome: string): { settings: RouterSettings | null; source: string } {
   const candidates = [
     path.join(paseoHome, "plugin-settings", "model-router", "policy.json"),
@@ -25,7 +28,7 @@ export function loadSettings(paseoHome: string): { settings: RouterSettings | nu
     }
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       const obj = raw as Record<string, unknown>;
-      const parsed = obj.version === ROUTER_SETTINGS_VERSION ? RouterSettingsSchema.safeParse(obj.values) : null;
+      const parsed = obj.version === ROUTER_SETTINGS_VERSION ? SavedRouterSettingsSchema.safeParse(obj.values) : null;
       if (parsed?.success) {
         return { settings: parsed.data, source: file };
       }

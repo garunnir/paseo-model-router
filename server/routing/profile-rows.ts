@@ -19,7 +19,7 @@ export function resolveEffectiveRules(
 
   for (const entry of settings.entries[category]) {
     const profile = byId.get(entry.profileId);
-    if (!profile || seen.has(profile.id)) continue;
+    if (!profile) continue;
     seen.add(profile.id);
     ordered.push({
       profile,
