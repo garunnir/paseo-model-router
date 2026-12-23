@@ -1,6 +1,9 @@
 import { execCommand, type PluginServerContext } from "@getpaseo/plugin/server";
 import {
   configWrittenSubscription,
+  memoryChangedSubscription,
+  memoryChangeRpc,
+  memoryListRpc,
   pickerModelsSubscription,
   previewRouteRpc,
   rosterSettings,
@@ -18,6 +21,8 @@ import { addModelRules, CREATED_MODEL_KEY } from "./server/hooks/model-rules.ts"
 import { addChatMove } from "./server/hooks/move-chat.ts";
 import { addSessionOpening } from "./server/hooks/open-session.ts";
 import { setCategory } from "./server/hooks/set-category.ts";
+import { createMemoryStore } from "./server/memory/memory-store.ts";
+import { changeMemory, listMemory } from "./server/memory/memory-rpcs.ts";
 import { watchConfig } from "./server/paseo/config-watch.ts";
 import { fetchDaemonState } from "./server/paseo/daemon-state.ts";
 import { createSettingsCache } from "./server/paseo/settings-cache.ts";
@@ -53,6 +58,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(staffRecordRpc, () => readMonths());
   server.handle(staffSpendRpc, async (_input, { paseo }) => spendReport((await paseo.config.get()).config.agentProfiles ?? [], execCommand));
 
+  const memory = createMemoryStore();
+  server.handle(memoryListRpc, (_input, { paseo }) => listMemory(memory, paseo));
+  server.handle(memoryChangeRpc, (input, { paseo }) => changeMemory(memory, paseo, input));
+  server.handle(memoryChangedSubscription, (_input, { push, signal }) => {
+    signal.addEventListener("abort", memory.subscribe(() => void push({}).catch(() => {})), { once: true });
+  });
+
   const pickerSync = startPickerSync(async () => (await policy.read())?.profileModelsOnly ?? null);
   const configListeners = new Set<() => void>([pickerSync.changed]);
   const stopConfigWatch = watchConfig(() => configListeners.forEach((listener) => listener()));
@@ -67,7 +79,7 @@ export default function contribute(server: PluginServerContext) {
 
   const stops = [
     addModelRules(server),
-    addSessionOpening(server, policy, roster),
+    addSessionOpening(server, policy, roster, memory),
     // The order of these three counts: a reroute may have changed the model, the provider and its options.
     addCreateGuard(server, policy),
     server.addHook("agent.create.before", async ({ request }) => {

@@ -39,7 +39,7 @@ const StateSchema = z.strictObject({
 });
 export type MemoryState = z.infer<typeof StateSchema>;
 
-const MemoryEntrySchema = StateSchema.extend({
+export const MemoryEntrySchema = StateSchema.extend({
   id: z.string().min(1),
   /** Counts the changes. A press names the one it saw, so an old row in a chat cannot undo a newer change. */
   rev: z.number().int().positive(),
@@ -94,3 +94,16 @@ export function overfilled(before: readonly MemoryEntry[], after: readonly Memor
 
 /** "z:/work/shop/.git" is called "shop". */
 export const projectName = (key: string): string => key.replace(/\/?\.git$/, "").split("/").at(-1) || key;
+
+/** The row in a chat that says what was recorded there: 「기억함」 or 「기억 후보」. */
+export const MEMORY_ROW = { kind: "memory", version: 1 } as const;
+export const MemoryRowSchema = z.object({
+  /** The timeline ID of the row, which its renderer is not given: a press names the row that is to show the new state. */
+  rowId: z.string(),
+  /** What was recorded, for when the entry is gone. */
+  text: z.string(),
+  entry: MemoryEntrySchema.nullable(),
+  /** On a candidate: the text it would take the place of. */
+  replacing: z.string().optional(),
+});
+export type MemoryRow = z.infer<typeof MemoryRowSchema>;

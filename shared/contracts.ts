@@ -2,6 +2,7 @@
 
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { MemoryEntrySchema, UserChangeSchema } from "./memory.ts";
 import { CategorySchema, ROUTER_SETTINGS_VERSION, RouterSettingsSchema } from "./policy.ts";
 import { PreviewSnapshotSchema } from "./route.ts";
 import { SpendReportSchema } from "./spend.ts";
@@ -57,6 +58,27 @@ export const setCategoryRpc = defineRpc({
   input: z.object({ agentId: z.string().min(1), category: CategorySchema }),
   output: z.object({ status: z.enum(["set", "refused"]), reason: z.string().optional() }),
 });
+
+/** Every entry of the standing memory, and the projects one may be for. Fails when the memory file cannot be read. */
+export const memoryListRpc = defineRpc({
+  name: "memory.list",
+  input: z.object({}),
+  output: z.object({ entries: z.array(MemoryEntrySchema), projects: z.array(z.string()) }),
+});
+
+/** One change by the user. `row`: the timeline row it was pressed in, which is then shown again as things are now. */
+export const memoryChangeRpc = defineRpc({
+  name: "memory.change",
+  input: z.object({
+    change: UserChangeSchema,
+    row: z.object({ agentId: z.string().min(1), rowId: z.string().min(1), text: z.string() }).optional(),
+  }),
+  /** `refused`: nothing changed, `reason` tells the user why. */
+  output: z.object({ status: z.enum(["done", "refused"]), reason: z.string().optional() }),
+});
+
+/** Says that the standing memory was changed, by a session or on another screen. */
+export const memoryChangedSubscription = defineSubscription({ name: "memory.changed", input: z.object({}), event: z.object({}) });
 
 /** Sends `text` to a running chat and moves it to the profile's provider with it. */
 export const sendToStaffRpc = defineRpc({
