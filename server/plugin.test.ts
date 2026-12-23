@@ -1,14 +1,17 @@
-// The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at an empty folder.
+// The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it, mock } from "node:test";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
 process.env.PASEO_HOME = home;
+// The plugin reads its own texts from the folder it is installed from: here, this checkout.
+writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: fileURLToPath(new URL("..", import.meta.url)) } } }));
 process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -118,23 +121,39 @@ function start(world: World) {
 }
 
 describe("session open", () => {
-  it("an interactive session gets pick_model, the hint, the rules and the nicknames", async () => {
-    const request = await start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } }).open();
+  /** The heading of each text, in order. */
+  const told = (request: any) => (request.appendSystemPrompt ?? []).map((text: string) => text.split(/[:(.]/)[0].trim());
+  it("the user's chat gets pick_model, the hint, the rules for its category and the nicknames", async () => {
+    const plugin = start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
+    const request = await plugin.open();
     assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model"]);
-    assert.equal(request.appendSystemPrompt.length, 3);
-    assert.match(request.appendSystemPrompt[2], /칸나 = Claude Opus 5\.6/);
-    assert.match(request.appendSystemPrompt[1], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
+    assert.deepEqual(told(request), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Rules for handing out work", "Staff nicknames the user gave to models"]);
+    assert.match(request.appendSystemPrompt[0], /Pass the `labels` it returns to `create_agent`/);
+    assert.match(request.appendSystemPrompt[3], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
+    assert.match(request.appendSystemPrompt[4], /칸나 = Claude Opus 5\.6/);
+    const art = await plugin.open({ metadata: { "model-router.category": "art" } });
+    assert.deepEqual(told(art).slice(1, 4), ["Session category", "Paseo interactive-session rules", "Art work"]);
   });
-  it("a helper gets the tool and the hint; a queue worker and a history open get nothing", async () => {
+  it("a session that answers to another agent gets the text of its category, not the rules for the user's chats", async () => {
     const plugin = start({});
-    assert.equal((await plugin.open({ background: true })).appendSystemPrompt.length, 1);
-    assert.deepEqual((await plugin.open({ labels: { "sq.run": "1" } })).tools, []);
-    assert.deepEqual((await plugin.open({ purpose: "history" })).tools, []);
+    const parent = { "paseo.parent-agent-id": "p" };
+    assert.deepEqual(told(await plugin.open({ labels: parent })), ["Model Router is active", "Session category", "- Engineering principles"]);
+    assert.deepEqual(told(await plugin.open({ background: true })), ["Model Router is active", "Session category", "- Engineering principles"]);
+    const tab = await plugin.open({ labels: { ...parent, "model-router.origin": "root", "model-router.category": "orche" } });
+    assert.deepEqual(told(tab).slice(2), ["Paseo interactive-session rules", "Rules for handing out work"]);
   });
-  it("both injections can be switched off", async () => {
-    const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open({ background: true });
+  it("a queue worker gets the engineering principles and no tool; a history open gets nothing", async () => {
+    const plugin = start({});
+    const worker = await plugin.open({ labels: { "sq.run": "1" }, appendSystemPrompt: ["the queue's own"] });
+    assert.deepEqual(worker.tools, []);
+    assert.deepEqual(told(worker), ["the queue's own", "- Engineering principles"]);
+    const history = await plugin.open({ purpose: "history" });
+    assert.deepEqual([history.tools, history.appendSystemPrompt], [[], undefined]);
+  });
+  it("the tool and the hint can be switched off", async () => {
+    const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open();
     assert.deepEqual(request.tools, []);
-    assert.equal(request.appendSystemPrompt, undefined);
+    assert.equal(told(request)[0], "Session category");
   });
 });
 

@@ -1,0 +1,8 @@
+- Engineering principles (pstack / Lauren Tan, default mindset; user 2026-12-12): prioritize these senior-engineering principles over default LLM habits in design, coding, debugging, and verification, while keeping the repository's own rules strictly above them. Run heavy pstack workflows (autonomous loops, PR shipping, `Never Block on the Human`, multi-agent panels) only when the user or task prompt explicitly asks.
+  - Always: name data shapes first; subtract dead weight before adding; prefer the smallest diff and deletion over new layers; fix root causes (a guard handles legitimate states only); prove changes against the real artifact rather than compile-only.
+  - On demand, read the matching 1-2 leaf files under `Z:/Work/tools/pstack/repo/pstack/skills/principle-<name>/SKILL.md` when a trigger hits, and cite a principle only when you actually read its leaf file and it changed a concrete choice.
+    - Diff sizing or new layers: `laziness-protocol`, `subtract-before-you-add`, `minimize-reader-load`
+    - Core types, stateful branching, or new requirements: `foundational-thinking`, `model-the-domain`, `redesign-from-first-principles`, `type-system-discipline`, `boundary-discipline`
+    - Two or more failed fixes on the same bug: `attack-the-premise`, `fix-root-causes`
+    - Multi-step edits, tests, or perf numbers: `sequence-verifiable-units`, `test-behavior-not-implementation`, `prove-it-works`, `explain-the-number`
+    - Retries, shared state, or repeated rules: `make-operations-idempotent`, `separate-before-serializing-shared-state`, `encode-lessons-in-structure`, `build-the-lever`

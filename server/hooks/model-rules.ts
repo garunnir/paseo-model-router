@@ -4,9 +4,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-
-/** Absolute because the daemon evaluates the plugin as a bundle. Read on every open, so an edit needs no plugin reload. */
-export const RULES_DIR = "Z:\\Work\\Project\\paseo-model-router\\rules";
+import { pluginDir } from "../paseo/plugin-dir.ts";
 
 /** Model chosen at creation: the open hook gets no model, and a new agent has no stored record yet. */
 export const CREATED_MODEL_KEY = "model-router.createdModel";
@@ -37,8 +35,8 @@ export function rulesFileName(model: string): string | null {
   return /^[a-z0-9][a-z0-9._-]*$/.test(id) ? `${id}.md` : null;
 }
 
-/** The model's document, or null when it has none. */
-export async function readModelRules(model: string | null, dir: string = RULES_DIR): Promise<string | null> {
+/** The model's document, or null when it has none. Read on every open, so an edit needs no plugin reload. */
+export async function readModelRules(model: string | null, dir: string): Promise<string | null> {
   const file = model ? rulesFileName(model) : null;
   if (!file) return null;
   try {
@@ -55,7 +53,7 @@ export function addModelRules(server: PluginServerContext): () => void {
     if (request.purpose === "history") return;
     try {
       const stored = (await paseo.agents.ref(request.agentId).refresh())?.agent ?? null;
-      const rules = await readModelRules(openingModel(request, stored));
+      const rules = await readModelRules(openingModel(request, stored), path.join(pluginDir(), "rules"));
       if (!rules) return;
       return { ...request, appendSystemPrompt: [...(request.appendSystemPrompt ?? []), rules] };
     } catch (err) {
