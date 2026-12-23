@@ -1,10 +1,14 @@
-import { type DelegateRole, DelegateRoleSchema } from "../shared/policy.ts";
+import { type Category, CategorySchema, type DelegateRole, DelegateRoleSchema } from "../shared/policy.ts";
+import { toAnswer } from "../shared/route.ts";
 import { PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
 import { loadSettings } from "./paseo/policy-file.ts";
 import { selectModels } from "./routing/select-models.ts";
 import { fetchUsageViaCli } from "./usage/usage-via-cli.ts";
 
 interface CliArgs {
+  /** What was asked for that does not exist. */
+  unknown: string | null;
+  category: Category;
   role: DelegateRole;
   count: number;
   refresh: boolean;
@@ -20,6 +24,8 @@ interface CliArgs {
 
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
+    unknown: null,
+    category: "dev",
     role: "primary",
     count: 1,
     refresh: false,
@@ -35,9 +41,14 @@ function parseArgs(argv: string[]): CliArgs {
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--role" && argv[i + 1]) {
+    if (a === "--role") {
       const parsed = DelegateRoleSchema.safeParse(argv[++i]);
       if (parsed.success) args.role = parsed.data;
+      else args.unknown = `Unknown role '${argv[i] ?? ""}'. Roles: ${DelegateRoleSchema.options.join(", ")}.`;
+    } else if (a === "--category") {
+      const parsed = CategorySchema.safeParse(argv[++i]);
+      if (parsed.success) args.category = parsed.data;
+      else args.unknown = `Unknown category '${argv[i] ?? ""}'. Categories: ${CategorySchema.options.join(", ")}.`;
     } else if (a === "--count" && argv[i + 1]) {
       const n = Number(argv[++i]);
       if (Number.isFinite(n) && n >= 1) args.count = Math.min(5, Math.floor(n));
@@ -67,11 +78,11 @@ function parseArgs(argv: string[]): CliArgs {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const { settings, source } = loadSettings(args.home);
-  if (!settings) {
-    // The defaults know neither the OFF switches nor which profile is orchestrator only.
-    const warning = `Model Router policy at ${source} could not be read; nobody is picked.`;
+  if (!settings || args.unknown) {
+    // The defaults know neither the OFF switches nor which profile is for the user's chat only.
+    const warning = args.unknown ?? `Model Router policy at ${source} could not be read; nobody is picked.`;
     process.stdout.write(
-      JSON.stringify({ ok: false, fetchedAt: new Date().toISOString(), settingsSource: source, role: args.role, pick: null, picks: [], skipped: [], warnings: [warning] }) + "\n",
+      JSON.stringify({ ok: false, fetchedAt: new Date().toISOString(), settingsSource: source, category: args.category, role: args.role, pick: null, picks: [], warnings: [warning] }) + "\n",
     );
     process.exitCode = 1;
     return;
@@ -79,11 +90,12 @@ function main() {
   const { profiles, disabledProviders } = readConfigFile(args.home) ?? { profiles: [], disabledProviders: [] };
   const { usage, warnings: usageWarnings } = fetchUsageViaCli(args.home, args.refresh);
 
-  const decision = selectModels({
+  const { picks, warnings, ...asked } = toAnswer(selectModels({
     profiles,
     disabledProviders,
     usage,
     settings,
+    category: args.category,
     role: args.role,
     count: args.count,
     callerProvider: args.callerProvider,
@@ -92,17 +104,16 @@ function main() {
     excludeModels: args.excludeModels,
     unattended: args.unattended,
     readOnly: args.readOnly,
-  });
+  }));
 
   const payload = {
-    ok: decision.picks.length > 0,
+    ok: picks.length > 0,
     fetchedAt: new Date().toISOString(),
     settingsSource: source,
-    role: decision.role,
-    pick: decision.picks[0] ?? null,
-    picks: decision.picks,
-    skipped: decision.skipped,
-    warnings: [...usageWarnings, ...decision.warnings],
+    ...asked,
+    pick: picks[0] ?? null,
+    picks,
+    warnings: [...usageWarnings, ...warnings],
   };
 
   process.stdout.write(JSON.stringify(payload) + "\n");

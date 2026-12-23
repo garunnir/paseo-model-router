@@ -49,7 +49,7 @@ export function addChatMove(
       const isAgy = agent.provider.toLowerCase() === "antigravity";
       const refreshed = isAgy && canRefresh();
       if (refreshed) lastUsageRefreshMs = Date.now();
-      // The user's own chat: it moves to an orchestrator profile first.
+      // The user's own chat: it moves to an `orche` profile first.
       const planMove = async (refresh: boolean) => {
         const state = await fetchDaemonState(paseo, refresh);
         return planReroute({
@@ -62,7 +62,7 @@ export function addChatMove(
           requireOtherPool: true,
           requireModel: true,
           readOnly: isReadOnly,
-          role: "orchestrator",
+          category: "orche",
         });
       };
 

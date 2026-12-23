@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../../shared/policy.ts";
+import { CATEGORIES, DEFAULT_ROUTER_SETTINGS, type RoleTable, roleTable, type RouterSettings } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { selectModels } from "./select-models.ts";
 import { makeCliUsage, NOW, PROFILES } from "./test-fixtures.ts";
@@ -59,7 +59,7 @@ test("a light request goes to a light profile and keeps the profile's own model"
   const usage = makeCliUsage({ agy3p5h: 50, agy3pWk: 50, agyGem5h: 70, agyGemWk: 70, claude5h: 100, claudeWk: 0 });
   const settings: RouterSettings = {
     ...DEFAULT_ROUTER_SETTINGS,
-    entries: [{ profileId: "agy_claude", enabled: true, roles: ["primary"] }],
+    entries: [{ profileId: "agy_claude", enabled: true, roles: roleTable({ dev: ["primary"] }) }],
   };
   const res = selectModels({ profiles: PROFILES, usage, settings, role: "light", nowMs: NOW });
   assert.equal(res.picks[0].profileId, "agy_carbon");
@@ -158,8 +158,8 @@ test("emergency fallback still respects requested role over an earlier non-match
   const settings: RouterSettings = {
     ...DEFAULT_ROUTER_SETTINGS,
     entries: [
-      { profileId: "direct_sonnet", enabled: true, roles: ["light"] },
-      { profileId: "direct_claude", enabled: true, roles: ["primary", "advisor"] },
+      { profileId: "direct_sonnet", enabled: true, roles: roleTable({ dev: ["light"] }) },
+      { profileId: "direct_claude", enabled: true, roles: roleTable({ dev: ["primary", "advisor"] }) },
     ],
   };
   const res = selectModels({ profiles: claudeOnly, usage, settings, role: "primary", nowMs: NOW });
@@ -180,8 +180,8 @@ test("custom settings entry order overrides config.json order", () => {
   const custom: RouterSettings = {
     ...DEFAULT_ROUTER_SETTINGS,
     entries: [
-      { profileId: "agy_neon", enabled: true, roles: ["primary"] },
-      { profileId: "agy_claude", enabled: true, roles: ["primary"] },
+      { profileId: "agy_neon", enabled: true, roles: roleTable({ dev: ["primary"] }) },
+      { profileId: "agy_claude", enabled: true, roles: roleTable({ dev: ["primary"] }) },
     ],
   };
   const res = selectModels({ profiles: PROFILES, usage, settings: custom, nowMs: NOW });
@@ -200,10 +200,10 @@ test("advisor role cross-family sorting works for Antigravity callers when calle
   const settings: RouterSettings = {
     ...DEFAULT_ROUTER_SETTINGS,
     entries: [
-      { profileId: "agy_claude", enabled: true, roles: ["primary", "advisor"] },
-      { profileId: "agy_neon", enabled: true, roles: ["primary", "advisor"] },
-      { profileId: "direct_claude", enabled: true, roles: ["primary", "advisor"] },
-      { profileId: "agy_carbon", enabled: true, roles: ["advisor", "light"] },
+      { profileId: "agy_claude", enabled: true, roles: roleTable({ dev: ["primary", "advisor"] }) },
+      { profileId: "agy_neon", enabled: true, roles: roleTable({ dev: ["primary", "advisor"] }) },
+      { profileId: "direct_claude", enabled: true, roles: roleTable({ dev: ["primary", "advisor"] }) },
+      { profileId: "agy_carbon", enabled: true, roles: roleTable({ dev: ["advisor", "light"] }) },
     ],
   };
 
@@ -335,49 +335,59 @@ test("floors are soft: falls back to highest-remaining candidate when every pool
   assert.ok(res.warnings.some((w) => w.includes("5h/weekly quota floors")));
 });
 
-const ORCHESTRATOR_USAGE = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 80, claudeWk: 80 });
-const withRoles = (roles: Record<string, RouterSettings["entries"][number]["roles"]>): RouterSettings => ({
-  ...DEFAULT_ROUTER_SETTINGS,
-  blockedProviders: [],
-  entries: Object.entries(roles).map(([profileId, list]) => ({ profileId, enabled: true, roles: list })),
+const FULL = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 80, claudeWk: 80 });
+const CLAUDE_OUT = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 0, claudeWk: 0 });
+/** Only the profiles named here take part: the others would default to development. */
+const withRoles = (roles: Record<string, Partial<RoleTable>>) => ({
+  profiles: PROFILES.filter((p) => p.id in roles),
+  nowMs: NOW,
+  settings: {
+    ...DEFAULT_ROUTER_SETTINGS,
+    blockedProviders: [],
+    entries: Object.entries(roles).map(([profileId, cells]) => ({ profileId, enabled: true, roles: roleTable(cells) })),
+  } satisfies RouterSettings,
 });
+const ids = (res: ReturnType<typeof selectModels>) => res.picks.map((p) => p.profileId);
 
-test("an orchestrator-only profile is handed out for no other role, not even as a fallback", () => {
-  const settings = withRoles({ direct_claude: ["orchestrator"], agy_carbon: ["advisor"] });
+test("work stays in its category: an orche-only profile gets none, not even as a fallback", () => {
+  const world = withRoles({ direct_claude: { orche: ["primary", "light", "advisor"] }, agy_carbon: { dev: ["advisor"] }, agy_neon: { art: ["light"] } });
   for (const role of ["primary", "light", "advisor", "diverse"] as const) {
-    const res = selectModels({ profiles: PROFILES, usage: ORCHESTRATOR_USAGE, settings, role, count: 5, nowMs: NOW });
-    assert.ok(res.picks.length > 0, role);
-    assert.ok(res.picks.every((p) => p.profileId !== "direct_claude"), role);
-    assert.match(res.skipped.find((s) => s.profileId === "direct_claude")?.reason ?? "", /orchestrator only/);
+    assert.deepEqual(ids(selectModels({ ...world, usage: FULL, role, count: 5 })), ["agy_carbon"], role);
+    assert.deepEqual(ids(selectModels({ ...world, usage: FULL, category: "art", role, count: 5 })), ["agy_neon"], role);
   }
-  // Alone and with quota left, it is still not the answer; at the floor it is not the emergency fallback either.
-  const alone = PROFILES.filter((p) => p.id === "direct_claude");
-  assert.deepEqual(selectModels({ profiles: alone, usage: ORCHESTRATOR_USAGE, settings, nowMs: NOW }).picks, []);
-  const atFloor = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 0, claudeWk: 0 });
-  assert.deepEqual(selectModels({ profiles: alone, usage: atFloor, settings, nowMs: NOW }).picks, []);
+  // At the floor it is not the emergency fallback either.
+  const alone = withRoles({ direct_claude: { orche: ["primary"] } });
+  for (const category of CATEGORIES.filter((c) => c !== "orche")) {
+    assert.deepEqual(ids(selectModels({ ...alone, usage: CLAUDE_OUT, category })), [], category);
+  }
 });
 
-test("an orchestrator that also has a work role is handed out in that role", () => {
-  const settings = withRoles({ direct_claude: ["orchestrator", "primary"] });
-  const res = selectModels({ profiles: PROFILES, usage: ORCHESTRATOR_USAGE, settings, role: "primary", nowMs: NOW });
-  assert.equal(res.picks[0].profileId, "direct_claude");
-  assert.equal(res.picks[0].outsideRole, false);
+test("within a category the role comes first, then the category's other roles", () => {
+  const world = withRoles({ agy_carbon: { writing: ["light"] }, agy_claude: { dev: ["primary"] }, direct_claude: { writing: ["primary"], dev: ["light"] } });
+  const res = selectModels({ ...world, usage: FULL, category: "writing", count: 5 });
+  assert.deepEqual(res.picks.map((p) => [p.profileId, p.outsideRole]), [["direct_claude", false], ["agy_carbon", true]]);
+  assert.match(res.picks[1].reason, /outside writing\/primary/);
 });
 
-test("the orchestrator seat: tagged profiles first, then primary ones, then the rest", () => {
-  const settings = withRoles({
-    agy_carbon: ["light"],
-    agy_claude: ["primary"],
-    direct_claude: ["orchestrator"],
-    agy_neon: ["advisor"],
+test("nobody picked: the warning gives the reasons of that category's profiles only", () => {
+  const world = withRoles({ direct_claude: { art: ["primary"] }, agy_neon: { dev: ["primary"] } });
+  const off = { ...world.settings, entries: world.settings.entries.map((e) => ({ ...e, enabled: false })) };
+  const [warning] = selectModels({ ...world, settings: off, usage: FULL, category: "art" }).warnings;
+  assert.match(warning, /art work\. Claude Opus 5\.5: disabled/);
+  assert.doesNotMatch(warning, /Neon/);
+});
+
+test("the user's chat: orche first, then development, never a profile of another category", () => {
+  const world = withRoles({
+    agy_carbon: { dev: ["light"] }, agy_claude: { dev: ["primary"] }, direct_claude: { orche: ["primary"] }, agy_neon: { art: ["primary"] },
   });
-  // Only the four tagged above: the other fixtures would default to primary.
-  const profiles = PROFILES.filter((p) => settings.entries.some((entry) => entry.profileId === p.id));
-  const pick = (usage: ReturnType<typeof makeCliUsage>) =>
-    selectModels({ profiles, usage, settings, role: "orchestrator", count: 5, nowMs: NOW }).picks;
-  assert.deepEqual(pick(ORCHESTRATOR_USAGE).map((p) => p.profileId), ["direct_claude", "agy_claude", "agy_carbon", "agy_neon"]);
-  assert.deepEqual(pick(ORCHESTRATOR_USAGE).slice(0, 2).map((p) => p.outsideRole), [false, true]);
-  // No orchestrator has quota left: the seat goes where a primary request would.
-  const claudeOut = makeCliUsage({ agy3p5h: 80, agy3pWk: 80, agyGem5h: 80, agyGemWk: 80, claude5h: 0, claudeWk: 0 });
-  assert.equal(pick(claudeOut)[0].profileId, "agy_claude");
+  assert.deepEqual(ids(selectModels({ ...world, usage: FULL, category: "orche", count: 5 })), ["direct_claude", "agy_claude", "agy_carbon"]);
+  // Nobody of orche has quota left: it goes where development work would.
+  assert.equal(ids(selectModels({ ...world, usage: CLAUDE_OUT, category: "orche" }))[0], "agy_claude");
+});
+
+test("emergency fallback stays in the category while it can, even with less left", () => {
+  const world = withRoles({ agy_neon: { dev: ["primary"] }, direct_claude: { orche: ["light"] } });
+  const usage = makeCliUsage({ agy3p5h: 0, agy3pWk: 0, agyGem5h: 3, agyGemWk: 3, claude5h: 2, claudeWk: 2 });
+  assert.deepEqual(ids(selectModels({ ...world, usage, category: "orche" })), ["direct_claude"]);
 });

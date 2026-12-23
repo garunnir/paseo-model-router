@@ -2,7 +2,8 @@
 
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
-import { DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
+import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
+import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
@@ -18,6 +19,9 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
     description:
       "Select the best available Paseo agent profile (provider, model, modeId, thinkingOptionId) according to Model Router priority, blocked-provider rules, and live quota windows (including Antigravity 3p vs gemini split). Always call this before spawning subagents, advisors, arena candidates, handovers, or schedules.",
     input: z.object({
+      category: CategorySchema.default("dev").describe(
+        "What the work is. dev = code, tools, technical documents, and writing up a plan or design document once it is decided; art = images, 3D models, visual judgement; writing = text that is itself the result (dialogue, story, descriptions), not technical or design documents; orche = the chat the user talks in, and deciding what to make (game or feature planning): primary = a new tab for the user, light = the report of a finished run, advisor = ideas for a plan or the holes in it. Only profiles the user gave a role in that category answer (orche goes on with dev ones; a named `staff` may come from another).",
+      ),
       role: DelegateRoleSchema.default("primary").describe(
         "primary = main coding/planning; light = faster/lighter tasks; advisor = second opinion preferring a different model family; diverse = distinct models for arena/committee.",
       ),
@@ -54,7 +58,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         ),
     }),
     async execute(input, context) {
-      // Fail closed: the defaults know neither the OFF switches nor which profile is orchestrator only.
+      // Fail closed: the defaults know neither the OFF switches nor which profile is for the user's chat only.
       const [settings, savedRoster] = await Promise.all([policy.read(), roster.read()]);
       if (!settings) {
         return { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
@@ -79,6 +83,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         settings,
         disabledProviders: state.disabledProviders,
         usage: state.usage,
+        category: input.category,
         role: input.role,
         count: input.count,
         callerProvider: context.agent.provider,
@@ -99,14 +104,14 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
               .join("\n")
           : member
             ? `${member.name} (${member.modelLabel}) is not available: ${decision.skipped.map((s) => `${s.name}: ${s.reason}`).join("; ") || "no agent profile runs this model"}. Ask the user before giving the work to someone else.`
-            : "No eligible models available under current Model Router policy.";
+            : `Nobody was picked for ${decision.category}/${decision.role}. Tell the user instead of asking in another category.`;
 
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
       return {
         text: `${summary}${warningBlock}`,
-        structuredContent: decision,
+        structuredContent: toAnswer(decision),
         isError: decision.picks.length === 0,
       };
     },

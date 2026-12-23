@@ -1,10 +1,6 @@
 // The choice itself: who gets the work.
 
-import {
-  isOrchestratorOnly,
-  type RouterRole,
-  type RouterSettings,
-} from "../../shared/policy.ts";
+import { CATEGORIES, type Category, type DelegateRole, type RoleTable, type RouterSettings } from "../../shared/policy.ts";
 import type { RouteDecision, RoutePick, RouterProfile, RouteSkipped } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { evaluateProfiles, type EvaluatedProfile } from "./profile-rows.ts";
@@ -16,7 +12,11 @@ export interface SelectModelsInput {
   disabledProviders?: ReadonlySet<string> | readonly string[];
   usage: readonly NormalizedUsageProvider[];
   settings: RouterSettings;
-  role?: RouterRole;
+  /** Default "dev". */
+  category?: Category;
+  role?: DelegateRole;
+  /** The user named who does it: a role in another category will do, except that `orche` alone stays the user's chat. */
+  named?: boolean;
   count?: number;
   callerProvider?: string | null;
   callerModel?: string | null;
@@ -30,13 +30,30 @@ export interface SelectModelsInput {
 interface Candidate extends EvaluatedProfile {
   modeId: string | null;
   priorityIndex: number;
-  matchesRole: boolean;
+  /** 0 = has the role asked for. */
+  roleRank: number;
   family: string;
+}
+
+/** The categories whose profiles may answer, best first. Only the user's own chat goes on elsewhere: it must not stop. */
+function openCategories(category: Category, named: boolean): Category[] {
+  if (named) return [category, ...CATEGORIES.filter((c) => c !== category && (c !== "orche" || category === "orche"))];
+  return category === "orche" ? ["orche", "dev"] : [category];
+}
+
+/** Category first, then the role within it; null = no role in any of them. */
+function rankRoles(roles: RoleTable, open: readonly Category[], role: DelegateRole): number | null {
+  const at = open.findIndex((category) => roles[category].length > 0);
+  if (at < 0) return null;
+  const cells = roles[open[at]];
+  return at * 2 + (role === "diverse" || cells.includes(role) ? 0 : 1);
 }
 
 export function selectModels(input: SelectModelsInput): RouteDecision {
   const { settings } = input;
-  const role: RouterRole = input.role ?? "primary";
+  const category = input.category ?? "dev";
+  const role = input.role ?? "primary";
+  const open = openCategories(category, input.named ?? false);
   const count = Math.max(1, Math.floor(input.count ?? 1));
 
   const disabled = new Set(Array.from(input.disabledProviders ?? []).map((p) => p.toLowerCase()));
@@ -62,13 +79,15 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       return "excluded by caller";
     }
     // Before the quota, so that it is not the emergency fallback either.
-    if (role !== "orchestrator" && isOrchestratorOnly(rule.roles)) return "orchestrator only: the user's own chat, not handed out";
+    if (rankRoles(rule.roles, open, role) === null) {
+      return `not for ${category} work (only ${CATEGORIES.filter((c) => rule.roles[c].length > 0).join(", ")})`;
+    }
     if (verdict === "usage-unknown") return settings.unknownUsagePolicy === "skip" ? `usage ${quota.status} (policy: skip)` : null;
     return floorReason;
   };
 
   rows.forEach((row, priorityIndex) => {
-    const { profile, rule, quota } = row;
+    const { profile, rule } = row;
     const reason = refusal(row);
     const candidate: Candidate = {
       ...row,
@@ -78,18 +97,11 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
           ? unattendedModeForProvider(profile.provider, profile.modeId)
           : profile.modeId,
       priorityIndex,
-      matchesRole: role === "diverse" || rule.roles.includes(role),
+      roleRank: rankRoles(rule.roles, open, role) ?? Number.MAX_SAFE_INTEGER,
       family: modelFamily(profile.provider, profile.model),
     };
     if (reason === null) return void eligible.push(candidate);
-    skipped.push({
-      profileId: profile.id,
-      name: profile.name,
-      provider: profile.provider,
-      model: profile.model,
-      minRemainingPct: quota.minRemainingPct,
-      reason,
-    });
+    skipped.push({ profileId: profile.id, name: profile.name, reason });
     // Only the floor stands in the way: these are the emergency fallback.
     if (reason === row.floorReason) exhaustedPool.push(candidate);
   });
@@ -98,14 +110,10 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   const callerModelLower = (input.callerModel ?? "").toLowerCase();
   const callerFam = callerProv ? modelFamily(callerProv, input.callerModel ?? null) : null;
 
-  // Role-tagged profiles always precede the fallback ones. The user's chat falls back to the primary profiles first.
-  const fallbackRank = (c: Candidate): number =>
-    c.matchesRole ? 0 : role === "orchestrator" && c.rule.roles.includes("primary") ? 1 : 2;
-
   const sortForRole = (list: Candidate[]): Candidate[] => {
     const copy = [...list];
     copy.sort((a, b) => {
-      const rank = fallbackRank(a) - fallbackRank(b);
+      const rank = a.roleRank - b.roleRank;
       if (rank !== 0) return rank;
 
       if (role === "advisor" && callerFam) {
@@ -139,7 +147,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       c.quota.minRemainingPct !== null
         ? `min ${c.quota.minRemainingPct}% (${formatWindowsSummary(c.quota)})`
         : `usage ${c.quota.status}`;
-    const roleNote = !c.matchesRole ? `, fallback outside '${role}' role` : "";
+    const roleNote = c.roleRank > 0 ? `, fallback outside ${category}/${role}` : "";
     const emergNote = emergencyFallback ? " [emergency fallback: all candidates <= threshold]" : "";
     return {
       profileId: c.profile.id,
@@ -152,8 +160,8 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       minRemainingPct: c.quota.minRemainingPct,
       remaining: { ...c.quota.remaining },
       matchedWindows: c.quota.windows,
-      reason: `priority #${c.priorityIndex + 1} (${quotaText}${roleNote})${emergNote}`,
-      outsideRole: !c.matchesRole,
+      reason: `${quotaText}${roleNote}${emergNote}`,
+      outsideRole: c.roleRank > 0,
       emergencyFallback,
     };
   };
@@ -191,7 +199,9 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   // Emergency fallback if zero eligible candidates exist because every non-blocked candidate was <= threshold.
   if (picks.length === 0 && exhaustedPool.length > 0) {
     const byRemaining = [...exhaustedPool].sort((a, b) => {
-      if (a.matchesRole !== b.matchesRole) return a.matchesRole ? -1 : 1;
+      // The role, then the category; past it only what is left counts.
+      const rank = Math.min(a.roleRank, 2) - Math.min(b.roleRank, 2);
+      if (rank !== 0) return rank;
       const aRem = a.quota.minRemainingPct ?? -1;
       const bRem = b.quota.minRemainingPct ?? -1;
       if (aRem !== bRem) return bRem - aRem;
@@ -215,8 +225,14 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   }
 
   if (picks.length === 0) {
-    warnings.push("No eligible model profiles available under current Model Router policy.");
+    const inCategory = new Set(rows.filter((row) => rankRoles(row.rule.roles, open, role) !== null).map((row) => row.profile.id));
+    const reasons = skipped.filter((s) => inCategory.has(s.profileId)).map((s) => `${s.name}: ${s.reason}`);
+    warnings.push(
+      reasons.length > 0
+        ? `Nobody is available for ${category} work. ${reasons.join("; ")}.`
+        : `No agent profile has a role in '${category}'. The user sets it in Settings → Plugins → Model Router.`,
+    );
   }
 
-  return { role, picks, skipped, warnings };
+  return { category, role, picks, skipped, warnings };
 }

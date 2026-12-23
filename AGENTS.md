@@ -7,7 +7,7 @@ Paseo plugin that decides which agent profile gets work. What it does for the us
 Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` apart; both may import `shared/`, never each other.
 
 - `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, every RPC (`contracts.ts`); `staff/` = who an employee is
-- `server/routing/`: the core, pure functions. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
+- `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"
 - `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the `pick_model` tool
 - `server/paseo/`: everything that talks to Paseo or reads its files
@@ -23,8 +23,9 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 
 ## Used from outside: do not move or rename
 
-- `server/cli.ts` and its JSON output: the session queue in Project_Pictureless runs it from this folder
+- `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder
 - `rules/<model id>.md` and `server/interactive-prompt.ts`: named in the standing Paseo prompt
+- the shape of `policy.json` (`entries[].roles`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - tool `pick_model` and its input; settings ids `policy`, `roster`; RPC names; metadata keys `model-router.*`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
 
 ## Working here

@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_ROUTER_SETTINGS,
-  migrateRouterSettingsV1,
+  migrateRouterSettings,
+  ROUTER_SETTINGS_VERSION,
   type RouterSettings,
   RouterSettingsSchema,
 } from "../../shared/policy.ts";
@@ -28,12 +29,11 @@ export function loadSettings(paseoHome: string): { settings: RouterSettings | nu
       const wrapped = "values" in obj || "version" in obj;
       const values = wrapped ? obj.values : raw;
       const version = wrapped ? obj.version : 1;
-      if ((version !== 1 && version !== 2) || !values || typeof values !== "object" || Array.isArray(values)) {
+      const known = typeof version === "number" && Number.isInteger(version) && version >= 1 && version <= ROUTER_SETTINGS_VERSION;
+      if (!known || !values || typeof values !== "object" || Array.isArray(values)) {
         return { settings: null, source: file };
       }
-      const parsed = RouterSettingsSchema.safeParse(
-        version < 2 ? migrateRouterSettingsV1(values) : values,
-      );
+      const parsed = RouterSettingsSchema.safeParse(migrateRouterSettings(values, version));
       if (parsed.success) {
         return { settings: parsed.data, source: file };
       }
