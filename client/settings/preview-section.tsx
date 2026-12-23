@@ -1,8 +1,9 @@
 import { SettingsCard, SettingsRow, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "react-native";
-import type { RouteDecision } from "../../shared/route.ts";
+import { CATEGORIES } from "../../shared/policy.ts";
+import type { RouteAnswer } from "../../shared/route.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaRemaining } from "../../shared/usage.ts";
-import { KIND_LABEL, ROLE_LABEL, ROLES } from "../labels.ts";
+import { CATEGORY_LABEL, KIND_LABEL, ROLE_LABEL, ROLES } from "../labels.ts";
 import { FONT_SMALL, mutedText } from "./form-style.ts";
 import type { PolicyForm } from "./policy-form.ts";
 
@@ -13,7 +14,7 @@ function formatRemainingSummary(remaining: QuotaRemaining): string | undefined {
   return parts.length > 0 ? `잔여 ${parts.join(" · ")}` : undefined;
 }
 
-function formatDecisionLine(decision: RouteDecision): string {
+function formatDecisionLine(decision: RouteAnswer): string {
   const first = decision.picks[0];
   if (!first) return "가용 모델 없음";
   const modelText = first.model ? `${first.provider}/${first.model}` : first.provider;
@@ -21,7 +22,7 @@ function formatDecisionLine(decision: RouteDecision): string {
   return `${first.name} · ${modelText}${emerg}`;
 }
 
-function decisionHint(decision: RouteDecision): string | undefined {
+function decisionHint(decision: RouteAnswer): string | undefined {
   const first = decision.picks[0];
   if (!first) return decision.warnings[0];
   const summary = formatRemainingSummary(first.remaining) ?? "사용량 미확인";
@@ -35,7 +36,7 @@ function clockText(iso: string): string {
   return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")} 기준`;
 }
 
-/** What each seat would get right now. */
+/** Who would get the work of each category and role right now. */
 export function PreviewSection({ theme, preview, failed, refreshing, onRefresh }: PolicyForm & {
   failed: boolean;
   refreshing: boolean;
@@ -61,12 +62,12 @@ export function PreviewSection({ theme, preview, failed, refreshing, onRefresh }
       }
     >
       <SettingsCard>
-        {ROLES.map((role) => {
-          const decision = preview?.decisions[role];
+        {CATEGORIES.flatMap((category) => ROLES.map((role) => {
+          const decision = preview?.decisions[category][role];
           const emergency = decision?.picks[0]?.emergencyFallback ?? false;
           const none = decision ? decision.picks.length === 0 : false;
           return (
-            <SettingsRow key={role} label={ROLE_LABEL[role]} hint={decision ? decisionHint(decision) : undefined}>
+            <SettingsRow key={`${category}.${role}`} label={`${CATEGORY_LABEL[category]} · ${ROLE_LABEL[role]}`} hint={decision ? decisionHint(decision) : undefined}>
               <Text
                 numberOfLines={2}
                 style={{
@@ -81,7 +82,7 @@ export function PreviewSection({ theme, preview, failed, refreshing, onRefresh }
               </Text>
             </SettingsRow>
           );
-        })}
+        }))}
       </SettingsCard>
     </SettingsSection>
   );

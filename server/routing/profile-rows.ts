@@ -1,7 +1,7 @@
 // The agent profiles in priority order, each with its rule and its quota.
 
 import { inferDefaultEnabled, inferDefaultRoles } from "../../shared/default-rules.ts";
-import type { ProfileRule, RouterSettings } from "../../shared/policy.ts";
+import { hasRoles, type ProfileRule, type RouterSettings } from "../../shared/policy.ts";
 import type { EffectiveProfileRow, RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import type { Verdict } from "../../shared/verdict.ts";
@@ -25,7 +25,7 @@ function resolveEffectiveRules(
       rule: {
         profileId: profile.id,
         enabled: entry.enabled,
-        roles: entry.roles.length > 0 ? [...entry.roles] : inferDefaultRoles(profile),
+        roles: hasRoles(entry.roles) ? entry.roles : inferDefaultRoles(profile),
       },
     });
   }

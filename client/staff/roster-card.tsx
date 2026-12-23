@@ -10,7 +10,7 @@ import type { EffectiveProfileRow } from "../../shared/route.ts";
 import { monthLabel, type MonthRecord, scoreLine } from "../../shared/staff/award.ts";
 import type { StaffMember } from "../../shared/staff/roster.ts";
 import type { StaffCard } from "../../shared/staff/staff-card.ts";
-import { ROLE_LABEL } from "../labels.ts";
+import { rolesText } from "../labels.ts";
 import { canPickPicture, pickPortrait } from "../web/portrait-file.ts";
 import { EditableText } from "./editable-text.tsx";
 import { Portrait } from "./portrait.tsx";
@@ -33,9 +33,7 @@ export function StaffCardView({ card, theme, compact, months, award, rows, work,
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
-  const roles = [...new Set(rows.filter(isUsable).flatMap((row) => row.rule.roles))];
-  /** The orchestrator role is the user's own chat, not work handed out. */
-  const handedOut = roles.filter((role) => role !== "orchestrator");
+  const roles = rolesText(rows.filter(isUsable).map((row) => row.rule.roles));
 
   const upload = async () => {
     setUploading(true);
@@ -119,8 +117,7 @@ export function StaffCardView({ card, theme, compact, months, award, rows, work,
             onSave={(specialty) => onUpdate({ specialty })}
           />
           <Text style={{ ...muted, paddingHorizontal: 8 }}>
-            {roles.includes("orchestrator") ? `${ROLE_LABEL.orchestrator} · ` : ""}
-            {handedOut.length > 0 ? `자동 배정: ${handedOut.map((role) => ROLE_LABEL[role]).join(" · ")}` : "자동 배정 안 함"}
+            {roles ? `자동 배정: ${roles}` : "자동 배정 안 함"}
           </Text>
         </View>
       </View>

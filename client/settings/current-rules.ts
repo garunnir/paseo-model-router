@@ -1,4 +1,4 @@
-import type { ProfileRule } from "../../shared/policy.ts";
+import { hasRoles, type ProfileRule } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 
 /**
@@ -10,7 +10,7 @@ export function currentRules(entries: readonly ProfileRule[], rows: readonly Eff
   const saved = entries.flatMap((entry) => {
     const rule = shown.get(entry.profileId);
     if (!rule) return [];
-    return [entry.roles.length > 0 ? entry : { ...entry, roles: rule.roles }];
+    return [hasRoles(entry.roles) ? entry : { ...entry, roles: rule.roles }];
   });
   const known = new Set(saved.map((rule) => rule.profileId));
   return [...saved, ...rows.map((row) => row.rule).filter((rule) => !known.has(rule.profileId))];

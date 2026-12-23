@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { profileFor } from "../../shared/verdict.ts";
-import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, roleTable } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { applyThroughComposer } from "../../shared/staff/apply-profile.ts";
 import { findStaff, staffKeyOfLabel } from "../../shared/staff/find-staff.ts";
@@ -29,12 +29,12 @@ const settings = {
   unknownUsagePolicy: "allow" as const,
   blockedProviders: ["opencode"],
   entries: [
-    { profileId: "agy_opus", enabled: true, roles: ["primary" as const] },
-    { profileId: "opus55", enabled: true, roles: ["primary" as const] },
-    { profileId: "opus", enabled: true, roles: ["primary" as const] },
-    { profileId: "sonnet", enabled: true, roles: ["light" as const] },
-    { profileId: "fable", enabled: false, roles: ["advisor" as const] },
-    { profileId: "oc_fable", enabled: true, roles: ["primary" as const] },
+    { profileId: "agy_opus", enabled: true, roles: roleTable({ dev: ["primary"] }) },
+    { profileId: "opus55", enabled: true, roles: roleTable({ dev: ["primary"] }) },
+    { profileId: "opus", enabled: true, roles: roleTable({ dev: ["primary"] }) },
+    { profileId: "sonnet", enabled: true, roles: roleTable({ dev: ["light"] }) },
+    { profileId: "fable", enabled: false, roles: roleTable({ dev: ["advisor"] }) },
+    { profileId: "oc_fable", enabled: true, roles: roleTable({ dev: ["primary"] }) },
   ],
 };
 const roster = RosterSchema.parse({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
@@ -82,11 +82,15 @@ describe("staff", () => {
   it("naming someone overrides neither the routing switch nor a blocked provider", () => {
     assert.deepEqual(picksOf("claude-fable-5-2", "primary"), []);
   });
-  it("naming an orchestrator-only employee hands out nobody", () => {
-    const orchestrator = { ...settings, entries: settings.entries.map((e) => (e.profileId === "opus" ? { ...e, roles: ["orchestrator" as const] } : e)) };
-    const decision = selectStaff({ profiles: PROFILES, settings: orchestrator, usage: [], role: "primary" }, "claude-opus-5-6");
+  it("naming wins over the category, except for an employee who only has the user's chat", () => {
+    const chatOnly = { ...settings, entries: settings.entries.map((e) => (e.profileId === "opus" ? { ...e, roles: roleTable({ orche: ["primary"] }) } : e)) };
+    const decision = selectStaff({ profiles: PROFILES, settings: chatOnly, usage: [], role: "primary" }, "claude-opus-5-6");
     assert.deepEqual(decision.picks, []);
-    assert.match(decision.skipped[0].reason, /orchestrator only/);
+    assert.match(decision.skipped[0].reason, /not for dev work \(only orche\)/);
+    const planning = selectStaff({ profiles: PROFILES, settings: chatOnly, usage: [], category: "orche" }, "claude-opus-5-6");
+    assert.deepEqual(planning.picks.map((p) => p.profileId), ["opus"]);
+    const art = selectStaff({ profiles: PROFILES, settings, usage: [], category: "art" }, "claude-opus-5-6");
+    assert.deepEqual(art.picks.map((p) => [p.profileId, p.outsideRole]), [["opus", true]]);
   });
   it("an employee at the quota floor is reported, not used up and not replaced", () => {
     const usage = ["claude", "antigravity"].map((providerId) => ({

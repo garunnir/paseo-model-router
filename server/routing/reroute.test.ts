@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, roleTable, type RouterSettings } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { normalizeUsageReports } from "../usage/normalize.ts";
 import { planReroute } from "./reroute.ts";
@@ -155,28 +155,28 @@ test("planReroute never escalates a readOnly (plan) session into a non-plan targ
   assert.equal(plan.kind, "no-target");
 });
 
-test("planReroute for the user's chat moves to an orchestrator first, else as a primary request would", () => {
+test("planReroute for the user's chat moves to an orche profile first, else as a primary request would", () => {
   const profiles: RouterProfile[] = [
     PROFILES[1],
     { id: "claude_opus", name: "Claude Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto", thinkingOptionId: "high" },
     PROFILES[0],
   ];
-  const settings = (orchestrator: string): RouterSettings => ({
+  const settings = (chat: string): RouterSettings => ({
     ...DEFAULT_ROUTER_SETTINGS,
     quotaThresholdsByPool: { "antigravity:3p": { weekly: 20 } },
-    entries: profiles.map((p) => ({ profileId: p.id, enabled: true, roles: [p.id === orchestrator ? "orchestrator" : "primary"] })),
+    entries: profiles.map((p) => ({ profileId: p.id, enabled: true, roles: roleTable(p.id === chat ? { orche: ["primary"] } : { dev: ["primary"] }) })),
   });
-  const move = (orchestrator: string, role?: "orchestrator") => {
+  const move = (chat: string, category?: "orche") => {
     const plan = planReroute({
-      profiles, usage: USAGE, settings: settings(orchestrator), provider: "antigravity", model: "claude-opus-5-5",
-      requireOtherPool: true, requireModel: true, role,
+      profiles, usage: USAGE, settings: settings(chat), provider: "antigravity", model: "claude-opus-5-5",
+      requireOtherPool: true, requireModel: true, category,
     });
     return plan.kind === "move" ? plan.target.profileId : plan.kind;
   };
-  assert.equal(move("claude_opus", "orchestrator"), "claude_opus");
-  // The only orchestrator is the exhausted chat itself: priority order of the primary profiles.
-  assert.equal(move("agy_claude", "orchestrator"), "agy_neon");
-  // A reroute that is not the user's chat never lands on an orchestrator-only profile, even when no other is left.
+  assert.equal(move("claude_opus", "orche"), "claude_opus");
+  // The only orche profile is the exhausted chat itself: priority order of the primary profiles.
+  assert.equal(move("agy_claude", "orche"), "agy_neon");
+  // A reroute that is not the user's chat never lands on an orche-only profile, even when no other is left.
   const plan = planReroute({
     profiles: [profiles[1], profiles[2]], usage: USAGE, settings: settings("claude_opus"), provider: "antigravity", model: "claude-opus-5-5",
     requireOtherPool: true, requireModel: true,
@@ -194,13 +194,13 @@ test("planReroute looks past any number of candidates that cannot take the sessi
     unknownUsagePolicy: "allow",
     quotaThresholdsByPool: { claude: { weekly: 99 } },
     entries: [
-      ...gemini.map((p) => ({ profileId: p.id, enabled: true, roles: ["orchestrator" as const] })),
-      { profileId: planCapable.id, enabled: true, roles: ["primary" as const] },
+      ...gemini.map((p) => ({ profileId: p.id, enabled: true, roles: roleTable({ orche: ["primary"] }) })),
+      { profileId: planCapable.id, enabled: true, roles: roleTable({ dev: ["primary"] }) },
     ],
   };
   const plan = planReroute({
     profiles: [...gemini, planCapable], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5",
-    requireOtherPool: true, requireModel: true, readOnly: true, role: "orchestrator",
+    requireOtherPool: true, requireModel: true, readOnly: true, category: "orche",
   });
   assert.equal(plan.kind === "move" ? plan.target.profileId : plan.kind, "oc_plan");
 });

@@ -1,7 +1,7 @@
 // What the router works on and answers with.
 
 import { z } from "zod";
-import { ProfileRuleSchema, QuotaThresholdsSchema, RouterRoleSchema } from "./policy.ts";
+import { CategorySchema, DelegateRoleSchema, ProfileRoleSchema, ProfileRuleSchema, QuotaThresholdsSchema } from "./policy.ts";
 import { MatchedQuotaWindowSchema, QuotaRemainingSchema } from "./usage.ts";
 import { VerdictSchema } from "./verdict.ts";
 
@@ -34,23 +34,27 @@ export const RoutePickSchema = z.object({
 });
 export type RoutePick = z.infer<typeof RoutePickSchema>;
 
-export const RouteSkippedSchema = z.object({
-  profileId: z.string(),
-  name: z.string(),
-  provider: z.string(),
-  model: z.string().nullable(),
-  minRemainingPct: z.number().nullable(),
-  reason: z.string(),
-});
-export type RouteSkipped = z.infer<typeof RouteSkippedSchema>;
-
-export const RouteDecisionSchema = z.object({
-  role: RouterRoleSchema,
+/** What the asker is told. */
+export const RouteAnswerSchema = z.object({
+  category: CategorySchema,
+  role: DelegateRoleSchema,
   picks: z.array(RoutePickSchema),
-  skipped: z.array(RouteSkippedSchema),
   warnings: z.array(z.string()),
 });
-export type RouteDecision = z.infer<typeof RouteDecisionSchema>;
+export type RouteAnswer = z.infer<typeof RouteAnswerSchema>;
+
+export interface RouteSkipped {
+  profileId: string;
+  name: string;
+  reason: string;
+}
+
+export interface RouteDecision extends RouteAnswer {
+  skipped: RouteSkipped[];
+}
+
+/** Without the models passed over: they matter only when nobody is picked, and then a warning names them. */
+export const toAnswer = ({ category, role, picks, warnings }: RouteDecision): RouteAnswer => ({ category, role, picks, warnings });
 
 export const EffectiveProfileRowSchema = z.object({
   profile: RouterProfileSchema,
@@ -67,11 +71,6 @@ export const PreviewSnapshotSchema = z.object({
   disabledProviders: z.array(z.string()),
   effectiveRows: z.array(EffectiveProfileRowSchema),
   poolRemaining: z.record(z.string(), QuotaRemainingSchema).default({}),
-  decisions: z.object({
-    primary: RouteDecisionSchema,
-    light: RouteDecisionSchema,
-    advisor: RouteDecisionSchema,
-    orchestrator: RouteDecisionSchema,
-  }),
+  decisions: z.record(CategorySchema, z.record(ProfileRoleSchema, RouteAnswerSchema)),
 });
 export type PreviewSnapshot = z.infer<typeof PreviewSnapshotSchema>;

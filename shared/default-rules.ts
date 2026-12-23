@@ -1,9 +1,13 @@
 // The rule a profile gets until the user has set one.
 
-import type { ProfileRole } from "./policy.ts";
+import { type ProfileRole, type RoleTable, roleTable } from "./policy.ts";
 import type { RouterProfile } from "./route.ts";
 
-export function inferDefaultRoles(profile: Pick<RouterProfile, "provider" | "model" | "name">): ProfileRole[] {
+/** Development only: which models are good at the rest is the user's to say. */
+export const inferDefaultRoles = (profile: Pick<RouterProfile, "provider" | "model" | "name">): RoleTable =>
+  roleTable({ dev: inferDevRoles(profile) });
+
+function inferDevRoles(profile: Pick<RouterProfile, "provider" | "model" | "name">): ProfileRole[] {
   const haystack = `${profile.provider}/${profile.model ?? ""} ${profile.name}`.toLowerCase();
   if (/(?:^|[-_/\s])(carbon|sonnet|haiku|flash|mini|lite)(?:$|[-_/\s])/.test(haystack)) {
     return ["light", "advisor"];

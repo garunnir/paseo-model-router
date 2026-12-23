@@ -1,6 +1,6 @@
 // Whether a session has to leave its model, and for which one.
 
-import type { RouterSettings } from "../../shared/policy.ts";
+import type { Category, RouterSettings } from "../../shared/policy.ts";
 import { quotaPoolKey } from "../../shared/quota-pools.ts";
 import type { RoutePick, RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
@@ -20,8 +20,8 @@ export interface PlanRerouteInput {
   /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
   requireModel?: boolean;
   readOnly?: boolean;
-  /** "orchestrator" when the session being moved is the user's own chat. Default "primary". */
-  role?: "primary" | "orchestrator";
+  /** "orche" when the session being moved is the user's own chat. Default "dev". */
+  category?: Category;
   nowMs?: number;
 }
 
@@ -43,7 +43,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     disabledProviders: input.disabledProviders,
     usage: input.usage,
     settings: input.settings,
-    role: input.role ?? "primary",
+    category: input.category,
     // Every candidate: the conditions below may turn down any number of the first ones.
     count: input.profiles.length,
     callerProvider: input.provider,

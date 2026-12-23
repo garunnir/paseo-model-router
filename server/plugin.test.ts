@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it, mock } from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, roleTable, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
 process.env.PASEO_HOME = home;
@@ -119,6 +119,16 @@ describe("pick_model", () => {
     assert.match(result.text, /^1\. Opus \(claude\/claude-opus-5-6, mode=auto, thinking=high\)/);
     assert.equal(result.structuredContent.picks[0].profileId, "opus");
   });
+  it("the models passed over are not in the answer, however low their quota", async () => {
+    const result = await start({ left: { claude: 1 } }).pick({});
+    assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings"]);
+    assert.doesNotMatch(JSON.stringify(result), /opus/i);
+  });
+  it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {
+    const result = await start({}).pick({ category: "art" });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /No agent profile has a role in 'art'.*Settings/);
+  });
   it("keeps to a named employee, and says who there is when the name is unknown", async () => {
     const plugin = start({ staff: { "gemini-neon-4": { nickname: "네온" } } });
     assert.equal((await plugin.pick({ staff: "네온" })).structuredContent.picks[0].profileId, "neon");
@@ -217,25 +227,26 @@ describe("after a turn", () => {
 });
 
 describe("screens", () => {
-  it("the preview lists every profile and answers for each seat", async () => {
+  it("the preview lists every profile and answers for each category and role", async () => {
     const preview = await start({}).call("router.preview", {});
     assert.deepEqual(preview.effectiveRows.map((row: any) => row.profile.id), ["opus", "neon", "astra"]);
-    assert.deepEqual(Object.keys(preview.decisions), ["primary", "light", "advisor", "orchestrator"]);
+    assert.deepEqual(Object.keys(preview.decisions), ["dev", "art", "writing", "orche"]);
+    assert.deepEqual(Object.keys(preview.decisions.art), ["primary", "light", "advisor"]);
     assert.equal(preview.poolRemaining.claude.weekly, 80);
   });
   it("a send to a profile switched off is refused before the daemon is asked", async () => {
-    const plugin = start({ policy: { entries: [{ profileId: "neon", enabled: false, roles: ["primary"] }] } });
+    const plugin = start({ policy: { entries: [{ profileId: "neon", enabled: false, roles: roleTable({ dev: ["primary"] }) }] } });
     await assert.rejects(plugin.call("staff.send", { agentId: "a", profileId: "neon", text: "x", messageId: "m" }), /쓸 수 없습니다/);
   });
   it("one verdict per profile, whatever else is true of it", async () => {
     const plugin = start({
-      policy: { blockedProviders: ["codex"], entries: [{ profileId: "astra", enabled: false, roles: ["primary"] }, { profileId: "neon", enabled: false, roles: ["primary"] }] },
+      policy: { blockedProviders: ["codex"], entries: [{ profileId: "astra", enabled: false, roles: roleTable({ dev: ["primary"] }) }, { profileId: "neon", enabled: false, roles: roleTable({ dev: ["primary"] }) }] },
       left: { claude: 1, gemini: 1, codex: 1 },
     });
     const { effectiveRows, decisions } = await plugin.call("router.preview", {});
     const verdicts = Object.fromEntries(effectiveRows.map((row: any) => [row.profile.id, row.verdict]));
     assert.deepEqual(verdicts, { astra: "provider-blocked", neon: "off", opus: "at-floor" });
-    assert.match(decisions.primary.skipped.find((s: any) => s.profileId === "astra").reason, /is blocked/);
+    assert.deepEqual(decisions.dev.primary.picks.map((p: any) => [p.profileId, p.emergencyFallback]), [["opus", true]]);
   });
 });
 
