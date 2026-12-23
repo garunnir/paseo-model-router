@@ -23,8 +23,8 @@ describe("the text a session is given", () => {
   });
   it("goes by who the session answers to and by its category", () => {
     const table = (audience: Audience) => CATEGORIES.map((category) => promptFiles(audience, category).join(" "));
-    assert.deepEqual(table("root"), ["interactive.md delegation.md dev.md", "interactive.md art.md", "interactive.md writing.md", "interactive.md delegation.md"]);
-    for (const audience of ["delegated", "helper"] as const) assert.deepEqual(table(audience), ["dev.md", "art.md", "writing.md", ""]);
+    assert.deepEqual(table("root"), ["interactive.md delegation.md dev.md", "interactive.md", "interactive.md", "interactive.md delegation.md"]);
+    for (const audience of ["delegated", "helper"] as const) assert.deepEqual(table(audience), ["dev.md", "", "", ""]);
     assert.deepEqual(table("queue"), ["dev.md", "dev.md", "dev.md", "dev.md"]);
     assert.deepEqual(table("none"), ["", "", "", ""]);
   });
@@ -55,9 +55,9 @@ describe("the text a session is given", () => {
   });
   it("a file that is missing is logged, and the session opens with the rest", async (t) => {
     const errors = t.mock.method(console, "error", () => {}).mock;
-    const texts = await sessionPrompts("delegated", "art", path.join(ROOT, "no-such-folder"));
+    const texts = await sessionPrompts("delegated", "dev", path.join(ROOT, "no-such-folder"));
     assert.equal(texts.length, 1);
-    assert.match(String(errors.calls[0].arguments[0]), /prompts\/art\.md skipped/);
+    assert.match(String(errors.calls[0].arguments[0]), /prompts\/dev\.md skipped/);
   });
 });
 

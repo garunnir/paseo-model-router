@@ -5,16 +5,17 @@ import path from "node:path";
 import type { Category } from "../shared/policy.ts";
 import type { Audience } from "../shared/session-category.ts";
 
-/** `orche` has no text of its own: what it needs is in the two files for the user's chats. */
-const CATEGORY_FILES: Record<Category, string[]> = { dev: ["dev.md"], art: ["art.md"], writing: ["writing.md"], orche: [] };
+/** Development alone has text of its own. What holds for another category is what the user had remembered for it (standing memory). */
+const DEV_FILES = ["dev.md"];
 
 export function promptFiles(audience: Audience, category: Category): string[] {
   if (audience === "none") return [];
   // A queue worker's rules are the queue's own prompt; the engineering principles it always had come from here.
-  if (audience === "queue") return CATEGORY_FILES.dev;
-  if (audience !== "root") return CATEGORY_FILES[category];
+  if (audience === "queue") return DEV_FILES;
+  const own = category === "dev" ? DEV_FILES : [];
+  if (audience !== "root") return own;
   const handsOutWork = category === "orche" || category === "dev";
-  return ["interactive.md", ...(handsOutWork ? ["delegation.md"] : []), ...CATEGORY_FILES[category]];
+  return ["interactive.md", ...(handsOutWork ? ["delegation.md"] : []), ...own];
 }
 
 /** Says which text counts: Codex keeps what an earlier opening of the chat was told. */

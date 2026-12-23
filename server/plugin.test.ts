@@ -154,7 +154,8 @@ describe("session open", () => {
     assert.match(request.appendSystemPrompt[3], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
     assert.match(request.appendSystemPrompt[4], /칸나 = Claude Opus 5\.6/);
     const art = await plugin.open({ metadata: { "model-router.category": "art" } });
-    assert.deepEqual(told(art).slice(1, 4), ["Session category", "Paseo interactive-session rules", "Art work"]);
+    // Outside `dev` and `orche`: neither the engineering principles nor the rules for handing out work.
+    assert.deepEqual(told(art), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Staff nicknames the user gave to models", "Standing memory"]);
   });
   it("a session that answers to another agent gets the text of its category, not the rules for the user's chats", async () => {
     const plugin = start({});
