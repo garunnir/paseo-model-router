@@ -14,7 +14,6 @@ process.env.PASEO_HOME = home;
 writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: fileURLToPath(new URL("..", import.meta.url)) } } }));
 process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
-const { WHEN_TO_REMEMBER } = await import("./hooks/remember-tool.ts");
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -348,11 +347,6 @@ describe("remember_instruction", () => {
     assert.equal(saved().length, 1);
     const { entries, projects } = await plugin.call("memory.list", {});
     assert.deepEqual([entries, projects], [saved(), [saved()[0].project]]);
-  });
-  it("tells when to use it in the words the user's chats are told", async () => {
-    const { tools, appendSystemPrompt } = await start({}).open();
-    assert.ok(tools[1].description.includes(WHEN_TO_REMEMBER));
-    assert.ok(appendSystemPrompt[2].includes(WHEN_TO_REMEMBER));
   });
 });
 

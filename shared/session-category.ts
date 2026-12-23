@@ -19,7 +19,7 @@ export type Origin = "root" | "delegated";
 
 /** Queue workers carry this label (session-queue runner). */
 export const QUEUE_WORKER_LABEL = "sq.run";
-/** Paseo puts it on every agent another agent created, a new tab for the user included. */
+/** Paseo puts it on every agent another agent created, unless that one was created `detached`. */
 const PARENT_LABEL = "paseo.parent-agent-id";
 
 export type Audience = "none" | "queue" | "helper" | "delegated" | "root";

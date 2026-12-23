@@ -52,6 +52,9 @@ describe("the text a session is given", () => {
     const text = readFileSync(path.join(ROOT, "prompts", "interactive.md"), "utf8");
     assert.match(text, /category: this session's own/);
     assert.match(text, /`model-router\.origin` set to `root`/);
+    // `create_agent` refuses an argument it does not know. Detached: not a subagent of the chat it comes from, nor archived with it.
+    assert.match(text, /`detached: true`/);
+    assert.doesNotMatch(text, /notifyOnFinish/);
   });
   it("a file that is missing is logged, and the session opens with the rest", async (t) => {
     const errors = t.mock.method(console, "error", () => {}).mock;
