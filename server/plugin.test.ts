@@ -28,6 +28,8 @@ interface World {
   staff?: Record<string, { nickname: string }>;
   left?: { claude?: number; gemini?: number; codex?: number };
   agent?: Record<string, unknown>;
+  /** Paseo does not answer for its config. */
+  daemon?: "down";
 }
 
 let stop: (() => unknown) | undefined;
@@ -41,28 +43,43 @@ function start(world: World) {
   const hooks: Record<string, ((event: any, context: any) => Promise<any>)[]> = {};
   const handlers: Record<string, (input: any, context: any) => Promise<any>> = {};
   const notes: { title: string; key: string }[] = [];
-  const read = (id: string) => async () => {
+  let revision = 1;
+  const stored = (id: string) => {
     if (id === "roster") return { status: "ready", values: { staff: world.staff ?? {} }, revision: "1" };
     if (world.policy === "unreadable") return { status: "invalid", error: "broken" };
     const values = { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [], profileModelsOnly: false, ...world.policy };
-    return { status: "ready", values, revision: "1" };
+    return { status: "ready", values, revision: String(revision) };
   };
+  const told: Record<string, ((state: unknown) => void)[]> = {};
+  let whileUsageIsRead: (() => void) | undefined;
   const paseo = {
-    config: { get: async () => ({ config: { agentProfiles: PROFILES, providers: {} } }) },
+    config: {
+      get: async () => {
+        if (world.daemon === "down") throw new Error("the daemon does not answer");
+        return { config: { agentProfiles: PROFILES, providers: {} } };
+      },
+    },
     providers: {
       listAvailable: async () => ({ providers: [] }),
-      listUsage: async () => ({
-        providers: [
-          report("claude", "weekly", world.left?.claude ?? 80),
-          report("antigravity", "gemini-weekly", world.left?.gemini ?? 80),
-          report("codex", "weekly", world.left?.codex ?? 80),
-        ],
-      }),
+      listUsage: async () => {
+        whileUsageIsRead?.();
+        whileUsageIsRead = undefined;
+        return {
+          providers: [
+            report("claude", "weekly", world.left?.claude ?? 80),
+            report("antigravity", "gemini-weekly", world.left?.gemini ?? 80),
+            report("codex", "weekly", world.left?.codex ?? 80),
+          ],
+        };
+      },
     },
     agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } }) }) },
   };
   stop = contribute({
-    registerSettings: ({ id }: { id: string }) => ({ read: read(id), subscribe: () => () => {} }),
+    registerSettings: ({ id }: { id: string }) => ({
+      read: async () => stored(id),
+      subscribe: (listener: (state: unknown) => void) => ((told[id] ??= []).push(listener), () => {}),
+    }),
     handle: (contract: { name: string }, handler: any) => void (handlers[contract.name] = handler),
     addHook: (name: string, hook: any) => {
       (hooks[name] ??= []).push(hook);
@@ -85,6 +102,14 @@ function start(world: World) {
       for (const hook of hooks["agent.turn.after"]) await hook(event, { paseo });
     },
     call: (name: string, input: object) => handlers[name](input, { paseo }),
+    /** The user saves the policy while the plugin next waits for the usage; Paseo tells the plugin within the save. */
+    savesWhileUsageIsRead(policy: Partial<RouterSettings>) {
+      whileUsageIsRead = () => {
+        world.policy = { ...(world.policy as object), ...policy };
+        revision += 1;
+        for (const listener of told.policy) listener(stored("policy"));
+      };
+    },
     async pick(input: object) {
       const { tools } = await this.open();
       return tools[0].execute({ role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude" } });
@@ -141,9 +166,10 @@ describe("pick_model", () => {
     assert.equal(result.isError, true);
     assert.match(result.text, /not available: .*quota.*Ask the user/);
   });
-  it("picks nobody while the policy cannot be read", async () => {
-    const result = await start({ policy: "unreadable" }).pick({});
+  it("picks nobody while the policy cannot be read, and says so whatever the daemon answers", async () => {
+    const result = await start({ policy: "unreadable", daemon: "down" }).pick({});
     assert.equal(result.isError, true);
+    assert.match(result.text, /could not read its policy/);
     assert.equal(result.structuredContent, undefined);
   });
 });
@@ -254,12 +280,36 @@ describe("screens", () => {
   });
 });
 
+describe("a policy saved while the usage is read counts: what is done goes by the policy as saved then", () => {
+  const off = (profileId: string) => ({ entries: ruleLists({ dev: [{ profileId, enabled: false, roles: ["primary"] }] }) });
+  it("pick_model does not answer with a profile switched off meanwhile", async () => {
+    const plugin = start({});
+    plugin.savesWhileUsageIsRead(off("opus"));
+    assert.equal((await plugin.pick({})).structuredContent.picks[0].profileId, "neon");
+  });
+  it("automatic fallback does not go to a profile switched off meanwhile", async () => {
+    const plugin = start({ policy: { createGuardMode: "auto-fallback" }, left: { claude: 1 } });
+    plugin.savesWhileUsageIsRead(off("neon"));
+    assert.equal((await plugin.create({ model: "claude-opus-5-6" })).config.provider, "codex");
+  });
+  it("a provider blocked meanwhile is refused", async () => {
+    const plugin = start({ policy: { createGuardMode: "auto-fallback" }, left: { claude: 1 } });
+    plugin.savesWhileUsageIsRead({ blockedProviders: ["claude"] });
+    await assert.rejects(plugin.create({ model: "claude-opus-5-6" }), /is blocked/);
+  });
+  it("a send to a profile switched off meanwhile is refused", async () => {
+    const plugin = start({});
+    plugin.savesWhileUsageIsRead(off("neon"));
+    await assert.rejects(plugin.call("staff.send", { agentId: "a", profileId: "neon", text: "x", messageId: "m" }), /쓸 수 없습니다/);
+  });
+});
+
 describe("while the policy cannot be read, nothing acts on the defaults", () => {
   it("the screens get an error instead of profiles that look switched on", async () => {
     await assert.rejects(start({ policy: "unreadable" }).call("router.preview", {}), /읽지 못했습니다/);
   });
-  it("a send to an employee is refused", async () => {
-    const send = start({ policy: "unreadable" }).call("staff.send", { agentId: "a", profileId: "opus", text: "x", messageId: "m" });
+  it("a send to an employee is refused, for that reason whatever the daemon answers", async () => {
+    const send = start({ policy: "unreadable", daemon: "down" }).call("staff.send", { agentId: "a", profileId: "opus", text: "x", messageId: "m" });
     await assert.rejects(send, /읽지 못해/);
   });
   it("an agent is created as asked, Codex too, and the log says it was not checked", async () => {

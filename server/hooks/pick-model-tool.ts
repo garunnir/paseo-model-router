@@ -59,11 +59,8 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
     }),
     async execute(input, context) {
       // Fail closed: the defaults know neither the OFF switches nor which profile is for the user's chat only.
-      const [settings, savedRoster] = await Promise.all([policy.read(), roster.read()]);
-      if (!settings) {
-        return { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
-      }
-      const staff = savedRoster ?? EMPTY_ROSTER;
+      const unreadable = { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
+      if (!(await policy.read())) return unreadable;
       const [state, callerRefetch] = await Promise.all([
         fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
         context.paseo.agents
@@ -71,6 +68,10 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
           .refresh()
           .catch(() => null),
       ]);
+      // The policy is read again last, after every wait: the answer is of the policy as saved when it is given.
+      const staff = (await roster.read()) ?? EMPTY_ROSTER;
+      const settings = await policy.read();
+      if (!settings) return unreadable;
       const callerModel = callerRefetch?.agent.model ?? null;
       const cards = staffKeys(staff, state.profiles.map((p) => p.model)).map((key) => staffCard(staff, key));
       const member = input.staff ? findStaff(cards, input.staff) : null;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../shared/policy.ts";
 import { addChatMove } from "./move-chat.ts";
 
 const PROFILES = [
@@ -14,6 +14,9 @@ const usage = (providerId: string, id: string, remainingPct: number) => ({
 /** A chat on Claude at its floor, with room left on Gemini. */
 function start(send: (input: any) => Promise<any>, reads: object[] = []) {
   let turnAfter: any;
+  let saved: RouterSettings = DEFAULT_ROUTER_SETTINGS;
+  /** What happens while the hook waits: for the usage, and for the state of the chat. */
+  const during: { usage?: () => void; chatState?: () => void } = {};
   const notes: { title: string; body: string }[] = [];
   const server = {
     addHook: (_name: string, hook: any) => ((turnAfter = hook), () => {}),
@@ -23,15 +26,18 @@ function start(send: (input: any) => Promise<any>, reads: object[] = []) {
     config: { get: async () => ({ config: { agentProfiles: PROFILES } }) },
     providers: {
       listAvailable: async () => null,
-      listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80)] }),
+      listUsage: async () => (during.usage?.(), { providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80)] }),
     },
-    agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }) },
+    agents: {
+      ref: () => ({ refresh: async () => (during.chatState?.(), { agent: { status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }),
+    },
   };
   // No refresh through the paseo binary in a test.
   process.env.PASEO_BIN = "no-paseo-here";
-  addChatMove(server as any, { read: async () => DEFAULT_ROUTER_SETTINGS } as any, send);
+  addChatMove(server as any, { read: async () => saved } as any, send);
   const agent = { id: "a", provider: "claude", workspaceId: "w" };
-  return { notes, turnEnds: () => turnAfter({ agent, outcome: { kind: "completed" } }, { paseo }) as Promise<void> };
+  const saves = (change: Partial<RouterSettings>) => void (saved = { ...saved, ...change });
+  return { notes, during, saves, turnEnds: () => turnAfter({ agent, outcome: { kind: "completed" } }, { paseo }) as Promise<void> };
 }
 
 describe("moving a chat", () => {
@@ -62,6 +68,28 @@ describe("moving a chat", () => {
       await chat.turnEnds();
       assert.deepEqual([sends, chat.notes], [0, []]);
     }
+  });
+  it("goes by the policy as saved when it sends, not as it was when the turn ended", async (t) => {
+    // The hook logs what it throws: a move that failed would look like one that was not made.
+    const error = t.mock.method(console, "error", () => {});
+    const off = [{ profileId: "neon", enabled: false, roles: ["primary" as const] }];
+    const neonOff = { entries: ruleLists({ dev: off, orche: off }) };
+    // Saved while the usage is read: a profile switched off is not moved to, and with the moving switched off nothing is said.
+    for (const [change, said] of [[neonOff, ["Model Router: 넘겨줄 모델 없음"]], [{ midSessionSwitch: "off" }, []]] as const) {
+      let sends = 0;
+      const chat = start(async () => ((sends += 1), { status: "sent" }));
+      chat.during.usage = () => chat.saves(change);
+      await chat.turnEnds();
+      assert.deepEqual([sends, chat.notes.map((note) => note.title)], [0, said]);
+    }
+    // Saved during the last wait before the send: the second time the hook asks whether the chat is still idle.
+    let sends = 0;
+    let asked = 0;
+    const chat = start(async () => ((sends += 1), { status: "sent" }));
+    chat.during.chatState = () => void ((asked += 1) === 2 && chat.saves(neonOff));
+    await chat.turnEnds();
+    assert.deepEqual([asked, sends, chat.notes], [2, 0, []]);
+    assert.deepEqual(error.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("move failed")), []);
   });
   it("a refused move is not reported as done", async (t) => {
     const error = t.mock.method(console, "error", () => {});

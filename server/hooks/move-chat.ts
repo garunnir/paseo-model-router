@@ -4,7 +4,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
 import { QUEUE_WORKER_LABEL } from "../interactive-prompt.ts";
-import { fetchDaemonState } from "../paseo/daemon-state.ts";
+import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
 import { planReroute } from "../routing/reroute.ts";
@@ -28,9 +28,12 @@ export function addChatMove(
     // Claimed before the first wait, or a second turn end could slip in.
     handingOver.add(agent.id);
     try {
-      // Fail closed: do not move chats if settings failed to load.
-      const settings = await policy.read();
-      if (!settings || settings.midSessionSwitch !== "handover") return;
+      // The policy as saved now, while it has chats moved. Fail closed: no move when it cannot be read.
+      const moving = async () => {
+        const settings = await policy.read();
+        return settings?.midSessionSwitch === "handover" ? settings : null;
+      };
+      if (!(await moving())) return;
 
       const ref = paseo.agents.ref(agent.id);
       const readIdle = async () => {
@@ -49,28 +52,35 @@ export function addChatMove(
       const isAgy = agent.provider.toLowerCase() === "antigravity";
       const refreshed = isAgy && canRefresh();
       if (refreshed) lastUsageRefreshMs = Date.now();
-      // The user's own chat: it moves to an `orche` profile first.
-      const planMove = async (refresh: boolean) => {
-        const state = await fetchDaemonState(paseo, refresh);
-        return planReroute({
-          profiles: state.profiles,
-          disabledProviders: state.disabledProviders,
-          usage: state.usage,
-          settings,
-          provider: agent.provider,
-          model,
-          requireOtherPool: true,
-          requireModel: true,
-          readOnly: isReadOnly,
-          category: "orche",
-        });
+      // The user's own chat: it moves to an `orche` profile first. The policy is read here, after the wait for the
+      // usage, not when the turn ended: the user may have switched a profile, or the moving, off meanwhile.
+      const planFrom = async (state: DaemonState) => {
+        const settings = await moving();
+        return (
+          settings &&
+          planReroute({
+            profiles: state.profiles,
+            disabledProviders: state.disabledProviders,
+            usage: state.usage,
+            settings,
+            provider: agent.provider,
+            model,
+            requireOtherPool: true,
+            requireModel: true,
+            readOnly: isReadOnly,
+            category: "orche",
+          })
+        );
       };
 
-      let plan = await planMove(refreshed);
-      if (plan.kind !== "ok" && !refreshed && canRefresh()) {
+      let state = await fetchDaemonState(paseo, refreshed);
+      let plan = await planFrom(state);
+      if (plan && plan.kind !== "ok" && !refreshed && canRefresh()) {
         lastUsageRefreshMs = Date.now();
-        plan = await planMove(true);
+        state = await fetchDaemonState(paseo, true);
+        plan = await planFrom(state);
       }
+      if (!plan) return;
 
       if (plan.kind === "ok") {
         noTargetNotified.delete(agent.id);
@@ -78,9 +88,9 @@ export function addChatMove(
       }
 
       const fromLabel = `${agent.provider}/${model ?? "default"}`;
-      const reason = plan.violation.summary;
 
       if (plan.kind === "no-target") {
+        const reason = plan.violation.summary;
         if (!noTargetNotified.has(agent.id)) {
           noTargetNotified.add(agent.id);
           await server.notifications.send({
@@ -96,8 +106,13 @@ export function addChatMove(
       // Reading the usage can take seconds: the user may have gone on or picked another model by now.
       const still = await readIdle();
       if (!still || (still.model ?? null) !== model) return;
+      // Or saved the policy while that was asked. Planned again from the usage at hand: nothing waits between this
+      // read of the policy and the send.
+      const move = await planFrom(state);
+      if (move?.kind !== "move") return;
 
-      const { target } = plan;
+      const { target } = move;
+      const reason = move.violation.summary;
       const toLabel = `${target.name} (${target.provider}/${target.model})`;
       const moved = await send({
         agentId: agent.id,
