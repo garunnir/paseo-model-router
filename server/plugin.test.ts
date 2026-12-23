@@ -339,6 +339,20 @@ describe("remember_instruction", () => {
     assert.deepEqual([plugin.rows[1].id, plugin.rows[1].data.entry, plugin.rows[1].data.text], [row.id, null, "답은 짧게"]);
     assert.equal((await plugin.call("memory.change", press)).status, "refused");
   });
+  it("a press that saw an older state shows the row with nothing to press; one refused for another reason can be pressed again", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    const [entry] = saved();
+    await plugin.call("memory.change", { change: { kind: "edit", id: entry.id, rev: 1, text: "답은 길게", category: "dev", project: null } });
+    const row = { agentId: "a", rowId: plugin.rows[0].id, text: "답은 짧게" };
+    const press = (rev: number) => plugin.call("memory.change", { change: { kind: "undo", id: entry.id, rev }, row });
+    assert.equal((await press(1)).status, "refused");
+    assert.deepEqual([plugin.rows[1].data.entry.text, plugin.rows[1].data.stale], ["답은 길게", true]);
+    // The undo would bring back what is there again: nothing changed since the row was shown.
+    await plugin.remember({});
+    assert.equal((await press(2)).status, "refused");
+    assert.deepEqual([plugin.rows[3].data.entry.text, plugin.rows[3].data.stale], ["답은 길게", undefined]);
+  });
   it("a candidate for a replacement says what it would replace, and is approved in the chat", async () => {
     const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
     await plugin.remember({});

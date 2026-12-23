@@ -3,7 +3,7 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { input, output } from "zod";
 import type { memoryChangeRpc, memoryListRpc } from "../../shared/contracts.ts";
-import { MEMORY_ROW, type MemoryEntry, type MemoryRow } from "../../shared/memory.ts";
+import { MEMORY_ROW, type MemoryRow } from "../../shared/memory.ts";
 import type { MemoryStore } from "./memory-store.ts";
 import { projectKey } from "./project-key.ts";
 
@@ -28,10 +28,10 @@ export async function showMemoryRow(
   store: MemoryStore,
   paseo: PaseoApi,
   agentId: string,
-  { rowId, text, entry }: { rowId: string; text: string; entry: MemoryEntry | null },
+  { rowId, text, entry, stale }: Omit<MemoryRow, "replacing">,
 ): Promise<void> {
   const target = entry?.replaces === undefined ? undefined : (await store.read()).find(({ id }) => id === entry.replaces);
-  const row: MemoryRow = { rowId, text, entry, replacing: target?.text };
+  const row: MemoryRow = { rowId, text, entry, replacing: target?.text, stale };
   // Through JSON, so that a key without a value is left out.
   const data = JSON.parse(JSON.stringify(row));
   await paseo.agents.ref(agentId).timeline.append({ type: "plugin", id: rowId, ...MEMORY_ROW, data });
@@ -45,7 +45,8 @@ export async function changeMemory(
   const result = await store.change(change);
   // Also after a refusal: the row was an old one, and now shows what there is.
   if (row) {
-    await showMemoryRow(store, paseo, row.agentId, { ...row, entry: result.entry }).catch((err: unknown) =>
+    const stale = result.status === "refused" && "rev" in change && result.entry?.rev !== change.rev;
+    await showMemoryRow(store, paseo, row.agentId, { ...row, entry: result.entry, ...(stale ? { stale } : {}) }).catch((err: unknown) =>
       console.error("[model-router] memory row not updated:", err),
     );
   }

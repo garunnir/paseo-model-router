@@ -46,7 +46,13 @@ export interface RowView {
 }
 
 /** The row in a chat, as things were when it was last shown. */
-export function rowView({ entry, text, replacing }: MemoryRow): RowView {
+export function rowView(row: MemoryRow): RowView {
+  const view = currentView(row);
+  if (!row.stale || view.actions.length === 0) return view;
+  return { ...view, detail: `${view.detail} · 그 사이에 바뀜, 기억 화면에서 고칠 수 있음`, actions: [] };
+}
+
+function currentView({ entry, text, replacing }: MemoryRow): RowView {
   if (!entry) return { title: "지금은 없는 기억", text, detail: "", actions: [] };
   const scope = scopeText(entry);
   if (entry.status === "pending") {

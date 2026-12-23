@@ -45,6 +45,13 @@ describe("the row in a chat", () => {
     assert.deepEqual(view(entry({ status: "pending", source: inferred }), "답은 길게"), ["기억 후보", "approve delete", "개발 · shop · 에이전트가 짐작함 · 승인하면 「답은 길게」 대신"]);
     assert.match(view(entry({ status: "pending", source: { ...inferred, messageId: undefined } }))[2], /찾지 못함/);
   });
+  it("offers nothing after a press that saw an older state, and says where to go", () => {
+    for (const shown of [entry({ rev: 2, previous }), entry({ status: "pending" })]) {
+      const { actions, detail } = rowView({ rowId: "r", text: "답은 짧게", entry: shown, stale: true });
+      assert.deepEqual(actions, []);
+      assert.match(detail, /기억 화면/);
+    }
+  });
   it("offers nothing for an entry that is gone, nor a second undo", () => {
     assert.deepEqual(view(null), ["지금은 없는 기억", "", ""]);
     assert.deepEqual(view(entry({ rev: 3 })), ["되돌림, 지금 기억", "", "개발 · shop"]);

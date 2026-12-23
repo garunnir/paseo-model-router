@@ -105,5 +105,7 @@ export const MemoryRowSchema = z.object({
   entry: MemoryEntrySchema.nullable(),
   /** On a candidate: the text it would take the place of. */
   replacing: z.string().optional(),
+  /** Shown again after a press that saw an older state: a second press would take back a change made elsewhere. */
+  stale: z.boolean().optional(),
 });
 export type MemoryRow = z.infer<typeof MemoryRowSchema>;
