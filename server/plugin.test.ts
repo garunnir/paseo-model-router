@@ -320,6 +320,8 @@ describe("remember_instruction", () => {
       assert.equal(structuredContent.status, "pending", quote);
       assert.match(text, /too short.*at least 5 letters or digits/, quote);
       assert.doesNotMatch(text, /not found/, quote);
+      // What the session is told is also in the structured content: some providers give their model only that.
+      assert.equal(structuredContent.message, text, quote);
     }
     // Nor is the user told that the words are not theirs.
     assert.ok(saved().every(({ source }: any) => source.quote === undefined));
