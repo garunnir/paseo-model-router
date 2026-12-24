@@ -3,7 +3,7 @@
 
 import { Platform } from "react-native";
 import type { DomDocument, DomNode } from "./dom.ts";
-import { MODEL_BUTTON, testId, TOOLBAR } from "./paseo-page.ts";
+import { MODE_BUTTON, MODEL_BUTTON, testId, TOOLBAR } from "./paseo-page.ts";
 
 declare const document: DomDocument;
 declare class MutationObserver {
@@ -17,13 +17,18 @@ export const STAFF_BUTTON_ID = "staff-picker-button";
 const SHOWN_SLOT = `${testId("plugin-toolbar-items")}:not([aria-hidden="true"])`;
 const APPLYING = "data-staff-applying";
 
-/** Puts the staff button where the model button is, in toolbars that show one. The model button keeps its box, its list anchors to it. */
+/**
+ * Puts the staff button where the model button is, in toolbars that show one. The model button keeps its box, its list anchors to it.
+ * The permission-mode button is not drawn there: an employee's profile sets the mode (user 2026-12-24 「허가모드 안쓰니까 가려줘도됨」).
+ * Shift+Tab still changes the mode, and then nothing in the toolbar says so.
+ */
 export function installStaffButtonStyle(): () => void {
   if (Platform.OS !== "web") return () => {};
   const style = document.createElement("style");
   style.id = "model-router-staff-picker";
   style.textContent = `
 ${TOOLBAR}:has(${SHOWN_SLOT} ${testId(STAFF_BUTTON_ID)}) ${MODEL_BUTTON} { position: absolute; opacity: 0; pointer-events: none; }
+${TOOLBAR}:has(${SHOWN_SLOT} ${testId(STAFF_BUTTON_ID)}) ${MODE_BUTTON} { display: none; }
 ${TOOLBAR} ${SHOWN_SLOT}:has(${testId(STAFF_BUTTON_ID)}) { order: -1; }
 :root[${APPLYING}] ${testId("combobox-desktop-container")} { opacity: 0; }`;
   document.head.appendChild(style);
