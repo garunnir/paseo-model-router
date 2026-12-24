@@ -26,11 +26,12 @@ describe("the text a session is given", () => {
       assert.equal(text.split(`\n- ${head}`).length, 2, head);
     }
   });
-  it("a new tab takes the category of its own work, not of the chat it comes from, and is the user's own", () => {
+  it("only an orche tab is the user's own; a tab for decided work is opened like a subagent", () => {
     const text = readFileSync(path.join(ROOT, "prompts", "interactive.md"), "utf8");
-    assert.match(text, /category: what the new tab's work is/);
+    assert.match(text, /category: `orche`, the only chat the user talks in/);
     assert.doesNotMatch(text, /category: this session's own/);
-    assert.match(text, /`model-router\.origin` set to `root`/);
+    assert.match(text, /`model-router\.origin: delegated`/);
+    assert.doesNotMatch(text, /set to `root`/);
     // `create_agent` refuses an argument it does not know. Detached: not a subagent of the chat it comes from, nor archived with it.
     assert.match(text, /`detached: true`/);
     assert.doesNotMatch(text, /notifyOnFinish/);
