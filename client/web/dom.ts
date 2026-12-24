@@ -40,6 +40,8 @@ export interface DomDocument {
   createElement(tag: "style"): { id: string; textContent: string; remove(): void };
   querySelector(selector: string): DomNode | null;
   getElementById(id: string): { textContent: string | null; remove(): void } | null;
+  addEventListener?(type: string, listener: (event: { target?: unknown }) => void, capture?: boolean): void;
+  removeEventListener?(type: string, listener: (event: { target?: unknown }) => void, capture?: boolean): void;
   head: { appendChild(node: unknown): void };
   body: { appendChild(node: unknown): void };
   documentElement: DomNode;
