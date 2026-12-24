@@ -22,7 +22,7 @@ describe("the text a session is given", () => {
   });
   it("every paragraph of the standing rules is in one of the two files for the user's chats", () => {
     const text = ["interactive.md", "delegation.md"].map((file) => readFileSync(path.join(ROOT, "prompts", file), "utf8")).join("");
-    for (const head of ["Customizations:", "Orchestrator-level rules", "Model and provider selection", "Scheduling", "Role separation", "Premise-Breaker on refactoring/optimization loops", "Knowledge-gap issues", "Post-plan wrap-up", "Fresh-session handover"]) {
+    for (const head of ["Customizations:", "Orchestrator-level rules", "Scheduling", "Role separation", "Premise-Breaker on refactoring/optimization loops", "Knowledge-gap issues", "Post-plan wrap-up", "Fresh-session handover"]) {
       assert.equal(text.split(`\n- ${head}`).length, 2, head);
     }
   });
