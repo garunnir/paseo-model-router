@@ -25,12 +25,10 @@ function savedValues(file: string, version: number): unknown {
  * it. A file that is there holds a saved document, so the empty one that means "nothing saved" is not read either.
  */
 export function loadSettings(paseoHome: string): { settings: RouterSettings | null; source: string } {
-  for (const id of ["model-router", "paseo-model-router"]) {
-    const file = path.join(paseoHome, "plugin-settings", id, "policy.json");
-    const values = savedValues(file, ROUTER_SETTINGS_VERSION);
-    if (values !== undefined) return { settings: SavedRouterSettingsSchema.safeParse(values).data ?? null, source: file };
-  }
-  return { settings: DEFAULT_ROUTER_SETTINGS, source: "defaults" };
+  const file = path.join(paseoHome, "plugin-settings", "model-router", "policy.json");
+  const values = savedValues(file, ROUTER_SETTINGS_VERSION);
+  if (values === undefined) return { settings: DEFAULT_ROUTER_SETTINGS, source: "defaults" };
+  return { settings: SavedRouterSettingsSchema.safeParse(values).data ?? null, source: file };
 }
 
 /** Null = the file is there but cannot be read. */

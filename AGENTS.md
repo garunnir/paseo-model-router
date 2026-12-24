@@ -27,7 +27,7 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 
 ## Used from outside: do not move or rename
 
-- `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder, and `Tools/paseo-livecheck` there (`--injection`)
+- `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder, and `Tools/paseo-livecheck` there (`--injection`, shape: `server/injection.ts`)
 - `rules/<model id>.md` and `prompts/*.md`: named in the standing Paseo prompt and in `prompts/` itself; a session is told the full path of `prompts/dev.md`
 - the shape of `policy.json` (`entries.dev[]`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - `<PASEO_HOME>/plugin-data/model-router/memory.json`: the user's standing memory, `version` 1. It outlives the plugin; a new shape needs a migration, not a reset
