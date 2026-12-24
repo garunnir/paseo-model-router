@@ -83,7 +83,10 @@ export function createRememberTool(store: MemoryStore) {
             input.inferred ? "" : ` ${tooShort ? `The quote is too short to prove anything: it needs at least ${QUOTE_MIN_LETTERS} letters or digits. If the user said it, call again with more of their sentence` : "The quote was not found in a message the user typed in this chat. If you misquoted, call again with the exact words"} and \`replaces\` "${entry.id}".`
           }`;
       const row = shown ? "" : " The row for it could not be shown in this chat: tell the user it is on the memory screen (Command Center, 「기억 열기」), where it can be taken back or approved.";
-      return { text: state + row, structuredContent: { id: entry.id, status: entry.status } };
+      // A provider that hands its model the structured content gives it nothing of `text` (seen live on Claude), so the
+      // sentence is in both.
+      const message = state + row;
+      return { text: message, structuredContent: { id: entry.id, status: entry.status, message } };
     },
   });
 }
