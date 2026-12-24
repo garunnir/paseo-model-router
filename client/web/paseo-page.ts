@@ -3,3 +3,5 @@
 export const testId = (id: string) => `[data-testid="${id}"]`;
 export const TOOLBAR = testId("agent-controls-toolbar");
 export const MODEL_BUTTON = testId("combined-model-selector");
+/** The permission-mode button; the overflow sheet has a row of the same ID outside the toolbar. */
+export const MODE_BUTTON = testId("mode-control");
