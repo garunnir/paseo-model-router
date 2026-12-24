@@ -17,12 +17,12 @@ import { isUsable } from "./shared/verdict.ts";
 import { startBackgroundJobs } from "./server/background-jobs.ts";
 import { addCreateGuard } from "./server/hooks/create-guard.ts";
 import { withDisallowedTools } from "./server/hooks/disallowed-tools.ts";
-import { addModelRules, CREATED_MODEL_KEY } from "./server/hooks/model-rules.ts";
 import { addChatMove } from "./server/hooks/move-chat.ts";
 import { addSessionOpening } from "./server/hooks/open-session.ts";
 import { setCategory } from "./server/hooks/set-category.ts";
 import { createMemoryStore } from "./server/memory/memory-store.ts";
 import { changeMemory, listMemory } from "./server/memory/memory-rpcs.ts";
+import { CREATED_MODEL_KEY } from "./server/model-rules.ts";
 import { watchConfig } from "./server/paseo/config-watch.ts";
 import { fetchDaemonState } from "./server/paseo/daemon-state.ts";
 import { createSettingsCache } from "./server/paseo/settings-cache.ts";
@@ -78,7 +78,6 @@ export default function contribute(server: PluginServerContext) {
   });
 
   const stops = [
-    addModelRules(server),
     addSessionOpening(server, policy, roster, memory),
     // The order of these three counts: a reroute may have changed the model, the provider and its options.
     addCreateGuard(server, policy),

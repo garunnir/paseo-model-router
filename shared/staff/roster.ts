@@ -14,6 +14,8 @@ export const StaffMemberSchema = z.object({
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 
+export const ROSTER_VERSION = 1;
+
 export const RosterSchema = z.object({
   staff: z.record(z.string().min(1), StaffMemberSchema).default({}),
 });

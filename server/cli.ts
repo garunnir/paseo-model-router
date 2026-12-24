@@ -1,5 +1,6 @@
 import { type Category, CategorySchema, type DelegateRole, DelegateRoleSchema } from "../shared/policy.ts";
 import { toAnswer } from "../shared/route.ts";
+import { injectionAnswer } from "./injection.ts";
 import { PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
 import { loadSettings } from "./paseo/policy-file.ts";
 import { selectModels } from "./routing/select-models.ts";
@@ -12,6 +13,9 @@ interface CliArgs {
   role: DelegateRole;
   count: number;
   refresh: boolean;
+  /** Asks what each kind of session is given, in `cwd`, instead of for a pick. */
+  injection: boolean;
+  cwd: string;
   unattended: boolean;
   readOnly: boolean;
   json: boolean;
@@ -29,6 +33,8 @@ function parseArgs(argv: string[]): CliArgs {
     role: "primary",
     count: 1,
     refresh: false,
+    injection: false,
+    cwd: process.cwd(),
     unattended: false,
     readOnly: false,
     json: true,
@@ -54,6 +60,10 @@ function parseArgs(argv: string[]): CliArgs {
       if (Number.isFinite(n) && n >= 1) args.count = Math.min(5, Math.floor(n));
     } else if (a === "--refresh") {
       args.refresh = true;
+    } else if (a === "--injection") {
+      args.injection = true;
+    } else if (a === "--cwd" && argv[i + 1]) {
+      args.cwd = argv[++i];
     } else if (a === "--unattended") {
       args.unattended = true;
     } else if (a === "--read-only") {
@@ -75,8 +85,12 @@ function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.injection) {
+    process.stdout.write(JSON.stringify(await injectionAnswer(args.home, args.cwd)) + "\n");
+    return;
+  }
   const { settings, source } = loadSettings(args.home);
   if (!settings || args.unknown) {
     // The defaults know neither the OFF switches nor which profile is for the user's chat only.
@@ -120,4 +134,4 @@ function main() {
   if (!payload.ok) process.exitCode = 1;
 }
 
-main();
+await main();

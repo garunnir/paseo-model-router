@@ -10,7 +10,7 @@ import { PASEO_HOME } from "../paseo/config-file.ts";
 import { applyChange, type ChangeResult, type MemoryChange } from "./apply-change.ts";
 
 /** The folder Paseo's plugin reference names for a plugin's data (`server.dataDir`, not in the SDK used here yet). */
-export const MEMORY_FILE = path.join(PASEO_HOME, "plugin-data", "model-router", "memory.json");
+export const memoryFile = (paseoHome: string = PASEO_HOME) => path.join(paseoHome, "plugin-data", "model-router", "memory.json");
 
 const RENAME_RETRIES = 5;
 const RENAME_WAIT_MS = 150;
@@ -68,7 +68,7 @@ export interface MemoryStore {
   subscribe(listener: () => void): () => void;
 }
 
-export function createMemoryStore(file: string = MEMORY_FILE, move: typeof rename = rename): MemoryStore {
+export function createMemoryStore(file: string = memoryFile(), move: typeof rename = rename): MemoryStore {
   const listeners = new Set<() => void>();
   let last: Promise<unknown> = Promise.resolve();
 

@@ -1,17 +1,20 @@
 // The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
 process.env.PASEO_HOME = home;
 // The plugin reads its own texts from the folder it is installed from: here, this checkout.
-writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: fileURLToPath(new URL("..", import.meta.url)) } } }));
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const installedFrom = (dir: string) => writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: dir } } }));
+installedFrom(ROOT);
 process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
@@ -31,7 +34,8 @@ interface World {
   policy?: Partial<RouterSettings> | "unreadable";
   staff?: Record<string, { nickname: string }>;
   left?: { claude?: number; gemini?: number; codex?: number };
-  agent?: Record<string, unknown>;
+  /** The chat's record; "unreadable" = the daemon does not give it. */
+  agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
   messages?: [string | undefined, string][] | "unreadable";
   /** Paseo does not answer for its config. */
@@ -89,7 +93,10 @@ function start(world: World) {
         return { entries: [{ item: { type: "assistant_message", text: "앞으로 짧게" } }, ...items.map((item) => ({ item }))] };
       },
       append: async (item: any) => void rows.push({ agentId, ...item }),
-    }, refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } }) }) },
+    }, refresh: async () => {
+      if (world.agent === "unreadable") throw new Error("no record");
+      return { agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } };
+    } }) },
   };
   stop = contribute({
     registerSettings: ({ id }: { id: string }) => ({
@@ -178,6 +185,106 @@ describe("session open", () => {
     assert.deepEqual(told(worker), ["the queue's own", "- Engineering principles"]);
     const history = await plugin.open({ purpose: "history" });
     assert.deepEqual([history.tools, history.appendSystemPrompt], [[], undefined]);
+  });
+  it("the rules of the session's model come first, for every session but a history open; a model that cannot be looked up costs only them", async () => {
+    const created = { metadata: { "model-router.createdModel": "claude-opus-5-6" } };
+    const plugin = start({ agent: { provider: "claude" } });
+    for (const [request, next] of [[{}, "Model Router is active"], [{ labels: { "sq.run": "1" } }, "- Engineering principles"], [{ workspaceId: null }, undefined]] as const) {
+      const heads = told(await plugin.open(request));
+      assert.match(heads[0], /^Working rules for Claude Opus 5$/);
+      assert.equal(heads[1], next);
+    }
+    assert.equal((await plugin.open({ purpose: "history", ...created })).appendSystemPrompt, undefined);
+    void stop?.();
+    mock.restoreAll();
+    const failing = start({ agent: "unreadable" });
+    assert.equal(told(await failing.open(created))[0], "Model Router is active");
+    assert.match(failing.errors().join(), /model rules skipped/);
+  });
+  /** The pieces of each kind, in order; `rules` = those of the session's model. */
+  const PIECES: Record<string, string> = {
+    "root dev": "rules hint category interactive delegation dev staff memory",
+    "root art": "rules hint category interactive staff memory",
+    "root writing": "rules hint category interactive staff memory",
+    "root orche": "rules hint category interactive delegation staff memory",
+    "delegated dev": "rules hint category dev staff memory",
+    "delegated art": "rules hint category staff memory",
+    "delegated writing": "rules hint category staff memory",
+    "delegated orche": "rules hint category staff memory",
+    "helper dev": "rules hint category dev",
+    "helper art": "rules hint category",
+    "helper writing": "rules hint category",
+    "helper orche": "rules hint category",
+    "queue dev": "rules dev",
+    "queue art": "rules dev",
+    "queue writing": "rules dev",
+    "queue orche": "rules dev",
+    "none dev": "rules",
+    "none art": "rules",
+    "none writing": "rules",
+    "none orche": "rules",
+  };
+  it("cli.ts --injection prints for every kind of session what the hook gives it, without a model and with one that has rules", async () => {
+    const shop = path.join(home, "Shop3");
+    mkdirSync(path.join(shop, ".git"), { recursive: true });
+    const project = path.join(shop, ".git").replaceAll("\\", "/");
+    const entries = ["dev", "art", "common"].map((category, index) => ({ id: `e${index}`, rev: 1, category, project: index ? null : process.platform === "win32" ? project.toLowerCase() : project, status: "active", text: `of ${category}`, source: { kind: "manual", at: "" } }));
+    const memory = JSON.stringify({ version: 1, entries });
+    const staff = { "claude-opus-5-6": { nickname: "칸나" } };
+    const saved = path.join(home, "plugin-settings", "model-router");
+    mkdirSync(saved, { recursive: true });
+    mkdirSync(path.dirname(memoryFile), { recursive: true });
+    writeFileSync(path.join(saved, "roster.json"), JSON.stringify({ version: 1, values: { staff } }));
+    const damaged = path.join(home, "damaged-plugin");
+    cpSync(path.join(ROOT, "prompts"), path.join(damaged, "prompts"), { recursive: true });
+    writeFileSync(path.join(damaged, "rules"), "a file where the folder should be");
+    const document = (policy: object) => JSON.stringify({ version: ROUTER_SETTINGS_VERSION, values: { ...DEFAULT_ROUTER_SETTINGS, ...policy } });
+    const off = { injectAgentTool: false, injectSystemPromptHint: false };
+    const worlds: { name: string; policy: World["policy"]; file: string | null; memory: string; dir?: string; without: string[]; log?: RegExp }[] = [
+      { name: "saved", policy: {}, file: document({}), memory, without: [] },
+      { name: "no policy file: the defaults", policy: {}, file: null, memory, without: [] },
+      { name: "hint and tools off", policy: off, file: document(off), memory: JSON.stringify({ version: 1, entries: [] }), without: ["hint", "staff"] },
+      { name: "unreadable", policy: "unreadable", file: "{", memory: "{ broken", without: ["memory"], log: /cannot be read[^]*standing memory skipped/ },
+      { name: "damaged rules folder", policy: {}, file: document({}), memory, dir: damaged, without: ["rules"], log: /\[model-router\] model rules skipped: / },
+    ];
+    try {
+      for (const world of worlds) {
+        const state: World = { staff, policy: world.policy };
+        const plugin = start(state);
+        installedFrom(world.dir ?? ROOT);
+        writeFileSync(memoryFile, world.memory);
+        rmSync(path.join(saved, "policy.json"), { force: true });
+        if (world.file !== null) writeFileSync(path.join(saved, "policy.json"), world.file);
+        // `--home` alone says where to read.
+        const cli = spawnSync(process.execPath, ["--experimental-strip-types", path.join(ROOT, "server", "cli.ts"), "--injection", "--home", home, "--cwd", shop], {
+          encoding: "utf8", env: { ...process.env, PASEO_HOME: path.join(home, "another") },
+        });
+        assert.equal(cli.status, 0, cli.stderr);
+        if (world.log) assert.match(cli.stderr, world.log, world.name);
+        else assert.doesNotMatch(cli.stderr, /\[model-router\]/, world.name);
+        const { kinds } = JSON.parse(cli.stdout);
+        assert.deepEqual(kinds.map(({ audience, category }: any) => `${audience.id} ${category.id}`), Object.keys(PIECES));
+        for (const { audience, category, session, parts, tools } of kinds) {
+          const kind = `${audience.id} ${category.id}`;
+          const name = `${world.name}: ${kind}`;
+          const pieces = parts.map(({ id, when }: any) => (when ? "rules" : /^prompts\/(.+)\.md$/.exec(id)?.[1] ?? id));
+          assert.deepEqual([...new Set(pieces)], PIECES[kind].split(" ").filter((piece) => !world.without.includes(piece)), name);
+          assert.equal(new Set(parts.map((part: any) => part.id)).size, parts.length, name);
+          for (const model of [null, "claude-opus-5-6"]) {
+            state.agent = { provider: "claude", model };
+            const request = await plugin.open({ ...session, cwd: shop });
+            const given = parts.filter(({ when }: any) => !when || when.model === model).map(({ text }: any) => text);
+            assert.deepEqual(request.appendSystemPrompt ?? [], given, `${name}, ${model}`);
+            assert.deepEqual(request.tools.map((tool: any) => tool.name), tools, name);
+          }
+        }
+        void stop?.();
+        mock.restoreAll();
+      }
+    } finally {
+      installedFrom(ROOT);
+      rmSync(saved, { recursive: true, force: true });
+    }
   });
   it("the tool and the hint can be switched off", async () => {
     const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open();

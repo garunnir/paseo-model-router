@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { atRest, delegationLabels, type SessionFacts, sessionAudience, sessionCategory } from "./session-category.ts";
+import { CATEGORIES } from "./policy.ts";
+import { atRest, AUDIENCE_LABEL, type Audience, delegationLabels, type SessionFacts, sessionAudience, sessionCategory, sessionOf } from "./session-category.ts";
 
 const parent = { "paseo.parent-agent-id": "p" };
 const queue = { "sq.run": "20261223-2111" };
@@ -63,4 +64,13 @@ it("a pick's labels make the session what the pick was for", () => {
   assert.deepEqual(made(["orche", "primary"]), ["root", "orche"]);
   assert.deepEqual(made(["orche", "advisor"]), ["delegated", "orche"]);
   assert.deepEqual(made(["art", "primary"]), ["delegated", "art"]);
+});
+
+it("the plainest session of a kind is of that kind", () => {
+  for (const audience of Object.keys(AUDIENCE_LABEL) as Audience[]) {
+    for (const category of CATEGORIES) {
+      const session = sessionOf(audience, category);
+      assert.deepEqual([sessionAudience(session), sessionCategory(session)], [audience, category]);
+    }
+  }
 });
