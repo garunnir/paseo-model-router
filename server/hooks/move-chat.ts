@@ -1,9 +1,9 @@
-// Mid-session move: after a turn, an interactive root agent whose quota pool is at or below its floor goes on in another
+// Mid-session move: after a turn, a chat of the user's whose quota pool is at or below its floor goes on in another
 // pool, in the same chat. Paseo gives the new provider the chat's history.
 
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
-import { QUEUE_WORKER_LABEL } from "../interactive-prompt.ts";
+import { type SessionFacts, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
 import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
@@ -22,7 +22,8 @@ export function addChatMove(
 
   return server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
     if (outcome.kind === "canceled") return;
-    if (agent.background || agent.parentAgentId || !agent.workspaceId) return;
+    // The notice of a move opens the chat in its workspace.
+    if (!agent.workspaceId) return;
     if (handingOver.has(agent.id)) return;
 
     // Claimed before the first wait, or a second turn end could slip in.
@@ -41,7 +42,7 @@ export function addChatMove(
         return live && live.status !== "running" && !live.activeTurn && !live.archivedAt ? live : null;
       };
       const live = await readIdle();
-      if (!live || live.labels?.[QUEUE_WORKER_LABEL]) return;
+      if (!live || sessionAudience({ background: agent.background, labels: live.labels }) !== "root") return;
       const model = live.model ?? null;
 
       const isReadOnly = live.currentModeId === "plan";
@@ -52,9 +53,9 @@ export function addChatMove(
       const isAgy = agent.provider.toLowerCase() === "antigravity";
       const refreshed = isAgy && canRefresh();
       if (refreshed) lastUsageRefreshMs = Date.now();
-      // The user's own chat: it moves to an `orche` profile first. The policy is read here, after the wait for the
-      // usage, not when the turn ended: the user may have switched a profile, or the moving, off meanwhile.
-      const planFrom = async (state: DaemonState) => {
+      // The chat goes to a profile of its own category. The policy is read here, after the wait for the usage, not when
+      // the turn ended: the user may have switched a profile, or the moving, off meanwhile.
+      const planFrom = async (state: DaemonState, chat: SessionFacts) => {
         const settings = await moving();
         return (
           settings &&
@@ -68,17 +69,17 @@ export function addChatMove(
             requireOtherPool: true,
             requireModel: true,
             readOnly: isReadOnly,
-            category: "orche",
+            category: sessionCategory(chat),
           })
         );
       };
 
       let state = await fetchDaemonState(paseo, refreshed);
-      let plan = await planFrom(state);
+      let plan = await planFrom(state, live);
       if (plan && plan.kind !== "ok" && !refreshed && canRefresh()) {
         lastUsageRefreshMs = Date.now();
         state = await fetchDaemonState(paseo, true);
-        plan = await planFrom(state);
+        plan = await planFrom(state, live);
       }
       if (!plan) return;
 
@@ -108,7 +109,7 @@ export function addChatMove(
       if (!still || (still.model ?? null) !== model) return;
       // Or saved the policy while that was asked. Planned again from the usage at hand: nothing waits between this
       // read of the policy and the send.
-      const move = await planFrom(state);
+      const move = await planFrom(state, still);
       if (move?.kind !== "move") return;
 
       const { target } = move;

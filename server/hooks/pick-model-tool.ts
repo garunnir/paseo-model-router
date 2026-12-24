@@ -3,6 +3,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
+import { delegationLabels } from "../../shared/session-category.ts";
 import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
@@ -134,9 +135,13 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
+      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role) : undefined;
+      const labelsLine = labels ? `\nlabels for create_agent: ${JSON.stringify(labels)}` : "";
+
       return {
-        text: `${summary}${warningBlock}`,
-        structuredContent: toAnswer(decision),
+        text: `${summary}${warningBlock}${labelsLine}`,
+        // The labels are for `create_agent` alone, so the CLI's answer does not have them.
+        structuredContent: { ...toAnswer(decision), ...(labels ? { labels } : {}) },
         isError: decision.picks.length === 0,
       };
     },

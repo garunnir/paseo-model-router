@@ -2,6 +2,7 @@
 
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
+import { chosenCategory } from "../../shared/session-category.ts";
 import { fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { planReroute } from "../routing/reroute.ts";
@@ -43,6 +44,8 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
       requireOtherPool: false,
       requireModel: false,
       readOnly: request.config.modeId === "plan",
+      // Only the user's choice: this hook is not shown the labels.
+      category: chosenCategory(request.metadata) ?? undefined,
     });
     if (plan.kind !== "move") return;
 

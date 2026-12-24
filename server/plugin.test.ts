@@ -1,16 +1,20 @@
-// The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at an empty folder.
+// The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it, mock } from "node:test";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
 process.env.PASEO_HOME = home;
+// The plugin reads its own texts from the folder it is installed from: here, this checkout.
+writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: fileURLToPath(new URL("..", import.meta.url)) } } }));
 process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
+const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 after(() => rmSync(home, { recursive: true, force: true }));
 
 const PROFILES = [
@@ -28,6 +32,8 @@ interface World {
   staff?: Record<string, { nickname: string }>;
   left?: { claude?: number; gemini?: number; codex?: number };
   agent?: Record<string, unknown>;
+  /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
+  messages?: [string | undefined, string][] | "unreadable";
   /** Paseo does not answer for its config. */
   daemon?: "down";
 }
@@ -36,6 +42,7 @@ let stop: (() => unknown) | undefined;
 afterEach(() => {
   void stop?.();
   mock.restoreAll();
+  rmSync(memoryFile, { force: true });
 });
 
 function start(world: World) {
@@ -43,6 +50,7 @@ function start(world: World) {
   const hooks: Record<string, ((event: any, context: any) => Promise<any>)[]> = {};
   const handlers: Record<string, (input: any, context: any) => Promise<any>> = {};
   const notes: { title: string; key: string }[] = [];
+  const rows: any[] = [];
   let revision = 1;
   const stored = (id: string) => {
     if (id === "roster") return { status: "ready", values: { staff: world.staff ?? {} }, revision: "1" };
@@ -73,7 +81,15 @@ function start(world: World) {
         };
       },
     },
-    agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } }) }) },
+    projects: { list: async () => ({ projects: [] }) },
+    agents: { ref: (agentId: string) => ({ timeline: {
+      refetch: async () => {
+        if (world.messages === "unreadable") throw new Error("no timeline");
+        const items = (world.messages ?? []).map(([clientMessageId, text]) => ({ type: "user_message", text, clientMessageId }));
+        return { entries: [{ item: { type: "assistant_message", text: "앞으로 짧게" } }, ...items.map((item) => ({ item }))] };
+      },
+      append: async (item: any) => void rows.push({ agentId, ...item }),
+    }, refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } }) }) },
   };
   stop = contribute({
     registerSettings: ({ id }: { id: string }) => ({
@@ -94,8 +110,10 @@ function start(world: World) {
   };
   return {
     notes,
+    /** What was put in a chat, in order. */
+    rows,
     errors: () => errors.calls.map((call) => call.arguments.join(" ")).filter((line) => !line.includes("picker model sync")),
-    open: (request: object = {}) => chain("agent.open.before", { purpose: "interactive", reason: "create", provider: "claude", agentId: "a", tools: [], ...request }),
+    open: (request: object = {}) => chain("agent.open.before", { purpose: "interactive", reason: "create", provider: "claude", agentId: "a", workspaceId: "w", cwd: home, tools: [], ...request }),
     create: (config: object, rest: object = {}) => chain("agent.create.before", { config: { provider: "claude", ...config }, ...rest }),
     turnEnds: async (agent: object = {}, outcome = "completed") => {
       const event = { agent: { id: "a", provider: "claude", workspaceId: "w", ...agent }, outcome: { kind: outcome } };
@@ -114,27 +132,57 @@ function start(world: World) {
       const { tools } = await this.open();
       return tools[0].execute({ role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude" } });
     },
+    /** The agent calls `remember_instruction`, in the chat of these messages. */
+    async remember(input: object, cwd = home) {
+      const tool = (await this.open()).tools.find(({ name }: any) => name === "remember_instruction");
+      const asked = tool.input.parse({ text: "답은 짧게", quote: "앞으로 짧게", category: "dev", scope: "everywhere", ...input });
+      return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
+    },
   };
 }
 
 describe("session open", () => {
-  it("an interactive session gets pick_model, the hint, the rules and the nicknames", async () => {
-    const request = await start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } }).open();
-    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model"]);
-    assert.equal(request.appendSystemPrompt.length, 3);
-    assert.match(request.appendSystemPrompt[2], /칸나 = Claude Opus 5\.6/);
-    assert.match(request.appendSystemPrompt[1], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
+  /** The heading of each text, in order. */
+  const told = (request: any) => (request.appendSystemPrompt ?? []).map((text: string) => text.split(/[:(.]/)[0].trim());
+  it("the user's chat gets the tools, the hint, the rules for its category, the nicknames and the memory", async () => {
+    const plugin = start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
+    const request = await plugin.open();
+    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction"]);
+    assert.deepEqual(told(request), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Rules for handing out work", "Staff nicknames the user gave to models", "Standing memory"]);
+    assert.match(request.appendSystemPrompt[0], /Pass the `labels` it returns to `create_agent`/);
+    assert.match(request.appendSystemPrompt[3], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
+    assert.match(request.appendSystemPrompt[4], /칸나 = Claude Opus 5\.6/);
+    const art = await plugin.open({ metadata: { "model-router.category": "art" } });
+    // Outside `dev` and `orche`: neither the engineering principles nor the rules for handing out work.
+    assert.deepEqual(told(art), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Staff nicknames the user gave to models", "Standing memory"]);
   });
-  it("a helper gets the tool and the hint; a queue worker and a history open get nothing", async () => {
+  it("a session that answers to another agent gets the text of its category, not the rules for the user's chats", async () => {
     const plugin = start({});
-    assert.equal((await plugin.open({ background: true })).appendSystemPrompt.length, 1);
-    assert.deepEqual((await plugin.open({ labels: { "sq.run": "1" } })).tools, []);
-    assert.deepEqual((await plugin.open({ purpose: "history" })).tools, []);
+    const parent = { "paseo.parent-agent-id": "p" };
+    const helper = await plugin.open({ labels: parent });
+    assert.deepEqual(told(helper), ["Model Router is active", "Session category", "- Engineering principles", "Standing memory"]);
+    // Nothing the user says reaches it, so it has nothing to record.
+    assert.deepEqual(helper.tools.map((tool: any) => tool.name), ["pick_model"]);
+    assert.deepEqual(told(await plugin.open({ background: true })), ["Model Router is active", "Session category", "- Engineering principles"]);
+    const tab = await plugin.open({ labels: { ...parent, "model-router.origin": "root", "model-router.category": "orche" } });
+    assert.deepEqual(told(tab).slice(2), ["Paseo interactive-session rules", "Rules for handing out work", "Standing memory"]);
   });
-  it("both injections can be switched off", async () => {
-    const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open({ background: true });
+  it("a session Paseo runs for itself, such as the one that names a branch, is in no workspace and is given nothing", async () => {
+    const { tools, appendSystemPrompt } = await start({}).open({ workspaceId: null, background: false, labels: {}, metadata: {} });
+    assert.deepEqual([tools, appendSystemPrompt], [[], undefined]);
+  });
+  it("a queue worker gets the engineering principles and no tool; a history open gets nothing", async () => {
+    const plugin = start({});
+    const worker = await plugin.open({ labels: { "sq.run": "1" }, appendSystemPrompt: ["the queue's own"] });
+    assert.deepEqual(worker.tools, []);
+    assert.deepEqual(told(worker), ["the queue's own", "- Engineering principles"]);
+    const history = await plugin.open({ purpose: "history" });
+    assert.deepEqual([history.tools, history.appendSystemPrompt], [[], undefined]);
+  });
+  it("the tool and the hint can be switched off", async () => {
+    const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open();
     assert.deepEqual(request.tools, []);
-    assert.equal(request.appendSystemPrompt, undefined);
+    assert.equal(told(request)[0], "Session category");
   });
 });
 
@@ -147,12 +195,23 @@ describe("pick_model", () => {
   });
   it("the models passed over are not in the answer, however low their quota", async () => {
     const result = await start({ left: { claude: 1 } }).pick({});
-    assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings"]);
+    assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings", "labels"]);
     assert.doesNotMatch(JSON.stringify(result), /opus/i);
+  });
+  it("an answer holds the labels the new agent is to carry, as text too", async () => {
+    const plugin = start({});
+    const labels = async (input: object) => {
+      const result = await plugin.pick(input);
+      assert.ok(result.text.endsWith(JSON.stringify(result.structuredContent.labels)), result.text);
+      return result.structuredContent.labels;
+    };
+    assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
+    assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
   });
   it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {
     const result = await start({}).pick({ category: "art" });
     assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.labels, undefined);
     assert.match(result.text, /No agent profile is switched on for 'art'.*Settings/);
   });
   it("keeps to a named employee, and says who there is when the name is unknown", async () => {
@@ -168,8 +227,8 @@ describe("pick_model", () => {
     const plugin = start({ policy: art });
     for (const reviewOf of ["codex/gpt-6.3-astra", "gpt-6.3-astra"]) {
       const result = await plugin.pick({ category: "art", role: "advisor", reviewOf });
-      assert.match(result.text, /^1\. Opus .*outside art\/advisor$/);
-      assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings"]);
+      assert.match(result.text, /^1\. Opus .*outside art\/advisor$/m);
+      assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings", "labels"]);
       assert.deepEqual(result.structuredContent.picks.map((p: any) => [p.profileId, p.outsideRole]), [["opus", true]]);
       assert.deepEqual(result.structuredContent.warnings, []);
     }
@@ -201,6 +260,227 @@ describe("pick_model", () => {
   });
 });
 
+const TYPED = "msg_1798000000000_a1b2c3";
+const saved = () => (existsSync(memoryFile) ? JSON.parse(readFileSync(memoryFile, "utf8")).entries : []);
+const memoryOf = (request: any): string => (request.appendSystemPrompt ?? []).filter((text: string) => text.startsWith("Standing memory:")).join("|");
+const parent = { "paseo.parent-agent-id": "p" };
+
+describe("remember_instruction", () => {
+  it("holds at once only for words found in a message whose ID says the user typed it", async () => {
+    const cases: [string | undefined, string][] = [
+      [TYPED, "active"],
+      ["draft_msg_1798000000000_a1b2c3:initial-message", "active"],
+      ["staff-1798000000000-a1b2c3", "active"],
+      ["staff-1798000000000-a1b2c3-same", "active"],
+      ["staff-1798000000000-a1b2c3-queued", "active"],
+      ["1a1ae939-50ed-4166-a44d-69587357395d", "pending"],
+      ["model-router-move-a-1798000000000", "pending"],
+      ["msg_1798000000000_a1b2c3:other", "pending"],
+      ["x-msg_1798000000000_a1b2c3", "pending"],
+      ["", "pending"],
+      [undefined, "pending"],
+    ];
+    for (const [id, status] of cases) {
+      const result = await start({ messages: [[id, "음,  앞으로\n짧게 답해"]] }).remember({});
+      assert.equal(result.structuredContent.status, status, String(id));
+      const [entry] = saved();
+      assert.deepEqual([entry.status, entry.source.kind, entry.source.messageId], status === "active" ? ["active", "said", id] : ["pending", "inferred", undefined], String(id));
+      rmSync(memoryFile);
+      void stop?.();
+      mock.restoreAll();
+    }
+  });
+  it("is a candidate without the user's words, when they are not found, when they cannot be looked up, or when it is inferred", async () => {
+    const messages: World["messages"] = [[TYPED, "앞으로 짧게"]];
+    const cases: [World, object][] = [
+      [{ messages }, { quote: "" }],
+      [{ messages }, { quote: " " }],
+      [{ messages }, { quote: undefined }],
+      [{ messages }, { quote: "앞으로 길게" }],
+      [{ messages: [] }, {}],
+      [{ messages: "unreadable" }, {}],
+      [{ messages }, { inferred: true }],
+    ];
+    for (const [world, input] of cases) {
+      const plugin = start(world);
+      const result = await plugin.remember(input);
+      assert.equal(result.structuredContent.status, "pending", JSON.stringify(input));
+      assert.match(result.text, /reaches no session until the user approves/);
+      assert.doesNotMatch(memoryOf(await plugin.open({ metadata: { "model-router.category": "dev" } })), /답은 짧게/);
+      rmSync(memoryFile);
+      void stop?.();
+      mock.restoreAll();
+    }
+  });
+  it("a quote of a few letters proves nothing, and the agent is told to quote more, not that it was not found", async () => {
+    const messages: World["messages"] = [[TYPED, "ㅇㅇ. 네, 앞으로 짧게 답해 다오!"]];
+    const plugin = start({ messages });
+    for (const quote of [".", "다", "네", "ㅇㅇ", "짧게 답해", "ㅇㅇ. 네,"]) {
+      const { text, structuredContent } = await plugin.remember({ text: `답은 짧게 ${quote}`, quote });
+      assert.equal(structuredContent.status, "pending", quote);
+      assert.match(text, /too short.*at least 5 letters or digits/, quote);
+      assert.doesNotMatch(text, /not found/, quote);
+    }
+    // Nor is the user told that the words are not theirs.
+    assert.ok(saved().every(({ source }: any) => source.quote === undefined));
+    assert.match((await plugin.remember({ text: "존댓말", quote: "앞으로 길게" })).text, /quote was not found/);
+    assert.equal((await plugin.remember({ quote: "앞으로 짧게" })).structuredContent.status, "active");
+  });
+  it("shows a row in the chat; a press there undoes it and shows the row again", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    const [entry] = saved();
+    const [row] = plugin.rows;
+    assert.deepEqual([row.agentId, row.type, row.id, row.kind, row.version], ["a", "plugin", `memory-${entry.id}-1`, "memory", 1]);
+    assert.deepEqual(row.data, { rowId: row.id, text: "답은 짧게", entry });
+    const press = { change: { kind: "undo", id: entry.id, rev: 1 }, row: { agentId: "a", rowId: row.id, text: "답은 짧게" } };
+    assert.deepEqual(await plugin.call("memory.change", press), { status: "done" });
+    assert.deepEqual(saved(), []);
+    assert.deepEqual([plugin.rows[1].id, plugin.rows[1].data.entry, plugin.rows[1].data.text], [row.id, null, "답은 짧게"]);
+    assert.equal((await plugin.call("memory.change", press)).status, "refused");
+  });
+  it("a press that saw an older state shows the row with nothing to press; one refused for another reason can be pressed again", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    const [entry] = saved();
+    await plugin.call("memory.change", { change: { kind: "edit", id: entry.id, rev: 1, text: "답은 길게", category: "dev", project: null } });
+    const row = { agentId: "a", rowId: plugin.rows[0].id, text: "답은 짧게" };
+    const press = (rev: number) => plugin.call("memory.change", { change: { kind: "undo", id: entry.id, rev }, row });
+    assert.equal((await press(1)).status, "refused");
+    assert.deepEqual([plugin.rows[1].data.entry.text, plugin.rows[1].data.stale], ["답은 길게", true]);
+    // The undo would bring back what is there again: nothing changed since the row was shown.
+    await plugin.remember({});
+    assert.equal((await press(2)).status, "refused");
+    assert.deepEqual([plugin.rows[3].data.entry.text, plugin.rows[3].data.stale], ["답은 길게", undefined]);
+  });
+  it("a candidate for a replacement says what it would replace, and is approved in the chat", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    const [old] = saved();
+    await plugin.remember({ text: "답은 길게", quote: "", replaces: old.id });
+    const { data } = plugin.rows[1];
+    assert.equal(data.replacing, "답은 짧게");
+    await plugin.call("memory.change", { change: { kind: "approve", id: data.entry.id, rev: data.entry.rev }, row: { agentId: "a", rowId: data.rowId, text: data.text } });
+    assert.deepEqual([plugin.rows[2].id, plugin.rows[2].data.entry.id, plugin.rows[2].data.entry.status], [data.rowId, old.id, "active"]);
+    assert.deepEqual(saved().map((entry: any) => entry.text), ["답은 길게"]);
+  });
+  it("an instruction for one kind of work does not replace one for all of them; the agent is told to record a new one", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({ category: "common" });
+    const [old] = saved();
+    const result = await plugin.remember({ text: "답은 길게", replaces: old.id });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /\(common, every project\)\. Record a new entry, without `replaces`\. Correct the call, or tell the user\.$/);
+    assert.deepEqual(saved(), [old]);
+  });
+  it("the agent is asked to correct a call only where another call can be right", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    assert.match((await plugin.remember({ text: "답은 길게", replaces: "nobody" })).text, / Correct the call, or tell the user\.$/);
+    for (const input of [{}, { text: "존댓말", scope: "project" }]) {
+      const { text } = await plugin.remember(input);
+      assert.match(text, /^Not recorded: .* Tell the user\.$/);
+      assert.doesNotMatch(text, /Correct the call/);
+    }
+  });
+  it("a candidate says what it would replace only while its approval would", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({});
+    const [old] = saved();
+    await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 1, text: old.text, category: "dev", project: null } });
+    await plugin.remember({ text: "답은 길게", quote: "", replaces: old.id });
+    assert.equal(plugin.rows[1].data.replacing, "답은 짧게");
+    const [{ data }] = plugin.rows.slice(1);
+    await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 2, text: old.text, category: "common", project: null } });
+    await plugin.call("memory.change", { change: { kind: "approve", id: data.entry.id, rev: 9 }, row: { agentId: "a", rowId: data.rowId, text: data.text } });
+    assert.equal(plugin.rows[2].data.replacing, undefined);
+  });
+  it("one project means the session's repository; outside of any, nothing is recorded for all of them instead", async () => {
+    const shop = path.join(home, "Shop");
+    mkdirSync(path.join(shop, ".git"), { recursive: true });
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    await plugin.remember({ scope: "project" }, shop);
+    assert.match(saved()[0].project, /\/shop\/\.git$/i);
+    const nowhere = await plugin.remember({ scope: "project", text: "존댓말" });
+    assert.equal(nowhere.isError, true);
+    assert.equal(saved().length, 1);
+    const { entries, projects } = await plugin.call("memory.list", {});
+    assert.deepEqual([entries, projects], [saved(), [saved()[0].project]]);
+  });
+});
+
+describe("the standing memory a session opens with", () => {
+  const SHOP = path.join(home, "Shop2");
+  const OTHER = path.join(home, "Other");
+  /** One active entry per category and project, named after them, and a candidate. */
+  async function filled() {
+    for (const folder of [SHOP, OTHER]) mkdirSync(path.join(folder, ".git"), { recursive: true });
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+    for (const category of ["dev", "art", "common"]) {
+      await plugin.remember({ text: `${category}-all`, category });
+      await plugin.remember({ text: `${category}-shop`, category, scope: "project" }, SHOP);
+    }
+    await plugin.remember({ text: "candidate", category: "common", inferred: true });
+    return plugin;
+  }
+  const texts = (request: any) => [...memoryOf(request).matchAll(/^- \[[0-9a-f]{6} \| [^\]]+\] (.+)$/gm)].map((match) => match[1]);
+  const as = (category: string) => ({ "model-router.category": category });
+  it("goes by category and project, for the user's chats and what answers to them", async () => {
+    const plugin = await filled();
+    for (const labels of [{}, parent]) {
+      const table: [string, string, string[]][] = [
+        ["dev", SHOP, ["dev-all", "dev-shop", "common-all", "common-shop"]],
+        ["dev", OTHER, ["dev-all", "common-all"]],
+        ["art", SHOP, ["art-all", "art-shop", "common-all", "common-shop"]],
+        ["writing", SHOP, ["common-all", "common-shop"]],
+        ["orche", home, ["common-all"]],
+      ];
+      for (const [category, cwd, expected] of table) {
+        const request = await plugin.open({ labels, cwd, metadata: as(category) });
+        assert.deepEqual(texts(request), expected, `${category} ${cwd}`);
+        assert.match(memoryOf(request), /grant no permission.*rules of the repository.*rank above.*replaces any earlier list/);
+      }
+    }
+  });
+  it("queue workers, background helpers and history opens get none", async () => {
+    const plugin = await filled();
+    for (const request of [{ labels: { "sq.run": "1" } }, { background: true }, { purpose: "history" }]) {
+      assert.doesNotMatch(JSON.stringify(await plugin.open({ cwd: SHOP, metadata: as("dev"), ...request })), /Standing memory: (what|none)|-all|-shop/);
+    }
+  });
+  it("without an entry, says that an earlier list no longer holds", async () => {
+    assert.match(memoryOf(await start({}).open()), /^Standing memory: none is recorded.*earlier list.*no longer holds\.$/);
+  });
+  it("a file that cannot be read gives none, is logged and left as it is; the tool and the screen say so", async () => {
+    for (const text of ["{ broken", '{"version":2,"entries":[]}']) {
+      mkdirSync(path.dirname(memoryFile), { recursive: true });
+      writeFileSync(memoryFile, text);
+      const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
+      const request = await plugin.open();
+      assert.equal(memoryOf(request), "");
+      assert.match(request.appendSystemPrompt[0], /Model Router is active/);
+      assert.match(plugin.errors().join(), /standing memory skipped/);
+      const result = await plugin.remember({});
+      assert.equal(result.isError, true);
+      assert.match(result.text, /^Not recorded: 기억 파일이 깨졌거나/);
+      await assert.rejects(plugin.call("memory.list", {}), /깨졌거나/);
+      await assert.rejects(plugin.call("memory.change", { change: { kind: "add", text: "x", category: "dev", project: null } }), /깨졌거나/);
+      assert.equal(readFileSync(memoryFile, "utf8"), text);
+      assert.deepEqual(plugin.rows, []);
+      void stop?.();
+      mock.restoreAll();
+    }
+  });
+  it("a file made too large from outside gives none rather than a part", async () => {
+    const entry = { rev: 1, category: "common", project: null, status: "active", source: { kind: "manual", at: "" } };
+    mkdirSync(path.dirname(memoryFile), { recursive: true });
+    writeFileSync(memoryFile, JSON.stringify({ version: 1, entries: Array.from({ length: 11 }, (_, index) => ({ ...entry, id: `e${index}`, text: "가".repeat(290) })) }));
+    const plugin = start({});
+    assert.equal(memoryOf(await plugin.open()), "");
+    assert.match(plugin.errors().join(), /at most 3000/);
+  });
+});
+
 describe("agent creation", () => {
   it("refuses a blocked provider, except for internal and bypassing requests", async () => {
     const plugin = start({ policy: { blockedProviders: ["Codex"] } });
@@ -226,6 +506,13 @@ describe("agent creation", () => {
       "model-router.createdModel": "gemini-4-neon",
     });
   });
+  it("automatic fallback stays in the category the user picked for the chat", async () => {
+    const lists = ruleLists({ art: [{ profileId: "astra", enabled: true, roles: ["primary"] }] });
+    const plugin = start({ policy: { createGuardMode: "auto-fallback", entries: lists }, left: { claude: 1 } });
+    const createdFor = async (metadata: object) => (await plugin.create({ model: "claude-opus-5-6" }, { metadata })).config.provider;
+    assert.equal(await createdFor({}), "antigravity");
+    assert.equal(await createdFor({ "model-router.category": "art" }), "codex");
+  });
   it("the tool diet applies to the request the guard let through", async () => {
     const request = await start({}).create({ model: "claude-opus-5-6" }, { env: { MODEL_ROUTER_DISALLOWED_TOOLS: "Agent" } });
     assert.deepEqual(request.config.providerOptions.disallowedTools, ["Agent"]);
@@ -236,6 +523,12 @@ describe("after a turn", () => {
   const allOut = { claude: 1, gemini: 1, codex: 1 };
   it("a chat with quota left stays", async () => {
     const plugin = start({});
+    await plugin.turnEnds();
+    assert.deepEqual([plugin.notes, plugin.errors()], [[], []]);
+  });
+  it("a category whose list does not hold the chat's model moves nothing by itself", async () => {
+    const lists = ruleLists({ art: [{ profileId: "astra", enabled: true, roles: ["primary"] }] });
+    const plugin = start({ policy: { entries: lists }, agent: { metadata: { "model-router.category": "art" } } });
     await plugin.turnEnds();
     assert.deepEqual([plugin.notes, plugin.errors()], [[], []]);
   });
@@ -259,6 +552,12 @@ describe("after a turn", () => {
     await plugin.turnEnds();
     assert.equal(plugin.notes.length, 2);
   });
+  it("a tab an agent made for the user counts as the user's chat", async () => {
+    const labels = { "paseo.parent-agent-id": "p", "model-router.origin": "root" };
+    const plugin = start({ left: { ...allOut }, agent: { labels } });
+    await plugin.turnEnds({ parentAgentId: "p" });
+    assert.deepEqual(plugin.notes.map((note) => note.key), ["handover-none-a"]);
+  });
   it("never touches these", async () => {
     const quiet = async (world: World, agent?: object, outcome?: string) => {
       const plugin = start({ left: allOut, ...world });
@@ -269,7 +568,9 @@ describe("after a turn", () => {
     };
     await quiet({}, {}, "canceled");
     await quiet({}, { background: true });
-    await quiet({}, { parentAgentId: "p" });
+    await quiet({ agent: { labels: { "paseo.parent-agent-id": "p" } } }, { parentAgentId: "p" });
+    await quiet({ agent: { labels: { "paseo.parent-agent-id": "p", "model-router.origin": "delegated" } } }, { parentAgentId: "p" });
+    await quiet({ agent: { labels: { "model-router.origin": "delegated" } } });
     await quiet({}, { workspaceId: null });
     await quiet({ agent: { labels: { "sq.run": "1" } } });
     await quiet({ agent: { status: "running" } });
@@ -280,6 +581,12 @@ describe("after a turn", () => {
 });
 
 describe("screens", () => {
+  it("a chat at work keeps its category, and the user is told why", async () => {
+    const plugin = start({ agent: { status: "running", pendingPermissions: [] } });
+    const answer = await plugin.call("category.set", { agentId: "a", category: "art" });
+    assert.equal(answer.status, "refused");
+    assert.match(answer.reason, /작업 중/);
+  });
   it("the preview lists every profile and answers for each category and role", async () => {
     const preview = await start({}).call("router.preview", {});
     assert.deepEqual(preview.effectiveRows.map((row: any) => row.profile.id), ["opus", "neon", "astra"]);
