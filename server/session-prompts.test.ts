@@ -31,11 +31,11 @@ describe("the text a session is given", () => {
   it("a queue worker is told the engineering principles and nothing else", async () => {
     const texts = await sessionPrompts("queue", "dev", ROOT);
     assert.equal(texts.length, 1);
-    assert.match(texts[0], /^- Engineering principles/);
+    assert.match(texts[0].text, /^- Engineering principles/);
   });
   it("all but development are pointed to its rules, by a path that is good from any folder", async () => {
     for (const category of CATEGORIES) {
-      const [line] = await sessionPrompts("root", category, ROOT);
+      const [{ text: line }] = await sessionPrompts("root", category, ROOT);
       assert.match(line, new RegExp(`^Session category: ${category}\\.`));
       const file = /read (.+dev\.md) first/.exec(line)?.[1];
       if (category === "dev") assert.equal(file, undefined);

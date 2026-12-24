@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
-import { CREATED_MODEL_KEY, openingModel, readModelRules, rulesFileName } from "./model-rules.ts";
+import { fileURLToPath } from "node:url";
+import { CREATED_MODEL_KEY, modelRules, modelsWithRules, openingModel, rulesFileName } from "./model-rules.ts";
 
-const RULES = new URL("../../rules/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const created = { [CREATED_MODEL_KEY]: "claude-opus-5-6" };
 
 describe("model rules", () => {
@@ -25,9 +29,21 @@ describe("model rules", () => {
     assert.equal(rulesFileName("../.."), null);
   });
   it("only Opus 5.6 gets the Opus 5.6 document", async () => {
-    assert.match((await readModelRules("claude-opus-5-6", RULES)) ?? "", /agree on the goal/);
-    for (const other of ["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "gpt-6.3-astra", null]) {
-      assert.equal(await readModelRules(other, RULES), null);
+    const [part] = await modelRules("anthropic/claude-opus-5-6", ROOT);
+    assert.match(part.text, /agree on the goal/);
+    assert.deepEqual(part.when, { model: "claude-opus-5-6" });
+    for (const other of ["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "gpt-6.3-astra", "../.."]) {
+      assert.deepEqual(await modelRules(other, ROOT), []);
     }
+    assert.ok((await modelsWithRules(ROOT)).includes("claude-opus-5-6"));
+    assert.deepEqual(await modelsWithRules(path.join(ROOT, "no-such-folder")), []);
+  });
+  it("a document that cannot be read is logged and left out", async (t) => {
+    const errors = t.mock.method(console, "error", () => {}).mock;
+    const dir = mkdtempSync(path.join(tmpdir(), "model-rules-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(path.join(dir, "rules", "claude-opus-5-6.md"), { recursive: true });
+    assert.deepEqual(await modelRules("claude-opus-5-6", dir), []);
+    assert.match(String(errors.calls[0].arguments[0]), /model rules skipped/);
   });
 });

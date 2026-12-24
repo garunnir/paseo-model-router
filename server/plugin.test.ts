@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../shared/policy.ts";
+import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
 process.env.PASEO_HOME = home;
@@ -14,6 +14,7 @@ process.env.PASEO_HOME = home;
 writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: fileURLToPath(new URL("..", import.meta.url)) } } }));
 process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
+const { injectionAnswer } = await import("./injection.ts");
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -31,7 +32,8 @@ interface World {
   policy?: Partial<RouterSettings> | "unreadable";
   staff?: Record<string, { nickname: string }>;
   left?: { claude?: number; gemini?: number; codex?: number };
-  agent?: Record<string, unknown>;
+  /** The chat's record; "unreadable" = the daemon does not give it. */
+  agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
   messages?: [string | undefined, string][] | "unreadable";
   /** Paseo does not answer for its config. */
@@ -89,7 +91,10 @@ function start(world: World) {
         return { entries: [{ item: { type: "assistant_message", text: "앞으로 짧게" } }, ...items.map((item) => ({ item }))] };
       },
       append: async (item: any) => void rows.push({ agentId, ...item }),
-    }, refresh: async () => ({ agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } }) }) },
+    }, refresh: async () => {
+      if (world.agent === "unreadable") throw new Error("no record");
+      return { agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } };
+    } }) },
   };
   stop = contribute({
     registerSettings: ({ id }: { id: string }) => ({
@@ -178,6 +183,59 @@ describe("session open", () => {
     assert.deepEqual(told(worker), ["the queue's own", "- Engineering principles"]);
     const history = await plugin.open({ purpose: "history" });
     assert.deepEqual([history.tools, history.appendSystemPrompt], [[], undefined]);
+  });
+  it("the rules of the session's model come first, for every session but a history open; a model that cannot be looked up costs only them", async () => {
+    const created = { metadata: { "model-router.createdModel": "claude-opus-5-6" } };
+    const plugin = start({ agent: { provider: "claude" } });
+    for (const [request, next] of [[{}, "Model Router is active"], [{ labels: { "sq.run": "1" } }, "- Engineering principles"], [{ workspaceId: null }, undefined]] as const) {
+      const heads = told(await plugin.open(request));
+      assert.match(heads[0], /^Working rules for Claude Opus 5$/);
+      assert.equal(heads[1], next);
+    }
+    assert.equal((await plugin.open({ purpose: "history", ...created })).appendSystemPrompt, undefined);
+    void stop?.();
+    mock.restoreAll();
+    const failing = start({ agent: "unreadable" });
+    assert.equal(told(await failing.open(created))[0], "Model Router is active");
+    assert.match(failing.errors().join(), /model rules skipped/);
+  });
+  it("the CLI says of every kind of session what the hook gives it", async () => {
+    const shop = path.join(home, "Shop3");
+    mkdirSync(path.join(shop, ".git"), { recursive: true });
+    const project = path.join(shop, ".git").replaceAll("\\", "/");
+    const entries = ["dev", "art", "common"].map((category, index) => ({ id: `e${index}`, rev: 1, category, project: index ? null : process.platform === "win32" ? project.toLowerCase() : project, status: "active", text: `of ${category}`, source: { kind: "manual", at: "" } }));
+    const staff = { "claude-opus-5-6": { nickname: "칸나" } };
+    const saved = path.join(home, "plugin-settings", "model-router");
+    mkdirSync(saved, { recursive: true });
+    mkdirSync(path.dirname(memoryFile), { recursive: true });
+    writeFileSync(path.join(saved, "roster.json"), JSON.stringify({ version: 1, values: { staff } }));
+    try {
+      const worlds: [World["policy"], string, string][] = [
+        [{}, JSON.stringify({ version: 1, entries }), ""],
+        [{ injectAgentTool: false, injectSystemPromptHint: false }, JSON.stringify({ version: 1, entries: [] }), ""],
+        ["unreadable", "{ broken", "cannot be read.*standing memory skipped"],
+      ];
+      for (const [policy, memory, log] of worlds) {
+        const plugin = start({ staff, policy, agent: { model: null } });
+        writeFileSync(memoryFile, memory);
+        writeFileSync(path.join(saved, "policy.json"), policy === "unreadable" ? "{" : JSON.stringify({ version: ROUTER_SETTINGS_VERSION, values: { ...DEFAULT_ROUTER_SETTINGS, ...(policy as object) } }));
+        const { kinds } = await injectionAnswer(home, shop);
+        assert.match(plugin.errors().join(" "), new RegExp(log));
+        assert.equal(kinds.length, 20);
+        for (const { audience, category, session, parts, tools } of kinds) {
+          const name = `${audience.id} ${category.id}`;
+          const request = await plugin.open({ ...session, cwd: shop });
+          assert.deepEqual(request.appendSystemPrompt ?? [], parts.filter((part) => !part.when).map((part) => part.text), name);
+          assert.deepEqual(request.tools.map((tool: any) => tool.name), tools, name);
+          assert.equal(new Set(parts.map((part) => part.id)).size, parts.length, name);
+          if (audience.id !== "none") assert.deepEqual(parts[0].when, { model: "claude-opus-5-6" }, name);
+        }
+        void stop?.();
+        mock.restoreAll();
+      }
+    } finally {
+      rmSync(saved, { recursive: true, force: true });
+    }
   });
   it("the tool and the hint can be switched off", async () => {
     const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open();

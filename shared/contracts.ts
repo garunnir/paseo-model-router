@@ -7,7 +7,7 @@ import { CategorySchema, ROUTER_SETTINGS_VERSION, RouterSettingsSchema } from ".
 import { PreviewSnapshotSchema } from "./route.ts";
 import { SpendReportSchema } from "./spend.ts";
 import { MonthRecordSchema } from "./staff/award.ts";
-import { RosterSchema } from "./staff/roster.ts";
+import { ROSTER_VERSION, RosterSchema } from "./staff/roster.ts";
 
 export const staffRecordRpc = defineRpc({
   name: "staff.record",
@@ -30,7 +30,7 @@ export const routerSettings = defineSettings({
 export const rosterSettings = defineSettings({
   id: "roster",
   scope: "host",
-  version: 1,
+  version: ROSTER_VERSION,
   schema: RosterSchema,
 });
 

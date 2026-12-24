@@ -48,6 +48,27 @@ export function sessionAudience({ purpose, workspaceId, background, labels = {} 
   return labels[PARENT_LABEL] ? "delegated" : "root";
 }
 
+/** What the user reads for each of them. */
+export const AUDIENCE_LABEL: Record<Audience, string> = {
+  root: "내 채팅",
+  delegated: "일 받은 에이전트",
+  helper: "숨은 조수",
+  queue: "큐 워커",
+  none: "Paseo 자체",
+};
+
+/** The plainest session of a kind, for whoever asks what the kind is given. `none` = one Paseo runs for itself, not a history open. */
+export function sessionOf(audience: Audience, category: Category): SessionFacts {
+  const origin: Origin = audience === "delegated" ? "delegated" : "root";
+  return {
+    purpose: "interactive",
+    workspaceId: audience === "none" ? null : "any",
+    background: audience === "helper",
+    labels: { [CATEGORY_KEY]: category, [ORIGIN_LABEL]: origin, ...(audience === "queue" ? { [QUEUE_WORKER_LABEL]: "any" } : {}) },
+    metadata: {},
+  };
+}
+
 const asCategory = (value: unknown): Category | null => CategorySchema.safeParse(value).data ?? null;
 
 /** The category the user picked for the session, null when they picked none. */

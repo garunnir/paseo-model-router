@@ -4,6 +4,10 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Category } from "../shared/policy.ts";
 import type { Audience } from "../shared/session-category.ts";
+import type { SessionPart } from "./session-parts.ts";
+
+/** What the user reads for each file. */
+const TITLE: Record<string, string> = { "interactive.md": "내 채팅 규칙", "delegation.md": "나눠주기", "dev.md": "개발 원칙" };
 
 /** Development alone has text of its own. What holds for another category is what the user had remembered for it (standing memory). */
 const DEV_FILES = ["dev.md"];
@@ -26,14 +30,14 @@ function categoryLine(category: Category, dir: string): string {
 }
 
 /** Read on every open, so an edit needs no plugin reload. A file that cannot be read is logged and left out: a throw would stop the session from opening. */
-export async function sessionPrompts(audience: Audience, category: Category, pluginDir: string): Promise<string[]> {
+export async function sessionPrompts(audience: Audience, category: Category, pluginDir: string): Promise<SessionPart[]> {
   if (audience === "none") return [];
   const dir = path.join(pluginDir, "prompts");
-  const texts = await Promise.all(
+  const parts = await Promise.all(
     promptFiles(audience, category).map(async (file) => {
       try {
         const text = (await readFile(path.join(dir, file), "utf8")).replaceAll("\r\n", "\n").trim();
-        if (text) return [text];
+        if (text) return [{ id: `prompts/${file}`, title: TITLE[file] ?? file, source: `prompts/${file}`, text }];
         console.error(`[model-router] prompts/${file} is empty: the session opens without it.`);
       } catch (err) {
         console.error(`[model-router] prompts/${file} skipped:`, err);
@@ -41,5 +45,6 @@ export async function sessionPrompts(audience: Audience, category: Category, plu
       return [];
     }),
   );
-  return [...(audience === "queue" ? [] : [categoryLine(category, dir)]), ...texts.flat()];
+  const line = { id: "category", title: "역할 줄", source: "server/session-prompts.ts", text: categoryLine(category, dir) };
+  return [...(audience === "queue" ? [] : [line]), ...parts.flat()];
 }

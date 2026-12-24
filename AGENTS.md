@@ -8,7 +8,7 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 
 - `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, what a model has cost (`spend.ts`), every RPC (`contracts.ts`); `staff/` = who an employee is
 - `shared/session-category.ts`: what a session's work is and who it answers to, read from its metadata and labels; nothing else reads those keys. Also whether a chat is at rest, for a change of category
-- `prompts/`: the texts sessions are given; `server/session-prompts.ts` says which session gets which
+- `prompts/`: the texts sessions are given; `server/session-parts.ts`: what a session is given, in order
 - `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else
 - `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the tools `pick_model` and `remember_instruction`
@@ -22,12 +22,12 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 ## Three rules the code relies on
 
 1. Whether a profile may work is decided once, in `evaluateProfiles`. Read `row.verdict`; do not test the switch, the block list or the floor again.
-2. An unreadable policy is `null`, never the defaults: those block Codex and know nothing of what the user switched off. Say what happens then at each read. Only `open-session.ts` uses them, for what to inject. A policy read before a wait (the usage, the state of a chat) is an old one after it: what decides and acts in the daemon (the two hooks, the send to an employee, `pick_model`) decides from a read after its last wait; the CLI only answers, another process acts on that later. A saved policy is whole (`SavedRouterSettingsSchema`): give no key of it a default; the defaults are for the empty document Paseo passes when nothing is saved.
+2. An unreadable policy is `null`, never the defaults: those block Codex and know nothing of what the user switched off. Say what happens then at each read. Only `session-parts.ts` uses them, for what to inject. A policy read before a wait (the usage, the state of a chat) is an old one after it: what decides and acts in the daemon (the two hooks, the send to an employee, `pick_model`) decides from a read after its last wait; the CLI only answers, another process acts on that later. A saved policy is whole (`SavedRouterSettingsSchema`): give no key of it a default; the defaults are for the empty document Paseo passes when nothing is saved.
 3. The preview on a screen is a copy of what the server computed from the saved policy, Paseo's config and the usage. It says which policy (`policyRevision`); never infer that from when it was asked for. `client/preview-rows.ts` alone says what a screen may do with it: a screen that acts (saves rules, picks a profile, checks a name against the profiles) reads `useProfileRows().current`, or refuses without `shown`; `shown` is otherwise for display. Its test replays the orders of events that went wrong: before changing how the preview is read, add the order you fear there.
 
 ## Used from outside: do not move or rename
 
-- `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder
+- `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder, and `Tools/paseo-livecheck` there (`--injection`)
 - `rules/<model id>.md` and `prompts/*.md`: named in the standing Paseo prompt and in `prompts/` itself; a session is told the full path of `prompts/dev.md`
 - the shape of `policy.json` (`entries.dev[]`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - `<PASEO_HOME>/plugin-data/model-router/memory.json`: the user's standing memory, `version` 1. It outlives the plugin; a new shape needs a migration, not a reset
