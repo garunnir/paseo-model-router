@@ -24,7 +24,7 @@ export function openingModel(
   request: OpeningAgent,
   stored: { provider: string; model?: string | null } | null,
 ): string | null {
-  // During a provider switch the record still names the old provider and its model.
+  // During a provider switch the record still names the old provider and its model; the new one: `pending-switch.ts`.
   if (stored) return stored.provider === request.provider ? (stored.model ?? null) : null;
   const created = request.reason === "create" ? request.metadata?.[CREATED_MODEL_KEY] : null;
   return typeof created === "string" ? created : null;

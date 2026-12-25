@@ -18,12 +18,13 @@ export function categoryPart(category: Category, pluginDir: string): SessionPart
   return { id: "category", title: "역할 줄", source: "server/session-prompts.ts", text };
 }
 
-/** Read on every open, so an edit needs no plugin reload. A file that cannot be read is logged and left out: a throw would stop the session from opening. */
+/** `{prompts}` in a text = the folder of these files, absolute, as the session works in another repository. Read on every open, so an edit needs no plugin reload. A file that cannot be read is logged and left out: a throw would stop the session from opening. */
 export async function promptParts(files: readonly string[], pluginDir: string): Promise<SessionPart[]> {
   const parts = await Promise.all(
     files.map(async (file) => {
       try {
-        const text = (await readFile(path.join(promptsDir(pluginDir), file), "utf8")).replaceAll("\r\n", "\n").trim();
+        const dir = promptsDir(pluginDir);
+        const text = (await readFile(path.join(dir, file), "utf8")).replaceAll("\r\n", "\n").replaceAll("{prompts}", dir.replaceAll("\\", "/")).trim();
         if (text) return [{ id: `prompts/${file}`, title: TITLE[file] ?? file, source: `prompts/${file}`, text }];
         console.error(`[model-router] prompts/${file} is empty: the session opens without it.`);
       } catch (err) {

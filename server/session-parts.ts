@@ -38,14 +38,18 @@ const HINT =
 /** Development alone has text of its own. What holds for another category is what the user had remembered for it (standing memory). */
 const DEV_FILES = ["dev.md"];
 
-/** Which of prompts/*.md a session is given. */
+/** Whether a session is told how to give work to others. Art and writing are done in the session itself (it may still ask `pick_model`); a reviewer only reads. */
+const handsOutWork = (audience: Audience, category: Category): boolean =>
+  audience !== "queue" && audience !== "reviewer" && (category === "orche" || category === "dev");
+
+/** Which of prompts/*.md a session is given. Those in prompts/on-demand/ are given to none: the ones given say when to read them. */
 export function promptFiles(audience: Exclude<Audience, "none">, category: Category): string[] {
   // A queue worker's rules are the queue's own prompt; the engineering principles it always had come from here.
   if (audience === "queue") return DEV_FILES;
   const own = category === "dev" ? DEV_FILES : [];
-  if (audience !== "root") return own;
-  const handsOutWork = category === "orche" || category === "dev";
-  return ["interactive.md", ...(handsOutWork ? ["delegation.md"] : []), ...own];
+  const root = audience === "root";
+  const delegation = handsOutWork(audience, category) && (root || (audience === "delegated" && category === "dev"));
+  return [...(root ? ["interactive.md"] : []), ...(delegation ? ["delegation.md"] : []), ...own];
 }
 
 /** `models` = the model the session opens with, when it is known; a caller that asks for a kind of session names all it wants the rules of. */
@@ -65,14 +69,16 @@ export async function sessionParts(
   if (audience === "queue") return { parts: [...rules, ...prompts], tools: [] };
   // Only what to inject is read here, so the defaults do.
   const settings = (await from.policy()) ?? DEFAULT_ROUTER_SETTINGS;
-  const nicknames = settings.injectAgentTool && audience !== "helper" ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
+  const handsOut = handsOutWork(audience, category);
+  // Only the user calls an employee by a nickname.
+  const nicknames = settings.injectAgentTool && audience === "root" && handsOut ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
   const memory = audience === "helper" ? [] : await memoryPrompt(from.memory, category, session.cwd);
   // Only the user's own chat holds words of the user's to record.
-  const tools: SessionTool[] = audience === "root" ? ["pick_model", "remember_instruction"] : ["pick_model"];
+  const tools: SessionTool[] = audience === "root" ? ["pick_model", "remember_instruction"] : audience === "reviewer" ? [] : ["pick_model"];
   return {
     parts: [
       ...rules,
-      ...(settings.injectSystemPromptHint ? [{ id: "hint", title: "pick_model 안내", source: "server/session-parts.ts", text: HINT }] : []),
+      ...(settings.injectSystemPromptHint && handsOut ? [{ id: "hint", title: "pick_model 안내", source: "server/session-parts.ts", text: HINT }] : []),
       categoryPart(category, from.dir),
       ...prompts,
       ...(nicknames ? [{ id: "staff", title: "직원 별명", source: "직원 화면", text: nicknames }] : []),

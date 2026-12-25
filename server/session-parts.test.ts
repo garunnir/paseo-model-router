@@ -9,7 +9,7 @@ import { createMemoryStore } from "./memory/memory-store.ts";
 import { promptFiles, sessionParts } from "./session-parts.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const AUDIENCES = ["queue", "helper", "delegated", "root"] as const;
+const AUDIENCES = ["queue", "helper", "reviewer", "delegated", "root"] as const;
 
 describe("who is given which prompt files", () => {
   it("every file named for any session is there and holds text, and every file there is given to some session", () => {
@@ -18,12 +18,15 @@ describe("who is given which prompt files", () => {
       const full = path.join(ROOT, "prompts", file);
       assert.ok(existsSync(full) && readFileSync(full, "utf8").trim().length > 0, file);
     }
-    assert.deepEqual([...named].sort(), readdirSync(path.join(ROOT, "prompts")).sort());
+    // Those in on-demand/ are given to none: `session-prompts.test.ts`.
+    const there = readdirSync(path.join(ROOT, "prompts"), { withFileTypes: true }).filter((entry) => entry.isFile());
+    assert.deepEqual([...named].sort(), there.map(({ name }) => name).sort());
   });
   it("goes by who the session answers to and by its category", () => {
     const table = (audience: (typeof AUDIENCES)[number]) => CATEGORIES.map((category) => promptFiles(audience, category).join(" "));
     assert.deepEqual(table("root"), ["interactive.md delegation.md dev.md", "interactive.md", "interactive.md", "interactive.md delegation.md"]);
-    for (const audience of ["delegated", "helper"] as const) assert.deepEqual(table(audience), ["dev.md", "", "", ""]);
+    assert.deepEqual(table("delegated"), ["delegation.md dev.md", "", "", ""]);
+    for (const audience of ["reviewer", "helper"] as const) assert.deepEqual(table(audience), ["dev.md", "", "", ""]);
     assert.deepEqual(table("queue"), ["dev.md", "dev.md", "dev.md", "dev.md"]);
   });
   it("a queue worker is told the engineering principles and nothing else", async () => {

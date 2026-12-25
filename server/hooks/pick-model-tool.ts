@@ -71,7 +71,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         .boolean()
         .optional()
         .describe(
-          "Set true for read-only auditors/reviewers: forces modeId='plan' on Claude and emits a STRICTLY READ-ONLY + git status guard warning on non-Claude providers.",
+          "Set true for read-only auditors/reviewers, only for a session that never implements (its labels keep it a reviewer to the end): forces modeId='plan' on Claude and emits a STRICTLY READ-ONLY + git status guard warning on non-Claude providers.",
         ),
     }),
     async execute(input, context) {
@@ -135,7 +135,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
-      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role) : undefined;
+      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, Boolean(input.readOnly)) : undefined;
       const labelsLine = labels ? `\nlabels for create_agent: ${JSON.stringify(labels)}` : "";
 
       return {
