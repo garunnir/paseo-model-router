@@ -28,10 +28,10 @@ export async function showMemoryRow(
   store: MemoryStore,
   paseo: PaseoApi,
   agentId: string,
-  { rowId, text, entry, stale }: Omit<MemoryRow, "replacing">,
+  { rowId, text, entry, stale, removed }: Omit<MemoryRow, "replacing">,
 ): Promise<void> {
   const target = entry?.replaces === undefined ? undefined : replacedBy(await store.read(), entry);
-  const row: MemoryRow = { rowId, text, entry, replacing: target?.text, stale };
+  const row: MemoryRow = { rowId, text, entry, replacing: target?.text, stale, removed };
   // Through JSON, so that a key without a value is left out.
   const data = JSON.parse(JSON.stringify(row));
   await paseo.agents.ref(agentId).timeline.append({ type: "plugin", id: rowId, ...MEMORY_ROW, data });

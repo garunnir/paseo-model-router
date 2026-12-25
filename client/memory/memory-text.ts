@@ -52,8 +52,14 @@ export function rowView(row: MemoryRow): RowView {
   return { ...view, detail: `${view.detail} · 그 사이에 바뀜, 기억 화면에서 고칠 수 있음`, actions: [] };
 }
 
-function currentView({ entry, text, replacing }: MemoryRow): RowView {
-  if (!entry) return { title: "지금은 없는 기억", text, detail: "", actions: [] };
+function currentView({ entry, text, replacing, removed }: MemoryRow): RowView {
+  if (!entry) {
+    if (removed) {
+      const detail = [scopeText(removed), ...(removed.quote ? [`내가 쓴 말 「${removed.quote}」`] : [])].join(" · ");
+      return { title: "기억 지움", text, detail, actions: ["undo"] };
+    }
+    return { title: "지금은 없는 기억", text, detail: "", actions: [] };
+  }
   const scope = scopeText(entry);
   if (entry.status === "pending") {
     const reason = entry.source.quote && !entry.source.messageId ? "내가 쓴 말에서 찾지 못함" : "에이전트가 짐작함";

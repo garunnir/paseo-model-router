@@ -117,5 +117,13 @@ export const MemoryRowSchema = z.object({
   replacing: z.string().optional(),
   /** Shown again after a press that saw an older state: a second press would take back a change made elsewhere. */
   stale: z.boolean().optional(),
+  /** Present when `forget_instruction` removed an entry: shows scope/quote and lets 「되돌리기」 restore it via `add`. */
+  removed: z
+    .object({
+      category: MemoryCategorySchema,
+      project: ProjectSchema,
+      quote: z.string().optional(),
+    })
+    .optional(),
 });
 export type MemoryRow = z.infer<typeof MemoryRowSchema>;

@@ -19,15 +19,20 @@ export function memoryRow(send: SendChange) {
   return function MemoryTimelineRow({ agentId, item, theme }: PluginTimelineItemProps<MemoryRow>) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const { entry, rowId, text } = item.data;
+    const { entry, rowId, text, removed } = item.data;
     const view = rowView(item.data);
     const press = async (kind: (typeof view.actions)[number]) => {
-      if (!entry) return;
+      const change = entry
+        ? { kind, id: entry.id, rev: entry.rev }
+        : kind === "undo" && removed
+          ? { kind: "add" as const, text, category: removed.category, project: removed.project }
+          : null;
+      if (!change) return;
       setBusy(true);
       setError(null);
       try {
         // The server shows this row again with what there is then.
-        const { status, reason } = await send({ change: { kind, id: entry.id, rev: entry.rev }, row: { agentId, rowId, text } });
+        const { status, reason } = await send({ change, row: { agentId, rowId, text } });
         if (status === "refused") setError(reason ?? "바꾸지 못했습니다.");
       } catch (err) {
         setError(err instanceof Error ? err.message : "바꾸지 못했습니다.");
