@@ -17,6 +17,7 @@ const installedFrom = (dir: string) => writeFileSync(path.join(home, "config.jso
 installedFrom(ROOT);
 process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
+const { expectSwitch, forgetSwitch } = await import("./pending-switch.ts");
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -160,19 +161,49 @@ describe("session open", () => {
     assert.match(request.appendSystemPrompt[3], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
     assert.match(request.appendSystemPrompt[4], /칸나 = Claude Opus 5\.6/);
     const art = await plugin.open({ metadata: { "model-router.category": "art" } });
-    // Outside `dev` and `orche`: neither the engineering principles nor the rules for handing out work.
-    assert.deepEqual(told(art), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Staff nicknames the user gave to models", "Standing memory"]);
+    // Outside `dev` and `orche`: neither the engineering principles nor what is about handing out work, but the tool for it.
+    assert.deepEqual(told(art), ["Session category", "Paseo interactive-session rules", "Standing memory"]);
+    assert.deepEqual(art.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction"]);
   });
   it("a session that answers to another agent gets the text of its category, not the rules for the user's chats", async () => {
     const plugin = start({});
     const parent = { "paseo.parent-agent-id": "p" };
     const helper = await plugin.open({ labels: parent });
-    assert.deepEqual(told(helper), ["Model Router is active", "Session category", "- Engineering principles", "Standing memory"]);
+    assert.deepEqual(told(helper), ["Model Router is active", "Session category", "Rules for handing out work", "- Engineering principles", "Standing memory"]);
     // Nothing the user says reaches it, so it has nothing to record.
     assert.deepEqual(helper.tools.map((tool: any) => tool.name), ["pick_model"]);
     assert.deepEqual(told(await plugin.open({ background: true })), ["Model Router is active", "Session category", "- Engineering principles"]);
     const tab = await plugin.open({ labels: { ...parent, "model-router.origin": "root", "model-router.category": "orche" } });
     assert.deepEqual(told(tab).slice(2), ["Paseo interactive-session rules", "Rules for handing out work", "Standing memory"]);
+  });
+  it("a session picked only to read gets the principles to review by, and nothing about handing out work", async () => {
+    const plugin = start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
+    const { labels } = (await plugin.pick({ role: "advisor", readOnly: true })).structuredContent;
+    const reviewer = await plugin.open({ labels });
+    assert.deepEqual(told(reviewer), ["Session category", "- Engineering principles", "Standing memory"]);
+    assert.deepEqual(reviewer.tools, []);
+  });
+  it("a chat moved to another provider opens with the rules of the model it is moved to, once", async () => {
+    // As Paseo opens it: a new session, while the record names the old model and the metadata the first one.
+    const move = { reason: "create", provider: "claude", metadata: { "model-router.createdModel": "gemini-4-neon" } };
+    const hasRules = async (plugin: ReturnType<typeof start>, request: object = move) => /^Working rules for Claude Opus 5$/.test(told(await plugin.open(request))[0]);
+    const plugin = start({ agent: { provider: "antigravity", model: "gemini-4-neon" } });
+    assert.equal(await hasRules(plugin), false);
+    expectSwitch("a", "claude", "claude-opus-5-6");
+    // Not the session it is moved to: another chat, the old provider's session reopened, a history open.
+    for (const other of [{ ...move, agentId: "b" }, { ...move, provider: "codex" }, { ...move, reason: "refresh" }, { ...move, purpose: "history" }]) assert.equal(await hasRules(plugin, other), false);
+    assert.equal(await hasRules(plugin), true);
+    assert.equal(await hasRules(plugin), false);
+    expectSwitch("a", "claude", "claude-opus-5-6");
+    forgetSwitch("a");
+    assert.equal(await hasRules(plugin), false);
+    expectSwitch("a", "claude", "claude-opus-5-6");
+    expectSwitch("a", "claude", null);
+    assert.equal(await hasRules(plugin), false);
+    void stop?.();
+    mock.restoreAll();
+    expectSwitch("a", "claude", "claude-opus-5-6");
+    assert.equal(await hasRules(start({ agent: "unreadable" })), true);
   });
   it("a session Paseo runs for itself, such as the one that names a branch, is in no workspace and is given nothing", async () => {
     const { tools, appendSystemPrompt } = await start({}).open({ workspaceId: null, background: false, labels: {}, metadata: {} });
@@ -204,16 +235,20 @@ describe("session open", () => {
   /** The pieces of each kind, in order; `rules` = those of the session's model. */
   const PIECES: Record<string, string> = {
     "root dev": "rules hint category interactive delegation dev staff memory",
-    "root art": "rules hint category interactive staff memory",
-    "root writing": "rules hint category interactive staff memory",
+    "root art": "rules category interactive memory",
+    "root writing": "rules category interactive memory",
     "root orche": "rules hint category interactive delegation staff memory",
-    "delegated dev": "rules hint category dev staff memory",
-    "delegated art": "rules hint category staff memory",
-    "delegated writing": "rules hint category staff memory",
-    "delegated orche": "rules hint category staff memory",
+    "delegated dev": "rules hint category delegation dev memory",
+    "delegated art": "rules category memory",
+    "delegated writing": "rules category memory",
+    "delegated orche": "rules hint category memory",
+    "reviewer dev": "rules category dev memory",
+    "reviewer art": "rules category memory",
+    "reviewer writing": "rules category memory",
+    "reviewer orche": "rules category memory",
     "helper dev": "rules hint category dev",
-    "helper art": "rules hint category",
-    "helper writing": "rules hint category",
+    "helper art": "rules category",
+    "helper writing": "rules category",
     "helper orche": "rules hint category",
     "queue dev": "rules dev",
     "queue art": "rules dev",
@@ -313,6 +348,8 @@ describe("pick_model", () => {
       return result.structuredContent.labels;
     };
     assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
+    assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { "model-router.category": "dev", "model-router.origin": "delegated", "model-router.readOnly": "true" });
+    assert.deepEqual(await labels({ category: "orche", readOnly: true }), { "model-router.category": "orche", "model-router.origin": "root" });
     assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
   });
   it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {

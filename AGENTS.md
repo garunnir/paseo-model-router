@@ -8,7 +8,8 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 
 - `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, what a model has cost (`spend.ts`), every RPC (`contracts.ts`); `staff/` = who an employee is
 - `shared/session-category.ts`: what a session's work is and who it answers to, read from its metadata and labels; nothing else reads those keys. Also whether a chat is at rest, for a change of category
-- `prompts/`: the texts sessions are given; `server/session-parts.ts`: what a session is given, in order
+- `prompts/`: the texts sessions are given, `{prompts}` in them = that folder's full path; `prompts/on-demand/`: texts given to no session, one of the others says when to read each; `server/session-parts.ts`: what a session is given, in order
+- `server/pending-switch.ts`: the model a chat is being moved to, which Paseo tells the open hook nowhere
 - `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else
 - `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the tools `pick_model` and `remember_instruction`
@@ -28,7 +29,7 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 ## Used from outside: do not move or rename
 
 - `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder, and `Tools/paseo-livecheck` there (`--injection`, shape: `server/injection.ts`)
-- `rules/<model id>.md` and `prompts/*.md`: named in the standing Paseo prompt and in `prompts/` itself; a session is told the full path of `prompts/dev.md`
+- `rules/<model id>.md` and `prompts/*.md`: named in the standing Paseo prompt and in `prompts/` itself; a session is told the full path of `prompts/dev.md` and of the files in `prompts/on-demand/`
 - the shape of `policy.json` (`entries.dev[]`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - `<PASEO_HOME>/plugin-data/model-router/memory.json`: the user's standing memory, `version` 1. It outlives the plugin; a new shape needs a migration, not a reset
 - tools `pick_model` (the first in the list) and `remember_instruction` and their input; settings ids `policy`, `roster`; RPC names (`memory.list`, `memory.change`, `memory.changed` among them); timeline row kind `memory` version 1, kept in old chats; metadata keys and labels `model-router.*`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`

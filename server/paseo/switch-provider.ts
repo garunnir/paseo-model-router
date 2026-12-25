@@ -4,6 +4,7 @@
 import type { output } from "zod";
 import type { sendToStaffRpc } from "../../shared/contracts.ts";
 import type { RouterProfile } from "../../shared/route.ts";
+import { expectSwitch, forgetSwitch } from "../pending-switch.ts";
 import { withDaemon } from "./daemon-client.ts";
 
 type SendResult = output<typeof sendToStaffRpc.output>;
@@ -39,11 +40,14 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
         return { status: "refused", error: err.message };
       }
     };
+    // Kept when an attempt throws, as the message may have arrived, and while it waits in the queue: the session opens later.
+    expectSwitch(agentId, profile.provider, profile.model);
     const direct = await attempt(request, "sent");
     if (direct.status !== "refused") return direct;
     // Read from the refusal itself: the daemon returns no agent record for chats outside a project.
     // It also remembers the refusal under the message's ID, so what follows needs another one.
     if (direct.error?.includes("is already using provider")) {
+      forgetSwitch(agentId);
       await daemon.applyAgentConfig(agentId, {
         ...(profile.model ? { modelId: profile.model } : {}),
         ...(profile.modeId ? { modeId: profile.modeId } : {}),
@@ -52,7 +56,10 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
       await daemon.sendAgentMessage(agentId, text, { messageId: `${messageId}-same` });
       return { status: "sent" };
     }
-    if (!direct.error?.endsWith("is running")) return direct;
-    return await attempt({ ...request, messageId: `${messageId}-queued`, activeTurnBehavior: "queue" }, "queued");
+    const last = direct.error?.endsWith("is running")
+      ? await attempt({ ...request, messageId: `${messageId}-queued`, activeTurnBehavior: "queue" }, "queued")
+      : direct;
+    if (last.status === "refused") forgetSwitch(agentId);
+    return last;
   });
 }

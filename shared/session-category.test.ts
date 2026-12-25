@@ -6,6 +6,7 @@ import { atRest, AUDIENCE_LABEL, type Audience, delegationLabels, type SessionFa
 const parent = { "paseo.parent-agent-id": "p" };
 const queue = { "sq.run": "20261223-2111" };
 const origin = (value: string) => ({ "model-router.origin": value });
+const readOnly = { "model-router.readOnly": "true" };
 const category = (value: string) => ({ "model-router.category": value });
 
 describe("who a session answers to, and its category when nobody said one", () => {
@@ -15,6 +16,10 @@ describe("who a session answers to, and its category when nobody said one", () =
     ["a subagent", { labels: parent }, "delegated", "dev"],
     ["a new tab for the user, made by an agent", { labels: { ...parent, ...origin("root") } }, "root", "orche"],
     ["a detached worker", { labels: origin("delegated") }, "delegated", "dev"],
+    ["a detached reviewer", { labels: { ...origin("delegated"), ...readOnly } }, "reviewer", "dev"],
+    ["a subagent that only reads", { labels: { ...parent, ...readOnly } }, "reviewer", "dev"],
+    ["the user's own chat is never a reviewer", { labels: { ...parent, ...origin("root"), ...readOnly } }, "root", "orche"],
+    ["nor is a queue worker", { labels: { ...queue, ...readOnly } }, "queue", "dev"],
     ["an origin nobody knows counts as not given", { labels: { ...parent, ...origin("boss") } }, "delegated", "dev"],
     ["a background helper", { background: true }, "helper", "dev"],
     ["a background helper stays one, whatever its labels say", { background: true, labels: origin("root") }, "helper", "dev"],
@@ -61,9 +66,13 @@ it("a pick's labels make the session what the pick was for", () => {
     const session = { labels: { ...parent, ...delegationLabels(...of) } };
     return [sessionAudience(session), sessionCategory(session)];
   };
-  assert.deepEqual(made(["orche", "primary"]), ["root", "orche"]);
-  assert.deepEqual(made(["orche", "advisor"]), ["delegated", "orche"]);
-  assert.deepEqual(made(["art", "primary"]), ["delegated", "art"]);
+  assert.deepEqual(made(["orche", "primary", false]), ["root", "orche"]);
+  assert.deepEqual(made(["orche", "advisor", false]), ["delegated", "orche"]);
+  assert.deepEqual(made(["art", "primary", false]), ["delegated", "art"]);
+  assert.deepEqual(made(["orche", "advisor", true]), ["reviewer", "orche"]);
+  assert.deepEqual(made(["dev", "advisor", true]), ["reviewer", "dev"]);
+  // The user talks in it, so it stays a chat like the others.
+  assert.deepEqual(made(["orche", "primary", true]), ["root", "orche"]);
 });
 
 it("the plainest session of a kind is of that kind", () => {
