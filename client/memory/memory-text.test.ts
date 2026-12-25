@@ -19,6 +19,7 @@ describe("an entry in words", () => {
     assert.equal(originText(source), "직접 한 말 · 내가 쓴 말 「앞으로 짧게」 · 2026-12-23");
     assert.equal(originText({ ...source, kind: "inferred", messageId: undefined }), "에이전트가 짐작함 · 대화에서 찾지 못한 말 「앞으로 짧게」 · 2026-12-23");
     assert.equal(originText({ ...source, kind: "manual" }), "화면에서 고침 · 내가 쓴 말 「앞으로 짧게」 · 2026-12-23");
+    assert.equal(originText({ kind: "manual", agentId: "a", at: source.at }), "화면에서 고침 · 2026-12-23");
     assert.equal(originText({ kind: "manual", at: source.at }), "화면에서 직접 씀 · 2026-12-23");
   });
 });
