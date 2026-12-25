@@ -5,7 +5,7 @@ import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { projectName, TEXT_MAX } from "../../shared/memory.ts";
 import type { ChangeResult } from "../memory/apply-change.ts";
-import { latestTypedMessage } from "../memory/find-quote.ts";
+import { latestTypedMessage } from "../memory/latest-typed.ts";
 import { showMemoryRow } from "../memory/memory-rpcs.ts";
 import type { MemoryStore } from "../memory/memory-store.ts";
 import { projectKey } from "../memory/project-key.ts";
