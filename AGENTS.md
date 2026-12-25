@@ -13,7 +13,7 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 - `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else
 - `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the tools `pick_model`, `remember_instruction` and `forget_instruction`
-- `shared/memory.ts`, `server/memory/`, `client/memory/`: the standing memory. `memory-store.ts` is the only writer of its file and `apply-change.ts` says what each change does; an unreadable file throws and is never taken for an empty one; `find-quote.ts` alone says whether the user typed the words, and an unknown message ID is no proof
+- `shared/memory.ts`, `server/memory/`, `client/memory/`: the standing memory. `memory-store.ts` is the only writer of its file and `apply-change.ts` says what each change does; an unreadable file throws and is never taken for an empty one; `find-quote.ts` alone says whether the latest user message was typed by the user, and an unknown message ID is no proof
 - `server/paseo/`: everything that talks to Paseo or reads its files
 - `server/picker/`, `server/staff/`: models shown in Paseo's pickers; naming an employee, monthly counts
 - `client/settings/`, `client/staff/`: the settings and roster screens and the staff button; `client/web/`: Paseo's own page by its test IDs, nothing else touches the DOM

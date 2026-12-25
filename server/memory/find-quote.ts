@@ -1,32 +1,43 @@
-// Whether the user really said it: the quote is looked up in what they typed in the chat.
+// Whether the current turn came from a message the user typed in Paseo (not a heartbeat, schedule, or automated prompt).
 
 import type { PaseoApi } from "@getpaseo/client";
 
 /**
  * The IDs the app gives to text the user typed: in an open chat, as the first message of a new one, and in the box that
  * sends a message to another employee (`client/staff/send-box.tsx`; the endings are `server/paseo/switch-provider.ts`'s).
- * Queue prompts, other agents' messages and this plugin's own have other IDs or none. A shape not known here is not proof.
+ * Queue prompts, CLI prompts, and this plugin's own have other IDs or none.
  */
 const TYPED_IDS = [/^msg_\d+_[a-z0-9]+$/, /^draft_msg_\d+_[a-z0-9]+:initial-message$/, /^staff-\d+-[a-z0-9]+(-same|-queued)?$/];
 
-/** How far back is looked: this many timeline items, and on to the start of the oldest turn among them. */
-const RECENT_ITEMS = 200;
-
-/** Letters and digits a quote needs: "네" is in nearly every message, so it says nothing of what the user asked for. */
-export const QUOTE_MIN_LETTERS = 5;
-export const isTooShort = (quote: string): boolean => (quote.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < QUOTE_MIN_LETTERS;
+/** Cap stored provenance text (in Unicode code points) so a long user prompt does not bloat memory.json. */
+export const PROVENANCE_MAX = 160;
 
 const oneSpace = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** The ID of the latest message typed by the user that holds the quote word for word; null when there is none, or the quote is too short to prove anything. */
-export async function messageWithQuote(paseo: PaseoApi, agentId: string, quote: string): Promise<string | null> {
-  if (isTooShort(quote)) return null;
-  const wanted = oneSpace(quote);
-  const { entries } = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: RECENT_ITEMS, wholeTurns: true });
-  const found = entries.findLast(({ item }) => {
-    if (item.type !== "user_message") return false;
-    const id = item.clientMessageId;
-    return id !== undefined && TYPED_IDS.some((shape) => shape.test(id)) && oneSpace(item.text).includes(wanted);
-  });
-  return found?.item.type === "user_message" ? (found.item.clientMessageId ?? null) : null;
+export function trimProvenance(text: string): string {
+  const chars = Array.from(oneSpace(text));
+  if (chars.length <= PROVENANCE_MAX) return chars.join("");
+  return `${chars.slice(0, PROVENANCE_MAX - 1).join("").trimEnd()}…`;
+}
+
+export interface TypedUserMessage {
+  id: string;
+  text: string;
+}
+
+/**
+ * Returns the latest `user_message` of the CURRENT turn ONLY when that message was typed by the user in Paseo.
+ * Uses `{ direction: "tail", limit: 1, wholeTurns: true }` and restricts to the newest tagged `turnId`, so turns
+ * triggered by `heartbeat`, `agent_message`, or `agent_finished` (projected as `tool_call`, not `user_message`) never
+ * inherit a human-typed message from an earlier turn.
+ */
+export async function latestTypedMessage(paseo: PaseoApi, agentId: string): Promise<TypedUserMessage | null> {
+  const { entries } = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
+  const newestTurnId = entries.findLast((entry) => entry.turnId !== undefined)?.turnId;
+  const turnEntries = newestTurnId === undefined ? entries : entries.filter((entry) => entry.turnId === newestTurnId);
+  const latest = turnEntries.findLast(({ item }) => item.type === "user_message");
+  if (!latest || latest.item.type !== "user_message") return null;
+  const id = latest.item.clientMessageId;
+  if (id === undefined || !TYPED_IDS.some((shape) => shape.test(id))) return null;
+  return { id, text: trimProvenance(latest.item.text) };
 }

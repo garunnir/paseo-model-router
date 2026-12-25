@@ -39,6 +39,8 @@ interface World {
   agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
   messages?: [string | undefined, string][] | "unreadable";
+  /** Explicit timeline entries (including `tool_call` heartbeats/agent_finished and `turnId`), oldest first. */
+  timeline?: Array<{ turnId?: string; item: Record<string, unknown> }>;
   /** Paseo does not answer for its config. */
   daemon?: "down";
 }
@@ -88,10 +90,28 @@ function start(world: World) {
     },
     projects: { list: async () => ({ projects: [] }) },
     agents: { ref: (agentId: string) => ({ timeline: {
-      refetch: async () => {
+      refetch: async (opts?: { direction?: string; limit?: number; wholeTurns?: boolean }) => {
         if (world.messages === "unreadable") throw new Error("no timeline");
-        const items = (world.messages ?? []).map(([clientMessageId, text]) => ({ type: "user_message", text, clientMessageId }));
-        return { entries: [{ item: { type: "assistant_message", text: "앞으로 짧게" } }, ...items.map((item) => ({ item }))] };
+        const all = world.timeline
+          ? [...world.timeline]
+          : [
+              { turnId: "t0", item: { type: "assistant_message", text: "앞으로 짧게" } },
+              ...(world.messages ?? []).map(([clientMessageId, text], idx) => ({
+                turnId: `t${idx + 1}`,
+                item: { type: "user_message", text, clientMessageId },
+              })),
+            ];
+        if (opts?.direction === "tail" && opts.limit !== undefined) {
+          let startIdx = Math.max(0, all.length - opts.limit);
+          if (opts.wholeTurns && startIdx < all.length) {
+            const boundaryTurn = all[startIdx]?.turnId;
+            if (boundaryTurn !== undefined) {
+              while (startIdx > 0 && all[startIdx - 1]?.turnId === boundaryTurn) startIdx -= 1;
+            }
+          }
+          return { entries: all.slice(startIdx) };
+        }
+        return { entries: all };
       },
       append: async (item: any) => void rows.push({ agentId, ...item }),
     }, refresh: async () => {
@@ -143,13 +163,13 @@ function start(world: World) {
     /** The agent calls `remember_instruction`, in the chat of these messages. */
     async remember(input: object, cwd = home) {
       const tool = (await this.open()).tools.find(({ name }: any) => name === "remember_instruction");
-      const asked = tool.input.parse({ text: "답은 짧게", quote: "앞으로 짧게", category: "dev", scope: "everywhere", ...input });
+      const asked = tool.input.parse({ text: "답은 짧게", category: "dev", scope: "everywhere", ...input });
       return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
     },
     /** The agent calls `forget_instruction`, in the chat of these messages. */
     async forget(input: object, cwd = home) {
       const tool = (await this.open()).tools.find(({ name }: any) => name === "forget_instruction");
-      const asked = tool.input.parse({ text: "답은 짧게", quote: "상시지시 지워줘", ...input });
+      const asked = tool.input.parse({ text: "답은 짧게", ...input });
       return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
     },
   };
@@ -415,7 +435,7 @@ const memoryOf = (request: any): string => (request.appendSystemPrompt ?? []).fi
 const parent = { "paseo.parent-agent-id": "p" };
 
 describe("remember_instruction", () => {
-  it("holds at once only for words found in a message whose ID says the user typed it", async () => {
+  it("holds at once only when the latest user message ID says the user typed it, and auto-records provenance", async () => {
     const cases: [string | undefined, string][] = [
       [TYPED, "active"],
       ["draft_msg_1798000000000_a1b2c3:initial-message", "active"],
@@ -433,27 +453,28 @@ describe("remember_instruction", () => {
       const result = await start({ messages: [[id, "음,  앞으로\n짧게 답해"]] }).remember({});
       assert.equal(result.structuredContent.status, status, String(id));
       const [entry] = saved();
-      assert.deepEqual([entry.status, entry.source.kind, entry.source.messageId], status === "active" ? ["active", "said", id] : ["pending", "inferred", undefined], String(id));
+      assert.deepEqual(
+        [entry.status, entry.source.kind, entry.source.messageId, entry.source.quote],
+        status === "active" ? ["active", "said", id, "음, 앞으로 짧게 답해"] : ["pending", "inferred", undefined, undefined],
+        String(id),
+      );
       rmSync(memoryFile);
       void stop?.();
       mock.restoreAll();
     }
   });
-  it("is a candidate without the user's words, when they are not found, when they cannot be looked up, or when it is inferred", async () => {
-    const messages: World["messages"] = [[TYPED, "앞으로 짧게"]];
+  it("is a candidate when no user message exists, when the latest message is automated after a typed turn, when unreadable, or when inferred", async () => {
     const cases: [World, object][] = [
-      [{ messages }, { quote: "" }],
-      [{ messages }, { quote: " " }],
-      [{ messages }, { quote: undefined }],
-      [{ messages }, { quote: "앞으로 길게" }],
       [{ messages: [] }, {}],
       [{ messages: "unreadable" }, {}],
-      [{ messages }, { inferred: true }],
+      // An automated/heartbeat turn after an earlier typed turn must NOT inherit the earlier turn's typed ID.
+      [{ messages: [[TYPED, "앞으로 짧게"], ["1a1ae939-50ed-4166-a44d-69587357395d", "Schedule fired"]] }, {}],
+      [{ messages: [[TYPED, "앞으로 짧게"]] }, { inferred: true }],
     ];
     for (const [world, input] of cases) {
       const plugin = start(world);
       const result = await plugin.remember(input);
-      assert.equal(result.structuredContent.status, "pending", JSON.stringify(input));
+      assert.equal(result.structuredContent.status, "pending", JSON.stringify(world));
       assert.match(result.text, /reaches no session until the user approves/);
       assert.doesNotMatch(memoryOf(await plugin.open({ metadata: { "model-router.category": "dev" } })), /답은 짧게/);
       rmSync(memoryFile);
@@ -461,21 +482,54 @@ describe("remember_instruction", () => {
       mock.restoreAll();
     }
   });
-  it("a quote of a few letters proves nothing, and the agent is told to quote more, not that it was not found", async () => {
-    const messages: World["messages"] = [[TYPED, "ㅇㅇ. 네, 앞으로 짧게 답해 다오!"]];
-    const plugin = start({ messages });
-    for (const quote of [".", "다", "네", "ㅇㅇ", "짧게 답해", "ㅇㅇ. 네,"]) {
-      const { text, structuredContent } = await plugin.remember({ text: `답은 짧게 ${quote}`, quote });
-      assert.equal(structuredContent.status, "pending", quote);
-      assert.match(text, /too short.*at least 5 letters or digits/, quote);
-      assert.doesNotMatch(text, /not found/, quote);
-      // What the session is told is also in the structured content: some providers give their model only that.
-      assert.equal(structuredContent.message, text, quote);
+  it("accepts short typed user replies without quote friction and truncates very long provenance messages", async () => {
+    const plugin = start({ messages: [[TYPED, "ㅇㅇ"]] });
+    const shortRes = await plugin.remember({});
+    assert.equal(shortRes.structuredContent.status, "active");
+    assert.equal(shortRes.structuredContent.message, shortRes.text);
+    assert.equal(saved()[0].source.quote, "ㅇㅇ");
+
+    rmSync(memoryFile);
+    void stop?.();
+    mock.restoreAll();
+    const longMsg = "😀".repeat(200);
+    const plugin2 = start({ messages: [[TYPED, longMsg]] });
+    await plugin2.remember({ text: "긴 메시지 출처" });
+    const q = saved()[0].source.quote as string;
+    assert.equal(Array.from(q).length, 160);
+    assert.ok(q.endsWith("…"));
+    assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(q), false, "truncation must never split a surrogate pair");
+  });
+  it("never inherits an earlier typed turn when the latest turn is a heartbeat, agent_finished, or widened page", async () => {
+    // Heartbeat / agent_finished turns are projected as tool_call rows (no user_message) in Paseo's daemon.
+    for (const toolName of ["heartbeat", "agent_message", "agent_finished"]) {
+      const plugin = start({
+        timeline: [
+          { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "이전 사람 입력" } },
+          { turnId: "t1", item: { type: "assistant_message", text: "알겠습니다" } },
+          { turnId: "t2", item: { type: "tool_call", name: toolName } },
+          { turnId: "t2", item: { type: "assistant_message", text: "자동 턴 응답" } },
+        ],
+      });
+      const res = await plugin.remember({ text: `자동 턴 기억 ${toolName}` });
+      assert.equal(res.structuredContent.status, "pending", toolName);
+      assert.equal(saved()[0].source.quote, undefined, toolName);
+      rmSync(memoryFile, { force: true });
+      void stop?.();
+      mock.restoreAll();
     }
-    // Nor is the user told that the words are not theirs.
-    assert.ok(saved().every(({ source }: any) => source.quote === undefined));
-    assert.match((await plugin.remember({ text: "존댓말", quote: "앞으로 길게" })).text, /quote was not found/);
-    assert.equal((await plugin.remember({ quote: "앞으로 짧게" })).structuredContent.status, "active");
+
+    // Typed turn with an agent_finished notification steered into the SAME turn still counts as typed.
+    const sameTurn = start({
+      timeline: [
+        { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "앞으로 짧게" } },
+        { turnId: "t1", item: { type: "tool_call", name: "agent_finished" } },
+        { turnId: "t1", item: { type: "assistant_message", text: "확인" } },
+      ],
+    });
+    const ok = await sameTurn.remember({ text: "같은 턴 스티어링" });
+    assert.equal(ok.structuredContent.status, "active");
+    assert.equal(saved()[0].source.quote, "앞으로 짧게");
   });
   it("shows a row in the chat; a press there undoes it and shows the row again", async () => {
     const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
@@ -508,7 +562,7 @@ describe("remember_instruction", () => {
     const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
     await plugin.remember({});
     const [old] = saved();
-    await plugin.remember({ text: "답은 길게", quote: "", replaces: old.id });
+    await plugin.remember({ text: "답은 길게", inferred: true, replaces: old.id });
     const { data } = plugin.rows[1];
     assert.equal(data.replacing, "답은 짧게");
     await plugin.call("memory.change", { change: { kind: "approve", id: data.entry.id, rev: data.entry.rev }, row: { agentId: "a", rowId: data.rowId, text: data.text } });
@@ -539,7 +593,7 @@ describe("remember_instruction", () => {
     await plugin.remember({});
     const [old] = saved();
     await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 1, text: old.text, category: "dev", project: null } });
-    await plugin.remember({ text: "답은 길게", quote: "", replaces: old.id });
+    await plugin.remember({ text: "답은 길게", inferred: true, replaces: old.id });
     assert.equal(plugin.rows[1].data.replacing, "답은 짧게");
     const [{ data }] = plugin.rows.slice(1);
     await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 2, text: old.text, category: "common", project: null } });
@@ -561,27 +615,20 @@ describe("remember_instruction", () => {
 });
 
 describe("forget_instruction", () => {
-  it("removes an entry only when quote and text match, shows an undoable removed row, and restores on undo", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "아까 기억한거 상시지시 지워줘"]] });
-    await plugin.remember({ quote: "앞으로 짧게" });
+  it("removes an entry on a human-typed turn when text matches, shows an undoable removed row, and restores on undo", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "그거 지워"]] });
+    await plugin.remember({});
     const [entry] = saved();
 
-    // Too short, unquoted, or not found in a user-typed message -> refused without deleting
-    for (const quote of ["", "지워", "없는 문장입니다"]) {
-      const bad = await plugin.forget({ id: entry.id, quote });
-      assert.equal(bad.isError, true, quote);
-      assert.equal(saved().length, 1, quote);
-    }
-
-    // M2: edited entry text -> refused with current text so stale/edited entries cannot be deleted silently
+    // Edited entry text -> refused with current text so stale/edited entries cannot be deleted silently
     await plugin.call("memory.change", { change: { kind: "edit", id: entry.id, rev: 1, text: "답은 두 줄로", category: "dev", project: null } });
-    const staleText = await plugin.forget({ id: entry.id, text: "답은 짧게", quote: "상시지시 지워줘" });
+    const staleText = await plugin.forget({ id: entry.id, text: "답은 짧게" });
     assert.equal(staleText.isError, true);
     assert.match(staleText.text, /답은 두 줄로.*Correct the call/);
     assert.equal(saved().length, 1);
 
-    // Valid quote + matching current text -> removes entry, tells session to stop following it, appends undoable row
-    const ok = await plugin.forget({ id: entry.id, text: "답은 두 줄로", quote: "상시지시 지워줘" });
+    // Matching current text on a short human-typed turn -> removes entry, appends undoable row with auto provenance
+    const ok = await plugin.forget({ id: entry.id, text: "답은 두 줄로" });
     assert.equal(ok.isError, undefined);
     assert.equal(ok.structuredContent.status, "removed");
     assert.equal(ok.structuredContent.id, entry.id);
@@ -591,11 +638,11 @@ describe("forget_instruction", () => {
     const lastRow = plugin.rows.at(-1);
     assert.deepEqual(
       [lastRow.id, lastRow.data.entry, lastRow.data.text, lastRow.data.removed],
-      [`memory-forget-${entry.id}-2`, null, "답은 두 줄로", { category: "dev", project: null, quote: "상시지시 지워줘" }],
+      [`memory-forget-${entry.id}-2`, null, "답은 두 줄로", { category: "dev", project: null, quote: "그거 지워" }],
     );
     assert.doesNotMatch(memoryOf(await plugin.open({ metadata: { "model-router.category": "dev" } })), /답은 두 줄로/);
 
-    // M1: pressing undo on the removed row sends `add` and restores the entry
+    // Pressing undo on the removed row sends `add` and restores the entry
     const undo = await plugin.call("memory.change", {
       change: {
         kind: "add",
@@ -612,25 +659,25 @@ describe("forget_instruction", () => {
     assert.equal(plugin.rows.at(-1).data.removed, undefined);
 
     // Missing ID -> correctable error
-    const missing = await plugin.forget({ id: "nobody", quote: "상시지시 지워줘" });
+    const missing = await plugin.forget({ id: "nobody" });
     assert.equal(missing.isError, true);
     assert.match(missing.text, /Correct the call/);
   });
 
   it("removes a pending candidate or an entry targeted by a candidate, and handles unreadable timelines cleanly", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "상시지시 지워줘"]] });
-    await plugin.remember({ quote: "앞으로 짧게" });
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "지워줘"]] });
+    await plugin.remember({});
     const [activeEntry] = saved();
-    await plugin.remember({ text: "답은 길게", quote: "", replaces: activeEntry.id });
+    await plugin.remember({ text: "답은 길게", inferred: true, replaces: activeEntry.id });
     const pendingCandidate = saved().find((e: any) => e.status === "pending")!;
 
     // Removing the active target leaves the pending candidate standing on its own
-    const removedActive = await plugin.forget({ id: activeEntry.id, text: activeEntry.text, quote: "상시지시 지워줘" });
+    const removedActive = await plugin.forget({ id: activeEntry.id, text: activeEntry.text });
     assert.equal(removedActive.structuredContent.status, "removed");
     assert.deepEqual(saved().map((e: any) => e.id), [pendingCandidate.id]);
 
     // Removing the pending candidate itself works too
-    const removedCand = await plugin.forget({ id: pendingCandidate.id, text: pendingCandidate.text, quote: "상시지시 지워줘" });
+    const removedCand = await plugin.forget({ id: pendingCandidate.id, text: pendingCandidate.text });
     assert.equal(removedCand.structuredContent.status, "removed");
     assert.deepEqual(saved(), []);
 
@@ -639,40 +686,74 @@ describe("forget_instruction", () => {
     void stop?.();
     mock.restoreAll();
     const unreadable = start({ messages: "unreadable" });
-    const res = await unreadable.forget({ id: "x1", text: "답은 짧게", quote: "상시지시 지워줘" });
+    const res = await unreadable.forget({ id: "x1", text: "답은 짧게" });
     assert.equal(res.isError, true);
     assert.doesNotMatch(res.text, /Correct the call/);
     assert.match(res.text, /memory screen/);
   });
 
-  it("refuses to remove an entry from a non-typed message ID or belonging to another project", async () => {
+  it("refuses to remove on an automated/heartbeat turn (even after an earlier typed turn) or from another project", async () => {
     const shop = path.join(home, "ShopForget");
     const other = path.join(home, "OtherForget");
     for (const dir of [shop, other]) mkdirSync(path.join(dir, ".git"), { recursive: true });
 
-    const plugin = start({
-      messages: [
-        [TYPED, "앞으로 짧게 답해줘"],
-        ["1a1ae939-50ed-4166-a44d-69587357395d", "비입력 메시지 삭제요청"],
-        [TYPED, "상시지시 지워줘"],
+    // Create entry during a typed turn
+    const plugin1 = start({ messages: [[TYPED, "앞으로 짧게 답해줘"]] });
+    await plugin1.remember({ scope: "project" }, shop);
+    const [entry] = saved();
+    void stop?.();
+    mock.restoreAll();
+
+    // Latest turn is a heartbeat tool_call after an earlier typed turn -> refused (never inherits t1!)
+    const heartbeatTurn = start({
+      timeline: [
+        { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "앞으로 짧게 답해줘" } },
+        { turnId: "t2", item: { type: "tool_call", name: "heartbeat" } },
       ],
     });
-    await plugin.remember({ scope: "project", quote: "앞으로 짧게" }, shop);
-    const [entry] = saved();
-
-    // Non-typed message ID cannot prove user intent
-    const nonTyped = await plugin.forget({ id: entry.id, quote: "비입력 메시지 삭제요청" }, shop);
-    assert.equal(nonTyped.isError, true);
+    const refusedHb = await heartbeatTurn.forget({ id: entry.id, text: entry.text }, shop);
+    assert.equal(refusedHb.isError, true);
+    assert.match(refusedHb.text, /not triggered by a message typed by the user/);
     assert.equal(saved().length, 1);
+    void stop?.();
+    mock.restoreAll();
 
-    // Another project's workspace cannot delete shop's project-scoped entry
-    const wrongProject = await plugin.forget({ id: entry.id, quote: "상시지시 지워줘" }, other);
+    // Widened page returning BOTH t1 (typed) and t2 (heartbeat without user_message) -> newest turnId filter still refuses
+    const widened = start({
+      timeline: [
+        { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "앞으로 짧게 답해줘" } },
+        { turnId: "t1", item: { type: "tool_call", name: "long_tool" } },
+        { turnId: "t2", item: { type: "tool_call", name: "agent_finished" } },
+      ],
+    });
+    const refusedWidened = await widened.forget({ id: entry.id, text: entry.text }, shop);
+    assert.equal(refusedWidened.isError, true);
+    assert.equal(saved().length, 1);
+    void stop?.();
+    mock.restoreAll();
+
+    // Latest message is a CLI/queue bare-UUID user_message after an earlier typed turn -> refused
+    const autoTurn = start({
+      messages: [
+        [TYPED, "앞으로 짧게 답해줘"],
+        ["1a1ae939-50ed-4166-a44d-69587357395d", "Schedule fired"],
+      ],
+    });
+    const refusedAuto = await autoTurn.forget({ id: entry.id, text: entry.text }, shop);
+    assert.equal(refusedAuto.isError, true);
+    assert.match(refusedAuto.text, /not triggered by a message typed by the user/);
+    assert.equal(saved().length, 1);
+    void stop?.();
+    mock.restoreAll();
+
+    // Human-typed turn in another project -> refused; same project -> succeeds
+    const typedTurn = start({ messages: [[TYPED, "지워"]] });
+    const wrongProject = await typedTurn.forget({ id: entry.id, text: entry.text }, other);
     assert.equal(wrongProject.isError, true);
     assert.match(wrongProject.text, /another project/);
     assert.equal(saved().length, 1);
 
-    // Same project's workspace succeeds
-    const rightProject = await plugin.forget({ id: entry.id, quote: "상시지시 지워줘" }, shop);
+    const rightProject = await typedTurn.forget({ id: entry.id, text: entry.text }, shop);
     assert.equal(rightProject.structuredContent.status, "removed");
     assert.deepEqual(saved(), []);
   });

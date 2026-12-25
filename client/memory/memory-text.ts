@@ -19,8 +19,8 @@ function dayOf(at: string): string {
 }
 
 /** Where an entry came from. A quote nobody found in the chat is never shown as the user's words. */
-export function originText({ kind, quote, messageId, at }: MemoryEntry["source"]): string {
-  const origin = kind === "manual" && quote ? "화면에서 고침" : ORIGIN[kind];
+export function originText({ kind, quote, agentId, messageId, at }: MemoryEntry["source"]): string {
+  const origin = kind === "manual" && (quote || agentId) ? "화면에서 고침" : ORIGIN[kind];
   const words = quote ? `${messageId ? "내가 쓴 말" : "대화에서 찾지 못한 말"} 「${quote}」` : "";
   return [origin, words, dayOf(at)].filter(Boolean).join(" · ");
 }
