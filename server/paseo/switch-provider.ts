@@ -4,7 +4,7 @@
 import type { output } from "zod";
 import type { sendToStaffRpc } from "../../shared/contracts.ts";
 import type { RouterProfile } from "../../shared/route.ts";
-import { expectSwitch, forgetSwitch } from "../pending-switch.ts";
+import { pendingSwitches } from "../pending-switch.ts";
 import { withDaemon } from "./daemon-client.ts";
 
 type SendResult = output<typeof sendToStaffRpc.output>;
@@ -18,8 +18,8 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
   profile: Omit<RouterProfile, "id" | "name">;
   text: string;
   messageId: string;
-}): Promise<SendResult> {
-  return withDaemon("model-router-switch", async (daemon) => {
+}, connect: typeof withDaemon = withDaemon): Promise<SendResult> {
+  return connect("model-router-switch", async (daemon) => {
     type SwitchInput = Parameters<typeof daemon.switchAgentProvider>[1];
     const request: SwitchInput = {
       provider: profile.provider,
@@ -40,14 +40,17 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
         return { status: "refused", error: err.message };
       }
     };
-    // Kept when an attempt throws, as the message may have arrived, and while it waits in the queue: the session opens later.
-    expectSwitch(agentId, profile.provider, profile.model);
+    // Stays when an attempt throws, as the message may have arrived, and while it waits in the queue: the session opens later.
+    const move = pendingSwitches.expect(agentId, profile.provider, profile.model);
     const direct = await attempt(request, "sent");
-    if (direct.status !== "refused") return direct;
+    if (direct.status !== "refused") {
+      move.cancel();
+      return direct;
+    }
     // Read from the refusal itself: the daemon returns no agent record for chats outside a project.
     // It also remembers the refusal under the message's ID, so what follows needs another one.
     if (direct.error?.includes("is already using provider")) {
-      forgetSwitch(agentId);
+      move.cancel();
       await daemon.applyAgentConfig(agentId, {
         ...(profile.model ? { modelId: profile.model } : {}),
         ...(profile.modeId ? { modeId: profile.modeId } : {}),
@@ -59,7 +62,7 @@ export async function sendWithProfile({ agentId, profile, text, messageId }: {
     const last = direct.error?.endsWith("is running")
       ? await attempt({ ...request, messageId: `${messageId}-queued`, activeTurnBehavior: "queue" }, "queued")
       : direct;
-    if (last.status === "refused") forgetSwitch(agentId);
+    if (last.status === "refused") move.cancel();
     return last;
   });
 }

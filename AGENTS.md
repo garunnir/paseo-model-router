@@ -9,7 +9,7 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 - `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, what a model has cost (`spend.ts`), every RPC (`contracts.ts`); `staff/` = who an employee is
 - `shared/session-category.ts`: what a session's work is and who it answers to, read from its metadata and labels; nothing else reads those keys. Also whether a chat is at rest, for a change of category
 - `prompts/`: the texts sessions are given, `{prompts}` in them = that folder's full path; `prompts/on-demand/`: texts given to no session, one of the others says when to read each; `server/session-parts.ts`: what a session is given, in order
-- `server/pending-switch.ts`: the model a chat is being moved to, which Paseo tells the open hook nowhere
+- `server/pending-switch.ts`: the models chats are being moved to, which Paseo tells the open hook nowhere
 - `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else
 - `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the tools `pick_model` and `remember_instruction`

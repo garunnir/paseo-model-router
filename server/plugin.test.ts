@@ -17,7 +17,7 @@ const installedFrom = (dir: string) => writeFileSync(path.join(home, "config.jso
 installedFrom(ROOT);
 process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
-const { expectSwitch, forgetSwitch } = await import("./pending-switch.ts");
+const { pendingSwitches } = await import("./pending-switch.ts");
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -189,20 +189,19 @@ describe("session open", () => {
     const hasRules = async (plugin: ReturnType<typeof start>, request: object = move) => /^Working rules for Claude Opus 5$/.test(told(await plugin.open(request))[0]);
     const plugin = start({ agent: { provider: "antigravity", model: "gemini-4-neon" } });
     assert.equal(await hasRules(plugin), false);
-    expectSwitch("a", "claude", "claude-opus-5-6");
+    const expected = () => pendingSwitches.expect("a", "claude", "claude-opus-5-6");
+    expected();
     // Not the session it is moved to: another chat, the old provider's session reopened, a history open.
-    for (const other of [{ ...move, agentId: "b" }, { ...move, provider: "codex" }, { ...move, reason: "refresh" }, { ...move, purpose: "history" }]) assert.equal(await hasRules(plugin, other), false);
+    for (const other of [{ ...move, agentId: "b" }, { ...move, provider: "antigravity", reason: "resume" }, { ...move, purpose: "history" }]) assert.equal(await hasRules(plugin, other), false);
     assert.equal(await hasRules(plugin), true);
     assert.equal(await hasRules(plugin), false);
-    expectSwitch("a", "claude", "claude-opus-5-6");
-    forgetSwitch("a");
-    assert.equal(await hasRules(plugin), false);
-    expectSwitch("a", "claude", "claude-opus-5-6");
-    expectSwitch("a", "claude", null);
+    // The chat went to a third provider instead: the move is behind it.
+    expected();
+    assert.equal(await hasRules(plugin, { ...move, provider: "codex" }), false);
     assert.equal(await hasRules(plugin), false);
     void stop?.();
     mock.restoreAll();
-    expectSwitch("a", "claude", "claude-opus-5-6");
+    expected();
     assert.equal(await hasRules(start({ agent: "unreadable" })), true);
   });
   it("a session Paseo runs for itself, such as the one that names a branch, is in no workspace and is given nothing", async () => {

@@ -20,11 +20,19 @@ describe("the text a session is given", () => {
       else assert.ok(file && path.isAbsolute(file) && existsSync(file), line);
     }
   });
-  it("every paragraph of the standing rules is in one of the two files for the user's chats", () => {
-    const text = ["interactive.md", "delegation.md"].map((file) => readFileSync(path.join(ROOT, "prompts", file), "utf8")).join("");
-    for (const head of ["Customizations:", "Orchestrator-level rules", "Scheduling", "Role separation", "Premise-Breaker on refactoring/optimization loops", "Knowledge-gap issues", "Post-plan wrap-up", "Fresh-session handover"]) {
-      assert.equal(text.split(`\n- ${head}`).length, 2, head);
+  it("every paragraph of the standing rules is in its file, and in no other", () => {
+    const HEADS = {
+      "interactive.md": ["Scheduling", "Knowledge-gap issues", "Post-plan wrap-up", "Fresh-session handover", "Viewer:", "Before showing the user a proposal", "**What investigation can settle", "When the user corrects you or you find your own error"],
+      "delegation.md": ["Customizations:", "Orchestrator-level rules", "Role separation", "Premise-Breaker on refactoring/optimization loops"],
+      "dev.md": ["Shift Left every correction", "When a defect or gap is found", "**When a rule violation is found**"],
+    };
+    const texts = Object.keys(HEADS).map((file) => [file, readFileSync(path.join(ROOT, "prompts", file), "utf8")] as const);
+    for (const [home, heads] of Object.entries(HEADS)) {
+      for (const head of heads) {
+        for (const [file, text] of texts) assert.equal(text.split(`\n- ${head}`).length - 1, file === home ? 1 : 0, `${head} in ${file}`);
+      }
     }
+    assert.match(texts[1][1], /^- Customizations:.*do not patch install files/m);
   });
   it("a text kept for later is pointed to once, by a path that is good from any folder", async () => {
     const given = (await promptParts(["interactive.md", "delegation.md", "dev.md"], ROOT)).map((part) => part.text).join("\n");
@@ -47,6 +55,8 @@ describe("the text a session is given", () => {
     // `create_agent` refuses an argument it does not know. Detached: not a subagent of the chat it comes from, nor archived with it.
     assert.match(text, /`detached: true`/);
     assert.doesNotMatch(text, /notifyOnFinish/);
+    // What reports back to an agent is not written for the user.
+    assert.match(text, /"reply in Korean" only when the user reads the new tab.*`detached: false`.*replies in English/);
   });
   it("a file that is missing is logged, and the session opens with the rest", async (t) => {
     const errors = t.mock.method(console, "error", () => {}).mock;
