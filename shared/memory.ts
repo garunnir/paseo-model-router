@@ -13,11 +13,12 @@ export type MemoryCategory = z.infer<typeof MemoryCategorySchema>;
 export const MEMORY_CATEGORIES = MemoryCategorySchema.options;
 
 const SourceSchema = z.strictObject({
-  /** said = the user's own words, found in the chat; inferred = the agent's word alone; manual = typed or edited on the screen. */
+  /** said = recorded during a human-typed turn; inferred = the agent's word alone or an automated turn; manual = typed or edited on the screen. */
   kind: z.enum(["said", "inferred", "manual"]),
+  /** Provenance text captured from the user's message (kept under `quote` for memory.json v1 compatibility). */
   quote: z.string().optional(),
   agentId: z.string().optional(),
-  /** The user's message that holds the quote. A quote without it was not found in the chat. */
+  /** The typed user message ID for this turn (older entries without it were unverified candidates). */
   messageId: z.string().optional(),
   /** When it was recorded, or edited. */
   at: z.string(),
