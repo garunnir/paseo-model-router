@@ -57,6 +57,10 @@ describe("the text a session is given", () => {
     assert.doesNotMatch(text, /notifyOnFinish/);
     // What reports back to an agent is not written for the user.
     assert.match(text, /"reply in Korean" only when the user reads the new tab.*`detached: false`.*replies in English/);
+    // Same-topic handover stays in the current workspace as a new tab; only a new topic or separate work creates a workspace.
+    assert.match(text, /Same topic.*omit `workspaceId`/);
+    assert.match(text, /New topic.*`create_workspace`/);
+    assert.doesNotMatch(text, /never omit `workspaceId`/);
   });
   it("a file that is missing is logged, and the session opens with the rest", async (t) => {
     const errors = t.mock.method(console, "error", () => {}).mock;
