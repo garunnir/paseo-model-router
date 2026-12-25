@@ -12,7 +12,7 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 - `server/pending-switch.ts`: the models chats are being moved to, which Paseo tells the open hook nowhere
 - `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else
-- `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the tools `pick_model` and `remember_instruction`
+- `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the tools `pick_model`, `remember_instruction` and `forget_instruction`
 - `shared/memory.ts`, `server/memory/`, `client/memory/`: the standing memory. `memory-store.ts` is the only writer of its file and `apply-change.ts` says what each change does; an unreadable file throws and is never taken for an empty one; `find-quote.ts` alone says whether the user typed the words, and an unknown message ID is no proof
 - `server/paseo/`: everything that talks to Paseo or reads its files
 - `server/picker/`, `server/staff/`: models shown in Paseo's pickers; naming an employee, monthly counts
@@ -32,7 +32,7 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 - `rules/<model id>.md` and `prompts/*.md`: named in the standing Paseo prompt and in `prompts/` itself; a session is told the full path of `prompts/dev.md` and of the files in `prompts/on-demand/`
 - the shape of `policy.json` (`entries.dev[]`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - `<PASEO_HOME>/plugin-data/model-router/memory.json`: the user's standing memory, `version` 1. It outlives the plugin; a new shape needs a migration, not a reset
-- tools `pick_model` (the first in the list) and `remember_instruction` and their input; settings ids `policy`, `roster`; RPC names (`memory.list`, `memory.change`, `memory.changed` among them); timeline row kind `memory` version 1, kept in old chats; metadata keys and labels `model-router.*`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
+- tools `pick_model` (the first in the list), `remember_instruction` and `forget_instruction` and their input; settings ids `policy`, `roster`; RPC names (`memory.list`, `memory.change`, `memory.changed` among them); timeline row kind `memory` version 1, kept in old chats; metadata keys and labels `model-router.*`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
 
 ## Working here
 

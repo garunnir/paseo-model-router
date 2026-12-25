@@ -56,4 +56,18 @@ describe("the row in a chat", () => {
     assert.deepEqual(view(null), ["지금은 없는 기억", "", ""]);
     assert.deepEqual(view(entry({ rev: 3 })), ["되돌림, 지금 기억", "", "개발 · shop"]);
   });
+  it("offers undo with scope and quote when forget_instruction removed an entry", () => {
+    const removed = rowView({
+      rowId: "r",
+      text: "답은 짧게",
+      entry: null,
+      removed: { category: "dev", project: SHOP, quote: "상시지시 지워줘" },
+    });
+    assert.deepEqual(removed, {
+      title: "기억 지움",
+      text: "답은 짧게",
+      detail: "개발 · shop · 내가 쓴 말 「상시지시 지워줘」",
+      actions: ["undo"],
+    });
+  });
 });

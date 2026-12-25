@@ -94,6 +94,28 @@ describe("changing the memory", () => {
     assert.deepEqual(await store.change({ kind: "delete", id: edited.id, rev: edited.rev }), { status: "done", entry: null });
     assert.deepEqual(await store.read(), [added]);
   });
+  it("forget removes global and same-project entries by ID+text, refuses missing IDs, edited text, and other-project entries", async () => {
+    const store = createMemoryStore(newFile());
+    const globalEntry = await made(record(store, "전역 규칙", { project: null }));
+    const shopEntry = await made(record(store, "쇼핑 규칙", { project: "z:/work/shop/.git" }));
+    const otherEntry = await made(record(store, "다른 프로젝트 규칙", { project: "z:/work/other/.git" }));
+
+    await refused(store.change({ kind: "forget", id: "nobody", text: "전역 규칙", project: "z:/work/shop/.git" }), /nobody/);
+    await refused(store.change({ kind: "forget", id: otherEntry.id, text: otherEntry.text, project: "z:/work/shop/.git" }), /another project \(other\)/);
+    await refused(store.change({ kind: "forget", id: otherEntry.id, text: otherEntry.text, project: null }), /another project \(other\)/);
+    await refused(store.change({ kind: "forget", id: shopEntry.id, text: "예전 규칙", project: "z:/work/shop/.git" }), /바뀌었습니다.*쇼핑 규칙/);
+
+    const removedShop = await store.change({ kind: "forget", id: shopEntry.id, text: "쇼핑 규칙", project: "z:/work/shop/.git" });
+    assert.equal(removedShop.status, "done");
+    assert.equal(removedShop.entry, null);
+    assert.equal(removedShop.removed?.id, shopEntry.id);
+
+    const removedGlobal = await store.change({ kind: "forget", id: globalEntry.id, text: "전역 규칙", project: "z:/work/shop/.git" });
+    assert.equal(removedGlobal.status, "done");
+    assert.equal(removedGlobal.removed?.id, globalEntry.id);
+
+    assert.deepEqual(await store.read(), [otherEntry]);
+  });
   it("a press that saw an older state changes nothing, and tells what is there now", async () => {
     const store = createMemoryStore(newFile());
     const entry = await made(record(store, "답은 짧게"));

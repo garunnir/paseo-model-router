@@ -15,12 +15,14 @@ import { CATEGORY_LABEL } from "../../shared/session-category.ts";
 
 /** What the tool asks for; `replaces` may name an entry of any status. */
 export type RecordChange = { kind: "record" } & MemoryState;
-export type MemoryChange = UserChange | RecordChange;
+/** What `forget_instruction` asks for: remove an entry by ID when its text matches and it belongs to this project or everywhere. */
+export type ForgetChange = { kind: "forget"; id: string; text: string; project: string | null };
+export type MemoryChange = UserChange | RecordChange | ForgetChange;
 
 export type ChangeResult =
-  /** `entry`: what the change led to, null when that is no entry any more. */
-  | { status: "done"; entry: MemoryEntry | null }
-  /** Nothing changed. `entry`: the one asked for as it is now, null when it is not there. `correctable`: another `replaces`, or none, can be right. */
+  /** `entry`: what the change led to, null when that is no entry any more. `removed`: the entry removed by `forget`. */
+  | { status: "done"; entry: MemoryEntry | null; removed?: MemoryEntry }
+  /** Nothing changed. `entry`: the one asked for as it is now, null when it is not there. `correctable`: another `replaces`/`id`, or none, can be right. */
   | { status: "refused"; reason: string; entry: MemoryEntry | null; correctable?: true };
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -100,6 +102,22 @@ export function applyChange(
     // A candidate leaves an active entry as it is until the user approves it.
     if (state.status === "pending" && target?.status === "active") return done(put(before, state, undefined, newId));
     return done(put(before, { ...state, replaces: target?.replaces }, target, newId));
+  }
+
+  if (change.kind === "forget") {
+    if (!current) return refuse(`지울 기억 ${change.id}이(가) 없습니다.`, { correctable: true });
+    if (current.project !== null && current.project !== change.project) {
+      return refuse(
+        `${current.id} is for another project (${projectName(current.project)}). Remove it from that project's chat or on the memory screen.`,
+      );
+    }
+    if (oneLine(change.text) !== current.text) {
+      return refuse(`${current.id}의 내용이 그 사이에 바뀌었습니다. 현재 내용: 「${current.text}」`, { correctable: true });
+    }
+    const res = done({ entries: before.filter((entry) => entry !== current), entry: null });
+    return res.result.status === "done"
+      ? { entries: res.entries, result: { ...res.result, removed: current } }
+      : res;
   }
 
   const stale = "이 기억은 그 사이에 바뀌었거나 지워졌습니다. 기억 화면에서 지금 상태를 확인해 주세요.";

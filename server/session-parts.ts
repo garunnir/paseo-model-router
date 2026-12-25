@@ -22,7 +22,7 @@ export interface SessionPart {
   when?: { model: string };
 }
 
-export type SessionTool = "pick_model" | "remember_instruction";
+export type SessionTool = "pick_model" | "remember_instruction" | "forget_instruction";
 
 export interface PartSources {
   policy(): Promise<RouterSettings | null>;
@@ -74,7 +74,8 @@ export async function sessionParts(
   const nicknames = settings.injectAgentTool && audience === "root" && handsOut ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
   const memory = audience === "helper" ? [] : await memoryPrompt(from.memory, category, session.cwd);
   // Only the user's own chat holds words of the user's to record.
-  const tools: SessionTool[] = audience === "root" ? ["pick_model", "remember_instruction"] : audience === "reviewer" ? [] : ["pick_model"];
+  const tools: SessionTool[] =
+    audience === "root" ? ["pick_model", "remember_instruction", "forget_instruction"] : audience === "reviewer" ? [] : ["pick_model"];
   return {
     parts: [
       ...rules,

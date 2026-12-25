@@ -9,6 +9,7 @@ import { pluginDir } from "../paseo/plugin-dir.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { pendingSwitches } from "../pending-switch.ts";
 import { sessionParts, type SessionTool } from "../session-parts.ts";
+import { createForgetTool } from "./forget-tool.ts";
 import { createPickModelTool } from "./pick-model-tool.ts";
 import { createRememberTool } from "./remember-tool.ts";
 
@@ -23,6 +24,7 @@ export function addSessionOpening(
   const tools: Record<SessionTool, OpenRequest["tools"][number]> = {
     pick_model: createPickModelTool(policy, roster),
     remember_instruction: createRememberTool(memory),
+    forget_instruction: createForgetTool(memory),
   };
   return server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     if (request.purpose === "history") return;

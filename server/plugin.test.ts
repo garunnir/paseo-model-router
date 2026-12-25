@@ -146,6 +146,12 @@ function start(world: World) {
       const asked = tool.input.parse({ text: "답은 짧게", quote: "앞으로 짧게", category: "dev", scope: "everywhere", ...input });
       return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
     },
+    /** The agent calls `forget_instruction`, in the chat of these messages. */
+    async forget(input: object, cwd = home) {
+      const tool = (await this.open()).tools.find(({ name }: any) => name === "forget_instruction");
+      const asked = tool.input.parse({ text: "답은 짧게", quote: "상시지시 지워줘", ...input });
+      return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
+    },
   };
 }
 
@@ -155,7 +161,7 @@ describe("session open", () => {
   it("the user's chat gets the tools, the hint, the rules for its category, the nicknames and the memory", async () => {
     const plugin = start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
     const request = await plugin.open();
-    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction"]);
+    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction"]);
     assert.deepEqual(told(request), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Rules for handing out work", "Staff nicknames the user gave to models", "Standing memory"]);
     assert.match(request.appendSystemPrompt[0], /Pass the `labels` it returns to `create_agent`/);
     assert.match(request.appendSystemPrompt[3], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
@@ -163,7 +169,7 @@ describe("session open", () => {
     const art = await plugin.open({ metadata: { "model-router.category": "art" } });
     // Outside `dev` and `orche`: neither the engineering principles nor what is about handing out work, but the tool for it.
     assert.deepEqual(told(art), ["Session category", "Paseo interactive-session rules", "Standing memory"]);
-    assert.deepEqual(art.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction"]);
+    assert.deepEqual(art.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction"]);
   });
   it("a session that answers to another agent gets the text of its category, not the rules for the user's chats", async () => {
     const plugin = start({});
@@ -551,6 +557,124 @@ describe("remember_instruction", () => {
     assert.equal(saved().length, 1);
     const { entries, projects } = await plugin.call("memory.list", {});
     assert.deepEqual([entries, projects], [saved(), [saved()[0].project]]);
+  });
+});
+
+describe("forget_instruction", () => {
+  it("removes an entry only when quote and text match, shows an undoable removed row, and restores on undo", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "아까 기억한거 상시지시 지워줘"]] });
+    await plugin.remember({ quote: "앞으로 짧게" });
+    const [entry] = saved();
+
+    // Too short, unquoted, or not found in a user-typed message -> refused without deleting
+    for (const quote of ["", "지워", "없는 문장입니다"]) {
+      const bad = await plugin.forget({ id: entry.id, quote });
+      assert.equal(bad.isError, true, quote);
+      assert.equal(saved().length, 1, quote);
+    }
+
+    // M2: edited entry text -> refused with current text so stale/edited entries cannot be deleted silently
+    await plugin.call("memory.change", { change: { kind: "edit", id: entry.id, rev: 1, text: "답은 두 줄로", category: "dev", project: null } });
+    const staleText = await plugin.forget({ id: entry.id, text: "답은 짧게", quote: "상시지시 지워줘" });
+    assert.equal(staleText.isError, true);
+    assert.match(staleText.text, /답은 두 줄로.*Correct the call/);
+    assert.equal(saved().length, 1);
+
+    // Valid quote + matching current text -> removes entry, tells session to stop following it, appends undoable row
+    const ok = await plugin.forget({ id: entry.id, text: "답은 두 줄로", quote: "상시지시 지워줘" });
+    assert.equal(ok.isError, undefined);
+    assert.equal(ok.structuredContent.status, "removed");
+    assert.equal(ok.structuredContent.id, entry.id);
+    assert.equal(ok.structuredContent.message, ok.text);
+    assert.match(ok.text, /Stop following it here too/);
+    assert.deepEqual(saved(), []);
+    const lastRow = plugin.rows.at(-1);
+    assert.deepEqual(
+      [lastRow.id, lastRow.data.entry, lastRow.data.text, lastRow.data.removed],
+      [`memory-forget-${entry.id}-2`, null, "답은 두 줄로", { category: "dev", project: null, quote: "상시지시 지워줘" }],
+    );
+    assert.doesNotMatch(memoryOf(await plugin.open({ metadata: { "model-router.category": "dev" } })), /답은 두 줄로/);
+
+    // M1: pressing undo on the removed row sends `add` and restores the entry
+    const undo = await plugin.call("memory.change", {
+      change: {
+        kind: "add",
+        text: lastRow.data.text,
+        category: lastRow.data.removed.category,
+        project: lastRow.data.removed.project,
+      },
+      row: { agentId: "a", rowId: lastRow.id, text: lastRow.data.text },
+    });
+    assert.deepEqual(undo, { status: "done" });
+    assert.equal(saved().length, 1);
+    assert.equal(saved()[0].text, "답은 두 줄로");
+    assert.equal(plugin.rows.at(-1).data.entry.text, "답은 두 줄로");
+    assert.equal(plugin.rows.at(-1).data.removed, undefined);
+
+    // Missing ID -> correctable error
+    const missing = await plugin.forget({ id: "nobody", quote: "상시지시 지워줘" });
+    assert.equal(missing.isError, true);
+    assert.match(missing.text, /Correct the call/);
+  });
+
+  it("removes a pending candidate or an entry targeted by a candidate, and handles unreadable timelines cleanly", async () => {
+    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "상시지시 지워줘"]] });
+    await plugin.remember({ quote: "앞으로 짧게" });
+    const [activeEntry] = saved();
+    await plugin.remember({ text: "답은 길게", quote: "", replaces: activeEntry.id });
+    const pendingCandidate = saved().find((e: any) => e.status === "pending")!;
+
+    // Removing the active target leaves the pending candidate standing on its own
+    const removedActive = await plugin.forget({ id: activeEntry.id, text: activeEntry.text, quote: "상시지시 지워줘" });
+    assert.equal(removedActive.structuredContent.status, "removed");
+    assert.deepEqual(saved().map((e: any) => e.id), [pendingCandidate.id]);
+
+    // Removing the pending candidate itself works too
+    const removedCand = await plugin.forget({ id: pendingCandidate.id, text: pendingCandidate.text, quote: "상시지시 지워줘" });
+    assert.equal(removedCand.structuredContent.status, "removed");
+    assert.deepEqual(saved(), []);
+
+    // Unreadable timeline -> non-correctable error pointing to memory screen
+    rmSync(memoryFile, { force: true });
+    void stop?.();
+    mock.restoreAll();
+    const unreadable = start({ messages: "unreadable" });
+    const res = await unreadable.forget({ id: "x1", text: "답은 짧게", quote: "상시지시 지워줘" });
+    assert.equal(res.isError, true);
+    assert.doesNotMatch(res.text, /Correct the call/);
+    assert.match(res.text, /memory screen/);
+  });
+
+  it("refuses to remove an entry from a non-typed message ID or belonging to another project", async () => {
+    const shop = path.join(home, "ShopForget");
+    const other = path.join(home, "OtherForget");
+    for (const dir of [shop, other]) mkdirSync(path.join(dir, ".git"), { recursive: true });
+
+    const plugin = start({
+      messages: [
+        [TYPED, "앞으로 짧게 답해줘"],
+        ["1a1ae939-50ed-4166-a44d-69587357395d", "비입력 메시지 삭제요청"],
+        [TYPED, "상시지시 지워줘"],
+      ],
+    });
+    await plugin.remember({ scope: "project", quote: "앞으로 짧게" }, shop);
+    const [entry] = saved();
+
+    // Non-typed message ID cannot prove user intent
+    const nonTyped = await plugin.forget({ id: entry.id, quote: "비입력 메시지 삭제요청" }, shop);
+    assert.equal(nonTyped.isError, true);
+    assert.equal(saved().length, 1);
+
+    // Another project's workspace cannot delete shop's project-scoped entry
+    const wrongProject = await plugin.forget({ id: entry.id, quote: "상시지시 지워줘" }, other);
+    assert.equal(wrongProject.isError, true);
+    assert.match(wrongProject.text, /another project/);
+    assert.equal(saved().length, 1);
+
+    // Same project's workspace succeeds
+    const rightProject = await plugin.forget({ id: entry.id, quote: "상시지시 지워줘" }, shop);
+    assert.equal(rightProject.structuredContent.status, "removed");
+    assert.deepEqual(saved(), []);
   });
 });
 
