@@ -46,6 +46,7 @@ const handsOutWork = (audience: Audience, category: Category): boolean =>
 export function promptFiles(audience: Exclude<Audience, "none">, category: Category): string[] {
   // A queue worker's rules are the queue's own prompt; the engineering principles it always had come from here.
   if (audience === "queue") return DEV_FILES;
+  if (audience === "reader") return ["reader.md"];
   const own = category === "dev" ? DEV_FILES : [];
   const root = audience === "root";
   const delegation = handsOutWork(audience, category) && (root || (audience === "delegated" && category === "dev"));
@@ -65,8 +66,8 @@ export async function sessionParts(
   if (audience === "none") return { parts: rules, tools: [] };
   const category = sessionCategory(session);
   const prompts = await promptParts(promptFiles(audience, category), from.dir);
-  // Neither the tool nor the hint: a queue worker hands out no work. Nor the category: its rules are the same in all.
-  if (audience === "queue") return { parts: [...rules, ...prompts], tools: [] };
+  // Readers and queue workers receive the same instructions in every category.
+  if (audience === "queue" || audience === "reader") return { parts: [...rules, ...prompts], tools: [] };
   // Only what to inject is read here, so the defaults do.
   const settings = (await from.policy()) ?? DEFAULT_ROUTER_SETTINGS;
   const handsOut = handsOutWork(audience, category);

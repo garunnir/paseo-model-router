@@ -70,6 +70,7 @@ it("a pick's labels make the session what the pick was for", () => {
   assert.deepEqual(made(["orche", "advisor", false]), ["delegated", "orche"]);
   assert.deepEqual(made(["art", "primary", false]), ["delegated", "art"]);
   assert.deepEqual(made(["orche", "advisor", true]), ["reviewer", "orche"]);
+  assert.deepEqual(made(["dev", "reader", true]), ["reader", "dev"]);
   assert.deepEqual(made(["dev", "advisor", true]), ["reviewer", "dev"]);
   // The user talks in it, so it stays a chat like the others.
   assert.deepEqual(made(["orche", "primary", true]), ["root", "orche"]);

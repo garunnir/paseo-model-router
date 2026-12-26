@@ -8,7 +8,7 @@ import { pluginDir } from "./paseo/plugin-dir.ts";
 import { loadRoster, loadSettings } from "./paseo/policy-file.ts";
 import { type PartSources, sessionParts } from "./session-parts.ts";
 
-const AUDIENCES: readonly Audience[] = ["root", "delegated", "reviewer", "helper", "queue", "none"];
+const AUDIENCES: readonly Audience[] = ["root", "delegated", "reviewer", "reader", "helper", "queue", "none"];
 
 /**
  * Printed as one line of JSON and read by `Tools/paseo-livecheck` in Project_Pictureless, so its shape is not to change:

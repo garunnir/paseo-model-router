@@ -19,12 +19,14 @@ export type Origin = "root" | "delegated";
 /** Label, "true" on a delegated session that only reads and never implements. Beside the origin, not a value of it: others read that too. */
 export const READ_ONLY_LABEL = "model-router.readOnly";
 
+const READER_LABEL = "model-router.reader";
+
 /** Queue workers carry this label (session-queue runner). */
 export const QUEUE_WORKER_LABEL = "sq.run";
 /** Paseo puts it on every agent another agent created, unless that one was created `detached`. */
 const PARENT_LABEL = "paseo.parent-agent-id";
 
-export type Audience = "none" | "queue" | "helper" | "reviewer" | "delegated" | "root";
+export type Audience = "none" | "queue" | "helper" | "reviewer" | "reader" | "delegated" | "root";
 
 /** The part of an open request and of an agent's record that tells what the session is. */
 export interface SessionFacts {
@@ -39,7 +41,7 @@ export interface SessionFacts {
 /**
  * none = opened to read its history, or run by Paseo for itself (it names a branch, writes a commit message): Paseo marks
  * those in no way a plugin sees, but every chat has a workspace from its first opening on. helper = hidden from the user.
- * reviewer = delegated, and only to read.
+ * reviewer and reader = delegated to review or investigate, respectively.
  */
 export function sessionAudience({ purpose, workspaceId, background, labels = {} }: SessionFacts): Audience {
   if (purpose === "history") return "none";
@@ -48,7 +50,8 @@ export function sessionAudience({ purpose, workspaceId, background, labels = {} 
   if (background) return "helper";
   const origin = labels[ORIGIN_LABEL];
   if (origin === "root" || (origin !== "delegated" && !labels[PARENT_LABEL])) return "root";
-  return labels[READ_ONLY_LABEL] === "true" ? "reviewer" : "delegated";
+  if (labels[READ_ONLY_LABEL] !== "true") return "delegated";
+  return labels[READER_LABEL] === "true" ? "reader" : "reviewer";
 }
 
 /** What the user reads for each of them. */
@@ -56,6 +59,7 @@ export const AUDIENCE_LABEL: Record<Audience, string> = {
   root: "내 채팅",
   delegated: "일 받은 에이전트",
   reviewer: "읽기 전용 검토자",
+  reader: "읽기 전용 조사자",
   helper: "숨은 조수",
   queue: "큐 워커",
   none: "Paseo 자체",
@@ -63,7 +67,8 @@ export const AUDIENCE_LABEL: Record<Audience, string> = {
 
 /** The plainest session of a kind, for whoever asks what the kind is given. `none` = one Paseo runs for itself, not a history open. */
 export function sessionOf(audience: Audience, category: Category): SessionFacts {
-  const origin: Origin = audience === "delegated" || audience === "reviewer" ? "delegated" : "root";
+  const readOnly = audience === "reviewer" || audience === "reader";
+  const origin: Origin = audience === "delegated" || readOnly ? "delegated" : "root";
   return {
     purpose: "interactive",
     workspaceId: audience === "none" ? null : "any",
@@ -72,7 +77,8 @@ export function sessionOf(audience: Audience, category: Category): SessionFacts 
       [CATEGORY_KEY]: category,
       [ORIGIN_LABEL]: origin,
       ...(audience === "queue" ? { [QUEUE_WORKER_LABEL]: "any" } : {}),
-      ...(audience === "reviewer" ? { [READ_ONLY_LABEL]: "true" } : {}),
+      ...(audience === "reader" ? { [READER_LABEL]: "true" } : {}),
+      ...(readOnly ? { [READ_ONLY_LABEL]: "true" } : {}),
     },
     metadata: {},
   };
@@ -111,5 +117,10 @@ export const atRest = (agent: AgentActivity): boolean => !isWorking(agent) && !h
 /** The labels an agent created for this pick is to carry. `orche` primary is a new tab for the user; all else reports back. */
 export function delegationLabels(category: Category, role: string, readOnly: boolean): Record<string, string> {
   const origin: Origin = category === "orche" && role === "primary" ? "root" : "delegated";
-  return { [CATEGORY_KEY]: category, [ORIGIN_LABEL]: origin, ...(readOnly && origin === "delegated" ? { [READ_ONLY_LABEL]: "true" } : {}) };
+  return {
+    [CATEGORY_KEY]: category,
+    [ORIGIN_LABEL]: origin,
+    ...(readOnly && origin === "delegated" ? { [READ_ONLY_LABEL]: "true" } : {}),
+    ...(role === "reader" ? { [READER_LABEL]: "true" } : {}),
+  };
 }

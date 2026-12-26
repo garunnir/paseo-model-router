@@ -271,6 +271,10 @@ describe("session open", () => {
     "reviewer art": "rules category memory",
     "reviewer writing": "rules category memory",
     "reviewer orche": "rules category memory",
+    "reader dev": "rules reader",
+    "reader art": "rules reader",
+    "reader writing": "rules reader",
+    "reader orche": "rules reader",
     "helper dev": "rules hint category dev",
     "helper art": "rules category",
     "helper writing": "rules category",
@@ -327,6 +331,7 @@ describe("session open", () => {
         for (const { audience, category, session, parts, tools } of kinds) {
           const kind = `${audience.id} ${category.id}`;
           const name = `${world.name}: ${kind}`;
+          if (audience.id === "reader" || audience.id === "reviewer") assert.deepEqual(tools, [], name);
           const pieces = parts.map(({ id, when }: any) => (when ? "rules" : /^prompts\/(.+)\.md$/.exec(id)?.[1] ?? id));
           assert.deepEqual([...new Set(pieces)], PIECES[kind].split(" ").filter((piece) => !world.without.includes(piece)), name);
           assert.equal(new Set(parts.map((part: any) => part.id)).size, parts.length, name);
@@ -375,7 +380,7 @@ describe("pick_model", () => {
     assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
     assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { "model-router.category": "dev", "model-router.origin": "delegated", "model-router.readOnly": "true" });
     // A reader is read-only by its role.
-    assert.deepEqual(await labels({ role: "reader" }), await labels({ role: "advisor", readOnly: true }));
+    assert.deepEqual(await labels({ role: "reader" }), { ...await labels({ role: "advisor", readOnly: true }), "model-router.reader": "true" });
     assert.deepEqual(await labels({ category: "orche", readOnly: true }), { "model-router.category": "orche", "model-router.origin": "root" });
     assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
   });
