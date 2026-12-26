@@ -50,6 +50,7 @@ test("a saved document is whole: a key left out, or one the plugin does not know
 test("a rule names known roles and a profile has one rule in a list", () => {
   const withDev = (dev: unknown) => reads({ ...FULL, entries: { ...FULL.entries, dev } });
   assert.equal(withDev([rule, { ...rule, profileId: "q" }]), true);
+  assert.equal(withDev([{ ...rule, roles: ["reader"] }]), true);
   assert.equal(withDev([rule, { ...rule, enabled: true }]), false);
   assert.equal(withDev([{ ...rule, roles: ["orchestrator"] }]), false);
   // The shape of version 3.

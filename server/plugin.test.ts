@@ -374,6 +374,8 @@ describe("pick_model", () => {
     };
     assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
     assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { "model-router.category": "dev", "model-router.origin": "delegated", "model-router.readOnly": "true" });
+    // A reader is read-only by its role.
+    assert.deepEqual(await labels({ role: "reader" }), await labels({ role: "advisor", readOnly: true }));
     assert.deepEqual(await labels({ category: "orche", readOnly: true }), { "model-router.category": "orche", "model-router.origin": "root" });
     assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
   });
@@ -941,7 +943,7 @@ describe("screens", () => {
     const preview = await start({}).call("router.preview", {});
     assert.deepEqual(preview.effectiveRows.map((row: any) => row.profile.id), ["opus", "neon", "astra"]);
     assert.deepEqual(Object.keys(preview.decisions), ["dev", "art", "writing", "orche"]);
-    assert.deepEqual(Object.keys(preview.decisions.art), ["primary", "light", "advisor"]);
+    assert.deepEqual(Object.keys(preview.decisions.art), ["primary", "light", "advisor", "reader"]);
     assert.deepEqual(preview.rows.dev.map((row: any) => row.verdict), ["ok", "ok", "ok"]);
     assert.deepEqual(preview.rows.art.map((row: any) => row.verdict), ["off", "off", "off"]);
     assert.equal(preview.poolRemaining.claude.weekly, 80);

@@ -12,6 +12,7 @@ export const ROLE_LABEL: Record<ProfileRole, string> = {
   primary: "기본",
   light: "경량",
   advisor: "어드바이저",
+  reader: "읽기 전용",
 };
 export const ROLES = Object.keys(ROLE_LABEL) as ProfileRole[];
 

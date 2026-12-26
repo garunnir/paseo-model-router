@@ -50,7 +50,7 @@ test("CLI: an unknown category or role is refused with the list, and a policy of
   save(4, lists);
   assert.match(ask(1, "--category", "music").warnings[0], /Unknown category 'music'.*dev, art, writing, orche/);
   assert.match(ask(1, "--category").warnings[0], /Unknown category/);
-  assert.match(ask(1, "--role", "boss").warnings[0], /Unknown role 'boss'.*primary, light, advisor, diverse/);
+  assert.match(ask(1, "--role", "boss").warnings[0], /Unknown role 'boss'.*primary, light, advisor, reader, diverse/);
   assert.equal(ask(0).pick.profileId, "a");
   assert.equal(ask(0, "--category", "orche").pick.profileId, "chat");
   const known = ask(1, "--category", "art", "--role", "advisor");

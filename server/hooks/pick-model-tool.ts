@@ -34,7 +34,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         "What the work is. dev = code, tools, technical documents, and writing up a plan or design document once it is decided; art = images, 3D models, visual judgement; writing = text that is itself the result (dialogue, story, descriptions), not technical or design documents; orche = the chat the user talks in, and deciding what to make (game or feature planning): primary = a new user-chat tab (always orche, since the user only talks directly to orche; a separate tab that runs decided dev, art or writing work picks that work's category and keeps its returned labels unchanged with origin `delegated`, just like a subagent), light = the report of a finished run, advisor = ideas for a plan or the holes in it. Only profiles the user switched on in that category answer (orche goes on with dev ones; a named `staff` may come from another).",
       ),
       role: DelegateRoleSchema.default("primary").describe(
-        "primary = main coding/planning; light = faster/lighter tasks; advisor = second opinion preferring a different model family; diverse = distinct models for arena/committee.",
+        "primary = main coding/planning; light = faster/lighter tasks; advisor = second opinion preferring a different model family; reader = read-only investigation by a cheap model (implies readOnly); diverse = distinct models for arena/committee.",
       ),
       count: z
         .number()
@@ -71,7 +71,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         .boolean()
         .optional()
         .describe(
-          "Set true for read-only auditors/reviewers, only for a session that never implements (its labels keep it a reviewer to the end): forces modeId='plan' on Claude and emits a STRICTLY READ-ONLY + git status guard warning on non-Claude providers.",
+          "Set true for read-only auditors/reviewers, only for a session that never implements (its labels keep it a reviewer to the end): picks the provider's read-only mode where it has one, else warns to enforce it in the prompt.",
         ),
     }),
     async execute(input, context) {
@@ -135,7 +135,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
-      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, Boolean(input.readOnly)) : undefined;
+      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly) : undefined;
       const labelsLine = labels ? `\nlabels for create_agent: ${JSON.stringify(labels)}` : "";
 
       return {

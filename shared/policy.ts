@@ -10,7 +10,7 @@ export type Category = z.infer<typeof CategorySchema>;
 export const CATEGORIES = CategorySchema.options;
 
 /** How a profile serves within a category. */
-export const ProfileRoleSchema = z.enum(["primary", "light", "advisor"]);
+export const ProfileRoleSchema = z.enum(["primary", "light", "advisor", "reader"]);
 export type ProfileRole = z.infer<typeof ProfileRoleSchema>;
 
 /** What the router may be asked for: `diverse` = any role of the category. */
