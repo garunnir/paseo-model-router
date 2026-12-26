@@ -34,6 +34,7 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
     // Asked again after the wait: the user may have saved meanwhile, and nothing waits between this read and the answer.
     const settings = await guarding();
     if (!settings) return;
+    const readOnly = request.config.modeId === "plan";
     const plan = planReroute({
       profiles: state.profiles,
       disabledProviders: state.disabledProviders,
@@ -43,7 +44,10 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
       model: request.config.model,
       requireOtherPool: false,
       requireModel: false,
-      readOnly: request.config.modeId === "plan",
+      readOnly,
+      // Nobody tells this hook whether anyone will answer the new agent, so one that only reads goes where a write is refused
+      // without asking. For one that writes nothing is said: it would change the mode it gets.
+      unattended: readOnly,
       // Only the user's choice: this hook is not shown the labels.
       category: chosenCategory(request.metadata) ?? undefined,
     });

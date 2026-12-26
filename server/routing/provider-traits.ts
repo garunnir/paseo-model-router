@@ -1,9 +1,15 @@
 // What differs between providers when work is handed out: modes and model families.
 
-export function readOnlyModeForProvider(provider: string, fallback: string | null): string | null {
+/** `fallback` = the profile's own mode, for a provider that cannot be held to reading: the asker is warned then. */
+export function readOnlyModeForProvider(provider: string, fallback: string | null, unattended: boolean): string | null {
   switch (provider.toLowerCase()) {
     case "claude":
       return "plan";
+    case "antigravity":
+      // Its plan mode does not refuse a write, it asks whoever created the session. For an unattended one the answer is always
+      // no: the session queue, whose advisor asks with `--read-only --unattended`, denies every request by itself
+      // (Project_Pictureless, Tools/session-queue/src/runner/session-paseo.ts). It would lose each command it has to ask about.
+      return unattended ? fallback : "plan";
     default:
       return fallback;
   }

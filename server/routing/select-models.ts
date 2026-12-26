@@ -25,6 +25,7 @@ export interface SelectModelsInput {
   excludeProviders?: readonly string[];
   excludeModels?: readonly string[];
   unattended?: boolean;
+  /** Role reader is read-only without it. */
   readOnly?: boolean;
   nowMs?: number;
 }
@@ -50,6 +51,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   const { settings } = input;
   const category = input.category ?? "dev";
   const role = input.role ?? "primary";
+  const readOnly = role === "reader" || (input.readOnly ?? false);
   const open = openCategories(category, input.named ?? false);
   const count = Math.max(1, Math.floor(input.count ?? 1));
 
@@ -97,8 +99,8 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     const reason = refusal(row);
     const candidate: Candidate = {
       ...row,
-      modeId: input.readOnly
-        ? readOnlyModeForProvider(profile.provider, profile.modeId)
+      modeId: readOnly
+        ? readOnlyModeForProvider(profile.provider, profile.modeId, input.unattended ?? false)
         : input.unattended
           ? unattendedModeForProvider(profile.provider, profile.modeId)
           : profile.modeId,
@@ -227,12 +229,12 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     warnings.push(`Not an independent review: ${names} ${related.length > 1 ? "are" : "is"} of the model family that made the work${why}. Tell the user.`);
   }
 
-  if (input.readOnly && picks.length > 0) {
+  if (readOnly && picks.length > 0) {
     const nonPlan = picks.filter((p) => p.modeId !== "plan");
     if (nonPlan.length > 0) {
       const providers = Array.from(new Set(nonPlan.map((p) => p.provider))).join(", ");
       warnings.push(
-        `Read-only requested: ${providers} has no read-only modeId; enforce STRICTLY READ-ONLY in prompt and verify git status --porcelain afterward.`,
+        `Read-only requested: ${providers} got no read-only modeId; enforce STRICTLY READ-ONLY in prompt and verify git status --porcelain afterward.`,
       );
     }
   }
@@ -248,5 +250,5 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     );
   }
 
-  return { category, role, picks, skipped, warnings };
+  return { category, role, picks, skipped, warnings, readOnly };
 }

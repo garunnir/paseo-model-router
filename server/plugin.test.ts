@@ -374,6 +374,8 @@ describe("pick_model", () => {
     };
     assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
     assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { "model-router.category": "dev", "model-router.origin": "delegated", "model-router.readOnly": "true" });
+    // A reader is read-only by its role.
+    assert.deepEqual(await labels({ role: "reader" }), await labels({ role: "advisor", readOnly: true }));
     assert.deepEqual(await labels({ category: "orche", readOnly: true }), { "model-router.category": "orche", "model-router.origin": "root" });
     assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
   });
@@ -863,6 +865,16 @@ describe("agent creation", () => {
     assert.equal(await createdFor({}), "antigravity");
     assert.equal(await createdFor({ "model-router.category": "art" }), "codex");
   });
+  it("automatic fallback gives an agent that only reads no model that asks before it writes", async () => {
+    const createdFor = async (left: object, config: object) => {
+      const { provider, modeId } = (await start({ policy: { createGuardMode: "auto-fallback" }, left }).create({ ...config, modeId: "plan" })).config;
+      void stop?.();
+      return [provider, modeId];
+    };
+    // Antigravity has quota left, but its plan mode asks.
+    assert.deepEqual(await createdFor({ claude: 1 }, { model: "claude-opus-5-6" }), ["claude", "plan"]);
+    assert.deepEqual(await createdFor({ gemini: 1 }, { provider: "antigravity", model: "gemini-4-neon" }), ["claude", "plan"]);
+  });
   it("the tool diet applies to the request the guard let through", async () => {
     const request = await start({}).create({ model: "claude-opus-5-6" }, { env: { MODEL_ROUTER_DISALLOWED_TOOLS: "Agent" } });
     assert.deepEqual(request.config.providerOptions.disallowedTools, ["Agent"]);
@@ -941,7 +953,8 @@ describe("screens", () => {
     const preview = await start({}).call("router.preview", {});
     assert.deepEqual(preview.effectiveRows.map((row: any) => row.profile.id), ["opus", "neon", "astra"]);
     assert.deepEqual(Object.keys(preview.decisions), ["dev", "art", "writing", "orche"]);
-    assert.deepEqual(Object.keys(preview.decisions.art), ["primary", "light", "advisor"]);
+    assert.deepEqual(Object.keys(preview.decisions.art), ["primary", "light", "advisor", "reader"]);
+    assert.deepEqual([preview.decisions.dev.primary, preview.decisions.dev.reader].map(({ picks }: any) => [picks[0].profileId, picks[0].modeId === "plan"]), [["opus", false], ["opus", true]]);
     assert.deepEqual(preview.rows.dev.map((row: any) => row.verdict), ["ok", "ok", "ok"]);
     assert.deepEqual(preview.rows.art.map((row: any) => row.verdict), ["off", "off", "off"]);
     assert.equal(preview.poolRemaining.claude.weekly, 80);

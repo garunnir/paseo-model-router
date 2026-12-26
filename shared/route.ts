@@ -51,6 +51,8 @@ export interface RouteSkipped {
 
 export interface RouteDecision extends RouteAnswer {
   skipped: RouteSkipped[];
+  /** Whether the request was for a session that only reads: asked for as such, or by its role. */
+  readOnly: boolean;
 }
 
 /** Without the models passed over: they matter only when nobody is picked, and then a warning names them. */

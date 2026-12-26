@@ -251,41 +251,6 @@ test("advisor role cross-family sorting works for Antigravity callers when calle
   assert.equal(forAgyNeonFallback.picks[0].profileId, "agy_carbon");
 });
 
-test("readOnly forces modeId='plan' on Claude and warns on non-Claude providers", () => {
-  const usage = makeCliUsage({
-    agy3p5h: 0,
-    agy3pWk: 0,
-    agyGem5h: 70,
-    agyGemWk: 70,
-    claude5h: 50,
-    claudeWk: 50,
-  });
-  const claudePick = selectModels({
-    settings: DEFAULT_ROUTER_SETTINGS,
-    profiles: PROFILES,
-    usage,
-    role: "primary",
-    readOnly: true,
-    nowMs: NOW,
-  });
-  assert.equal(claudePick.picks[0].provider, "claude");
-  assert.equal(claudePick.picks[0].modeId, "plan");
-  assert.ok(!claudePick.warnings.some((w) => w.includes("Read-only requested")));
-
-  const agyPick = selectModels({
-    settings: DEFAULT_ROUTER_SETTINGS,
-    profiles: PROFILES,
-    usage,
-    role: "advisor",
-    callerProvider: "claude",
-    callerModel: "claude-opus-5-5",
-    readOnly: true,
-    nowMs: NOW,
-  });
-  assert.equal(agyPick.picks[0].provider, "antigravity");
-  assert.ok(agyPick.warnings.some((w) => w.includes("STRICTLY READ-ONLY")));
-});
-
 test("per-pool weekly floor skips antigravity:3p without affecting antigravity:gemini", () => {
   const usage = makeCliUsage({
     agy3p5h: 100,
@@ -360,6 +325,35 @@ test("work stays in its category: an orche-only profile gets none, not even as a
   for (const category of CATEGORIES.filter((c) => c !== "orche")) {
     assert.deepEqual(ids(selectModels({ ...alone, usage: CLAUDE_OUT, category })), [], category);
   }
+});
+
+test("a read-only request gets the provider's read-only mode, or the profile's own and a warning", () => {
+  const cases = [
+    ["direct_claude", false, "plan"],
+    ["direct_claude", true, "plan"],
+    ["agy_carbon", false, "plan"],
+    // Its plan mode asks the session's creator before a write, and an unattended one is always told no.
+    ["agy_carbon", true, "own"],
+    ["codex_luna", false, "own"],
+  ] as const;
+  for (const [id, unattended, mode] of cases) {
+    const world = withRoles({ [id]: { dev: ["advisor"] } });
+    const profiles = world.profiles.map((p) => ({ ...p, modeId: "own" }));
+    const res = selectModels({ ...world, profiles, usage: FULL, role: "advisor", readOnly: true, unattended });
+    assert.deepEqual([ids(res), res.picks[0].modeId], [[id], mode], `${id} ${unattended}`);
+    assert.equal(res.warnings.some((w) => w.includes("STRICTLY READ-ONLY")), mode !== "plan", `${id} ${unattended}`);
+  }
+});
+
+test("a reader is read-only without being asked to be, also when nobody has the role", () => {
+  const roles = { direct_claude: { dev: ["primary"] }, agy_carbon: { dev: ["reader"] }, codex_luna: { dev: ["light"] } } satisfies Record<string, RolesByCategory>;
+  const ask = { usage: FULL, role: "reader" } as const;
+  const told = (res: ReturnType<typeof selectModels>) => [res.picks.map((p) => [p.profileId, p.modeId, p.outsideRole]), res.readOnly, res.warnings.length];
+  assert.deepEqual(told(selectModels({ ...withRoles(roles), ...ask })), [[["agy_carbon", "plan", false]], true, 0]);
+  const { agy_carbon: _reader, ...others } = roles;
+  assert.deepEqual(told(selectModels({ ...withRoles(others), ...ask })), [[["direct_claude", "plan", true]], true, 0]);
+  const codex = selectModels({ ...withRoles({ codex_luna: { dev: ["reader"] } }), ...ask });
+  assert.match(codex.warnings.join(), /codex got no read-only modeId; enforce STRICTLY READ-ONLY/);
 });
 
 test("within a category the role comes first, then the category's other roles", () => {

@@ -141,19 +141,20 @@ test("planReroute returns ok when quota is healthy and no-target when only emerg
 test("planReroute never escalates a readOnly (plan) session into a non-plan target", () => {
   const settings: RouterSettings = {
     ...DEFAULT_ROUTER_SETTINGS,
+    blockedProviders: [],
+    unknownUsagePolicy: "allow",
     quotaThresholdsByPool: { claude: { weekly: 99 } },
   };
-  const plan = planReroute({
-    profiles: [PROFILES[0], PROFILES[1]], // Antigravity profiles are full-access (no plan mode)
-    usage: USAGE,
-    settings,
-    provider: "claude",
-    model: "claude-opus-5-5",
-    requireOtherPool: true,
-    requireModel: true,
-    readOnly: true,
-  });
-  assert.equal(plan.kind, "no-target");
+  const codex: RouterProfile = { id: "codex", name: "Codex", provider: "codex", model: "gpt-6-luna", modeId: "full-access", thinkingOptionId: null };
+  const targetMode = (profile: RouterProfile, readOnly: boolean) => {
+    const plan = planReroute({
+      profiles: [profile], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5", requireOtherPool: true, requireModel: true, readOnly,
+    });
+    return plan.kind === "move" ? plan.target.modeId : plan.kind;
+  };
+  assert.equal(targetMode(codex, false), "full-access");
+  assert.equal(targetMode(codex, true), "no-target");
+  assert.equal(targetMode(PROFILES[1], true), "plan");
 });
 
 test("planReroute for the user's chat moves to an orche profile first, else as a primary request would", () => {
@@ -186,18 +187,19 @@ test("planReroute for the user's chat moves to an orche profile first, else as a
 });
 
 test("planReroute looks past any number of candidates that cannot take the session", () => {
-  const gemini = Array.from({ length: 6 }, (_, i): RouterProfile => ({
-    id: `gemini_${i}`, name: `Gemini ${i}`, provider: "antigravity", model: `gemini-4-neon-${i}`, modeId: "full-access", thinkingOptionId: null,
+  const codex = Array.from({ length: 6 }, (_, i): RouterProfile => ({
+    id: `codex_${i}`, name: `Codex ${i}`, provider: "codex", model: `gpt-6-luna-${i}`, modeId: "full-access", thinkingOptionId: null,
   }));
   const planCapable: RouterProfile = { id: "oc_plan", name: "Plan capable", provider: "opencode", model: "vendor/model", modeId: "plan", thinkingOptionId: null };
   const settings: RouterSettings = {
     ...DEFAULT_ROUTER_SETTINGS,
+    blockedProviders: [],
     unknownUsagePolicy: "allow",
     quotaThresholdsByPool: { claude: { weekly: 99 } },
-    entries: listsOf({ ...Object.fromEntries(gemini.map((p) => [p.id, { orche: ["primary"] }])), [planCapable.id]: { dev: ["primary"] } }),
+    entries: listsOf({ ...Object.fromEntries(codex.map((p) => [p.id, { orche: ["primary"] }])), [planCapable.id]: { dev: ["primary"] } }),
   };
   const plan = planReroute({
-    profiles: [...gemini, planCapable], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5",
+    profiles: [...codex, planCapable], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5",
     requireOtherPool: true, requireModel: true, readOnly: true, category: "orche",
   });
   assert.equal(plan.kind === "move" ? plan.target.profileId : plan.kind, "oc_plan");
