@@ -9,7 +9,7 @@ import { createMemoryStore } from "./memory/memory-store.ts";
 import { promptFiles, sessionParts } from "./session-parts.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const AUDIENCES = ["queue", "helper", "reviewer", "delegated", "root"] as const;
+const AUDIENCES = ["queue", "helper", "reader", "reviewer", "delegated", "root"] as const;
 
 describe("who is given which prompt files", () => {
   it("every file named for any session is there and holds text, and every file there is given to some session", () => {
@@ -27,6 +27,7 @@ describe("who is given which prompt files", () => {
     assert.deepEqual(table("root"), ["interactive.md delegation.md dev.md", "interactive.md", "interactive.md", "interactive.md delegation.md"]);
     assert.deepEqual(table("delegated"), ["delegation.md dev.md", "", "", ""]);
     for (const audience of ["reviewer", "helper"] as const) assert.deepEqual(table(audience), ["dev.md", "", "", ""]);
+    assert.deepEqual(table("reader"), CATEGORIES.map(() => "reader.md"));
     assert.deepEqual(table("queue"), ["dev.md", "dev.md", "dev.md", "dev.md"]);
   });
   it("a queue worker is told the engineering principles and nothing else", async () => {

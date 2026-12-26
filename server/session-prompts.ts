@@ -6,7 +6,7 @@ import type { Category } from "../shared/policy.ts";
 import type { SessionPart } from "./session-parts.ts";
 
 /** What the user reads for each file. */
-const TITLE: Record<string, string> = { "interactive.md": "내 채팅 규칙", "delegation.md": "나눠주기", "dev.md": "개발 원칙" };
+const TITLE: Record<string, string> = { "interactive.md": "내 채팅 규칙", "delegation.md": "나눠주기", "reader.md": "조사 지침", "dev.md": "개발 원칙" };
 
 const promptsDir = (pluginDir: string) => path.join(pluginDir, "prompts");
 
