@@ -6,9 +6,9 @@ export function readOnlyModeForProvider(provider: string, fallback: string | nul
     case "claude":
       return "plan";
     case "antigravity":
-      // Its plan mode does not refuse a write, it asks whoever created the session. Nobody answers an unattended one, which
-      // would wait: the session queue's advisor asks with `--read-only --unattended` and uses the mode as it comes
-      // (Project_Pictureless, Tools/session-queue/src/runner/model-router.ts).
+      // Its plan mode does not refuse a write, it asks whoever created the session. For an unattended one the answer is always
+      // no: the session queue, whose advisor asks with `--read-only --unattended`, denies every request by itself
+      // (Project_Pictureless, Tools/session-queue/src/runner/session-paseo.ts). It would lose each command it has to ask about.
       return unattended ? fallback : "plan";
     default:
       return fallback;

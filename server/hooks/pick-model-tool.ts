@@ -34,7 +34,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         "What the work is. dev = code, tools, technical documents, and writing up a plan or design document once it is decided; art = images, 3D models, visual judgement; writing = text that is itself the result (dialogue, story, descriptions), not technical or design documents; orche = the chat the user talks in, and deciding what to make (game or feature planning): primary = a new user-chat tab (always orche, since the user only talks directly to orche; a separate tab that runs decided dev, art or writing work picks that work's category and keeps its returned labels unchanged with origin `delegated`, just like a subagent), light = the report of a finished run, advisor = ideas for a plan or the holes in it. Only profiles the user switched on in that category answer (orche goes on with dev ones; a named `staff` may come from another).",
       ),
       role: DelegateRoleSchema.default("primary").describe(
-        "primary = main coding/planning; light = faster/lighter tasks; advisor = second opinion preferring a different model family; reader = read-only investigation by a cheap model (implies readOnly); diverse = distinct models for arena/committee.",
+        "primary = main coding/planning; light = faster/lighter tasks; advisor = second opinion preferring a different model family; reader = read-only investigation (implies readOnly); diverse = distinct models for arena/committee.",
       ),
       count: z
         .number()

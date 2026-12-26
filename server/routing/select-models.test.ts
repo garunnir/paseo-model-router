@@ -332,12 +332,14 @@ test("a read-only request gets the provider's read-only mode, or the profile's o
     ["direct_claude", false, "plan"],
     ["direct_claude", true, "plan"],
     ["agy_carbon", false, "plan"],
-    // Its plan mode asks the session's creator before a write, and nobody answers an unattended one.
-    ["agy_carbon", true, "full-access"],
-    ["codex_luna", false, "full-access"],
+    // Its plan mode asks the session's creator before a write, and an unattended one is always told no.
+    ["agy_carbon", true, "own"],
+    ["codex_luna", false, "own"],
   ] as const;
   for (const [id, unattended, mode] of cases) {
-    const res = selectModels({ ...withRoles({ [id]: { dev: ["advisor"] } }), usage: FULL, role: "advisor", readOnly: true, unattended });
+    const world = withRoles({ [id]: { dev: ["advisor"] } });
+    const profiles = world.profiles.map((p) => ({ ...p, modeId: "own" }));
+    const res = selectModels({ ...world, profiles, usage: FULL, role: "advisor", readOnly: true, unattended });
     assert.deepEqual([ids(res), res.picks[0].modeId], [[id], mode], `${id} ${unattended}`);
     assert.equal(res.warnings.some((w) => w.includes("STRICTLY READ-ONLY")), mode !== "plan", `${id} ${unattended}`);
   }

@@ -21,6 +21,8 @@ export interface PlanRerouteInput {
   /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
   requireModel?: boolean;
   readOnly?: boolean;
+  /** Nobody is known to answer what the session asks. */
+  unattended?: boolean;
   /** "orche" when the session being moved is the user's own chat. Default: what the model being left is there for. */
   category?: Category;
   nowMs?: number;
@@ -59,6 +61,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     callerProvider: input.provider,
     callerModel: reqModel,
     readOnly: input.readOnly,
+    unattended: input.unattended,
     nowMs: input.nowMs,
   });
 
@@ -67,7 +70,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     if (p.emergencyFallback) return false;
     if (input.requireModel && !p.model) return false;
     // Never silently escalate a read-only (`plan`) session into a writable mode on automatic reroute.
-    if (input.readOnly && p.modeId !== "plan") return false;
+    if (decision.readOnly && p.modeId !== "plan") return false;
     if (input.requireOtherPool) {
       return quotaPoolKey(p.provider, p.model) !== currentPool;
     }
