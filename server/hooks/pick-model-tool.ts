@@ -26,7 +26,7 @@ function parseAuthor(reviewOf: string) {
   return modelFamily(provider, model) ? { provider, model } : null;
 }
 
-/** Why nobody is picked for this work: each session of a work starts with its page, so the page comes first. */
+/** Why nobody is picked for this work: the overview of a work is written before its units are handed out. */
 async function workRefusal(work: string): Promise<string | null> {
   if (work === NO_WORK) return null;
   if (work === "") return `Nobody was picked: \`work\` is missing. Call again with the name of the work this is part of, or "${NO_WORK}" for a one-off.`;

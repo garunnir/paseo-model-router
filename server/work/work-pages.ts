@@ -1,4 +1,4 @@
-// The pages of the works: for each, one page with its overview, which every session of the work starts with. A work is
+// The pages of the works: for each, one page with its overview, which its orchestrator starts with. A work is
 // open while its file exists. The files are in no git, so nothing brings back one that was written over or deleted: who
 // changes a page passes the revision it was given with it, and that has to be the revision of the page as it now stands.
 // What a session was given is known to that session alone, so it is not recorded here.
@@ -11,7 +11,7 @@ import { buffer } from "node:stream/consumers";
 import { NO_WORK } from "../../shared/session-category.ts";
 import { replaceFile } from "../replace-file.ts";
 
-/** Of UTF-8. Every session of the work carries the page, at every open. */
+/** Of UTF-8. The orchestrator carries the page, at every open. */
 export const PAGE_MAX_BYTES = 6_000;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** Windows takes these for a device, whatever the extension. */

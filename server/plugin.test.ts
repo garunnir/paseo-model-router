@@ -494,7 +494,7 @@ describe("the page of a work", () => {
     await tool({ action: "read" });
     assert.equal(world.agent, undefined);
     const written = await tool({ action: "write", text: "계단의 개요" });
-    assert.match(written.text, /^Written, revision \w{12}\. .*From your next turn on: An edit or a command is refused in this chat/);
+    assert.match(written.text, /^Written, revision \w{12}\. .*it does not see the page, so its prompt carries what it needs\. From your next turn on: An edit or a command is refused in this chat/);
     const { metadata } = (await plugin.paseo.agents.ref("a").refresh()).agent as unknown as { metadata: object };
     assert.deepEqual(metadata, { "model-router.work": "stairs" });
     assert.match(last(await plugin.open({ metadata, reason: "resume" })), /You are its orchestrator[^]*refused in this chat[^]*계단의 개요$/);
@@ -553,19 +553,31 @@ describe("the page of a work", () => {
     plugin.whileUsageIsRead(() => rmSync(file("stairs")));
     assert.match((await plugin.pick({ work: "stairs" })).text, /there is no page/);
   });
-  it("a session of the work starts with the page and its role, at every open and as the page then stands", async () => {
+  it("the orchestrator alone starts with the page, at every open and as it then stands; whoever has a unit is told only its part", async () => {
     const plugin = start({});
-    page("stairs", "    계단의 개요 1");
-    const unit = last(await plugin.open({ labels: forUnit }));
-    assert.match(unit, /`work: "stairs"`[^]*result first[^]*\n\n    계단의 개요 1$/);
-    page("stairs", "계단의 개요 2");
-    assert.match(last(await plugin.open({ labels: forUnit, reason: "resume" })), /계단의 개요 2$/);
-    const reader = await plugin.open({ labels: { ...forUnit, "model-router.readOnly": "true", "model-router.reader": "true" } });
-    assert.match(last(reader), /result first[^]*계단의 개요 2$/);
-    for (const category of ["orche", "dev", "art", "writing"]) {
-      const orchestrator = last(await plugin.open({ labels: { ...forUnit, "model-router.origin": "root", "model-router.category": category } }));
-      assert.match(orchestrator, /orchestrator and do no unit yourself, and checking is a unit too[^]*`work_page`[^]*계단의 개요 2$/);
-      assert.doesNotMatch(orchestrator, /result first/);
+    const readOnly = { ...forUnit, "model-router.readOnly": "true" };
+    const units = [forUnit, readOnly, { ...readOnly, "model-router.reader": "true" }, { ...forUnit, "sq.run": "1" }];
+    for (const text of ["    계단의 개요 1", "계단의 개요 2"]) {
+      page("stairs", text);
+      for (const category of ["orche", "dev", "art", "writing"]) {
+        const orchestrator = last(await plugin.open({ labels: { ...forUnit, "model-router.origin": "root", "model-router.category": category }, reason: "resume" }));
+        assert.match(orchestrator, /`work: "stairs"`[^]*keep the whole in view[^]*a unit does not see it[^]*refused in this chat/);
+        assert.ok(orchestrator.endsWith(`\n\n${text}`), orchestrator);
+        assert.doesNotMatch(orchestrator, /result first/);
+      }
+      for (const request of [...units.map((labels) => ({ labels })), { labels: forUnit, reason: "resume" }, { background: true, labels: forUnit }]) {
+        const { appendSystemPrompt } = await plugin.open(request);
+        assert.equal(appendSystemPrompt.at(-1), 'You were handed one unit of the work "stairs": end with a few lines, the result first. If you hand out part of it, pass `work: "stairs"` to `pick_model`.');
+        assert.doesNotMatch(appendSystemPrompt.join("\n"), /계단의 개요|orchestrator:/);
+      }
+    }
+  });
+  it("of the sessions picked for a work, the user's new tab starts with its page and nobody else", async () => {
+    page("stairs", "계단의 개요");
+    const plugin = start({});
+    for (const [input, given] of [[{ category: "orche" }, true], [{}, false], [{ category: "orche", role: "advisor", readOnly: true }, false], [{ role: "reader" }, false]] as const) {
+      const { labels } = (await plugin.pick({ work: "stairs", ...input })).structuredContent;
+      assert.equal(last(await plugin.open({ labels })).endsWith("계단의 개요"), given, JSON.stringify(input));
     }
   });
   it("without a page to give, a session opens with all else it is given; `none` adds nothing and logs nothing", async () => {
