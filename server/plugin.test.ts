@@ -567,9 +567,28 @@ describe("the page of a work", () => {
       }
       for (const request of [...units.map((labels) => ({ labels })), { labels: forUnit, reason: "resume" }, { background: true, labels: forUnit }]) {
         const { appendSystemPrompt } = await plugin.open(request);
-        assert.equal(appendSystemPrompt.at(-1), 'You were handed one unit of the work "stairs": end with a few lines, the result first. If you hand out part of it, pass `work: "stairs"` to `pick_model`.');
+        assert.ok(appendSystemPrompt.at(-1).startsWith('You were handed one unit of the work "stairs": end with a few lines, the result first.'));
         assert.doesNotMatch(appendSystemPrompt.join("\n"), /계단의 개요|orchestrator:/);
       }
+    }
+  });
+  it("a unit is told what to pass to `pick_model` only when it is given that tool", async () => {
+    page("stairs", "계단");
+    const part = 'You were handed one unit of the work "stairs": end with a few lines, the result first.';
+    const readOnly = { ...forUnit, "model-router.readOnly": "true" };
+    const cases: [string, object, boolean, Partial<RouterSettings>?][] = [
+      ["a unit", { labels: forUnit }, true],
+      ["a helper", { background: true, labels: forUnit }, true],
+      ["a reviewer", { labels: readOnly }, false],
+      ["a reader", { labels: { ...readOnly, "model-router.reader": "true" } }, false],
+      ["a queue worker", { labels: { ...forUnit, "sq.run": "1" } }, false],
+      ["a unit while the user has the tools switched off", { labels: forUnit }, false, { injectAgentTool: false }],
+    ];
+    for (const [name, request, hasTool, policy] of cases) {
+      const { appendSystemPrompt, tools } = await start({ policy }).open(request);
+      assert.equal(tools.some((tool: any) => tool.name === "pick_model"), hasTool, name);
+      assert.equal(appendSystemPrompt.at(-1), hasTool ? `${part} If you hand out part of it, pass \`work: "stairs"\` to \`pick_model\`.` : part, name);
+      void stop?.();
     }
   });
   it("of the sessions picked for a work, the user's new tab starts with its page and nobody else", async () => {

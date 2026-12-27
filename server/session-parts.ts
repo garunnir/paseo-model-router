@@ -65,7 +65,7 @@ export async function sessionParts(session: SessionFacts & { cwd: string }, mode
   const work = sessionWork(session);
   const audience = sessionAudience(session);
   if (!work || audience === "none") return given;
-  const text = await workPrompt(work, audience, from.dir);
+  const text = await workPrompt(work, audience, given.tools.includes("pick_model"), from.dir);
   // Last, as it changes the most: what stands before it stays as it was.
   return text ? { ...given, parts: [...given.parts, { id: "work-page", title: "작업 개요", source: `work-pages/${work}.md`, text }] } : given;
 }
