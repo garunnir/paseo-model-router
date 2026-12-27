@@ -37,8 +37,8 @@ const REFUSED =
   "Refused: this chat is the orchestrator of a work. It does no unit itself and changes no agent's record. Hand a unit out: `pick_model`, then `create_agent`.";
 
 /**
- * The tools of Paseo and its plugins that a held chat does not get. A new tool belongs here when it runs a command, writes
- * into a project, or can change an agent's labels, which say who is held. The refused ones are named, not the permitted: a
+ * The tools of Paseo and its plugins that a held chat does not get. A new tool belongs here when it runs commands, writes a
+ * deliverable, in files or remote, or can change an agent's labels, which say who is held. The refused ones are named, not the permitted: a
  * tool missing here lets one unit through, while one missing there would stop the orchestrator at each update of Paseo.
  */
 const REFUSED_TOOLS = new Set([
@@ -46,6 +46,8 @@ const REFUSED_TOOLS = new Set([
   "send_terminal_keys",
   "start_workspace_script",
   "inbox_copy",
+  "notion_write",
+  "notion_upload_files",
   // As a whole: a Codex request does not say what the tool is called with.
   "update_agent",
 ]);
