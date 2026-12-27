@@ -517,9 +517,10 @@ describe("the mode of a chat that ended its work", () => {
 });
 
 /**
- * What can come between: each event is let happen at each wait of `endWork`, and once it is done, with that wait then
- * answered or failing. The waits are counted as they come, so one that is added to the code is tried too. A chat is raised
- * only on a note: an end whose record was read and whose page was deleted, both while its turn ran.
+ * What can come between: each event is let happen at each read of the record by `endWork`, just before and just after the
+ * deletion, and once it is done, with that wait then answered or failing. A read of the record that is added to the code is
+ * tried too; a wait for anything else is not seen here. A chat is raised only on a note: an end whose record was read and
+ * whose page was deleted, both while its turn ran.
  */
 describe("what happens while a chat ends its work", () => {
   type Chat = ReturnType<typeof start>;
