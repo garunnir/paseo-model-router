@@ -4,8 +4,8 @@
 // What a session was given is known to that session alone, so it is not recorded here.
 
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { rm, stat } from "node:fs/promises";
+import { createReadStream, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { buffer } from "node:stream/consumers";
 import { NO_WORK } from "../../shared/session-category.ts";
@@ -47,16 +47,8 @@ async function load(file: string, work: string): Promise<WorkPage | null> {
   }
 }
 
-/** Throws when that cannot be told. */
-export async function workIsOpen(pluginDir: string, work: string): Promise<boolean> {
-  try {
-    await stat(pageFile(pluginDir, work));
-    return true;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw err;
-  }
-}
+/** Throws when that cannot be told. At once, so that whoever decides by it has nothing to wait for in between. */
+export const workIsOpen = (pluginDir: string, work: string): boolean => statSync(pageFile(pluginDir, work), { throwIfNoEntry: false }) !== undefined;
 
 /** Throws, with the reason, when there is no page to read. */
 export async function readWorkPage(pluginDir: string, work: string): Promise<WorkPage> {
