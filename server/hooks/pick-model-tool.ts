@@ -3,7 +3,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
-import { delegationLabels, NO_WORK } from "../../shared/session-category.ts";
+import { delegationLabels, NO_WORK, orchestratedWork } from "../../shared/session-category.ts";
 import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
@@ -14,6 +14,7 @@ import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
+import { modeToCreate } from "../work/hold.ts";
 import { usableWorkPage } from "../work/work-pages.ts";
 
 /** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
@@ -140,6 +141,9 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         readOnly: Boolean(input.readOnly),
       };
       const decision = member ? selectStaff(request, member.key) : selectModels(request);
+      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly, work) : undefined;
+      // The orchestrator of a work starts in the mode it is held in, or its first turn would be free.
+      if (orchestratedWork({ labels })) decision.picks = decision.picks.map((p) => ({ ...p, modeId: modeToCreate(p.provider, p.modeId) }));
 
       const summary =
         decision.picks.length > 0
@@ -156,7 +160,6 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
-      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly, work) : undefined;
       const labelsLine = labels ? `\nlabels for create_agent: ${JSON.stringify(labels)}` : "";
 
       return {

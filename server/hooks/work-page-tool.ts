@@ -3,8 +3,10 @@
 
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
+import { WORK_KEY } from "../../shared/session-category.ts";
 import { pluginDir } from "../paseo/plugin-dir.ts";
 import { endWorkPage, PAGE_MAX_BYTES, readWorkPage, writeWorkPage } from "../work/work-pages.ts";
+import { REFUSED_HERE } from "../work/work-prompt.ts";
 
 export function createWorkPageTool() {
   return defineAgentTool({
@@ -17,7 +19,7 @@ export function createWorkPageTool() {
       text: z.string().optional().describe(`For write; at most ${PAGE_MAX_BYTES} bytes.`),
       revision: z.string().optional().describe("To replace or end: the one you were given with the page."),
     }),
-    async execute({ work, action, text, revision }) {
+    async execute({ work, action, text, revision }, { agent, paseo }) {
       const dir = pluginDir();
       try {
         if ((action === "write") !== (text !== undefined)) throw new Error("`text` goes with write, and only with it");
@@ -26,10 +28,17 @@ export function createWorkPageTool() {
           return { text: `Revision ${page.revision}:\n\n${page.text}` };
         }
         if (action === "write") {
-          return { text: `Written, revision ${await writeWorkPage(dir, work, text ?? "", revision)}. Pass \`work: "${work}"\` to \`pick_model\` for each unit you hand out.` };
+          const written = `Written, revision ${await writeWorkPage(dir, work, text ?? "", revision)}.`;
+          try {
+            // Whoever writes the page is the orchestrator: from here on the chat opens with the page, and is held.
+            await paseo.agents.ref(agent.id).setMetadata({ [WORK_KEY]: work });
+          } catch (err) {
+            return { text: `${written} But this chat could not be noted as the orchestrator of the work: ${err instanceof Error ? err.message : String(err)}. Write the page once more, with that revision.`, isError: true };
+          }
+          return { text: `${written} Pass \`work: "${work}"\` to \`pick_model\` for each unit you hand out. From your next turn on: ${REFUSED_HERE}` };
         }
         await endWorkPage(dir, work, revision);
-        return { text: `The work "${work}" is over and its page is deleted.` };
+        return { text: `The work "${work}" is over and its page is deleted. Nothing is refused here for it any more, but this chat goes on asking before each call until the user raises its mode in the composer.` };
       } catch (err) {
         return { text: `Not done: ${err instanceof Error ? err.message : String(err)}.`, isError: true };
       }

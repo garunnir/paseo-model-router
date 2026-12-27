@@ -6,6 +6,7 @@ import { chosenCategory } from "../../shared/session-category.ts";
 import { fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { planReroute } from "../routing/reroute.ts";
+import { isAsking } from "../work/hold.ts";
 
 export function addCreateGuard(server: PluginServerContext, policy: SettingsCache<RouterSettings>): () => void {
   return server.addHook("agent.create.before", async ({ request }, { paseo }) => {
@@ -45,6 +46,8 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
       requireOtherPool: false,
       requireModel: false,
       readOnly,
+      // As an orchestrator is created. The labels that would tell one are not shown here, so it holds for any session.
+      asks: !readOnly && isAsking(request.config.provider, request.config.modeId),
       // Nobody tells this hook whether anyone will answer the new agent, so one that only reads goes where a write is refused
       // without asking. For one that writes nothing is said: it would change the mode it gets.
       unattended: readOnly,

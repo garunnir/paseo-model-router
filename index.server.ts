@@ -18,6 +18,7 @@ import { startBackgroundJobs } from "./server/background-jobs.ts";
 import { addCreateGuard } from "./server/hooks/create-guard.ts";
 import { withDisallowedTools } from "./server/hooks/disallowed-tools.ts";
 import { addChatMove } from "./server/hooks/move-chat.ts";
+import { addOrchestratorHold } from "./server/hooks/hold-orchestrator.ts";
 import { addSessionOpening } from "./server/hooks/open-session.ts";
 import { setCategory } from "./server/hooks/set-category.ts";
 import { createMemoryStore } from "./server/memory/memory-store.ts";
@@ -86,6 +87,8 @@ export default function contribute(server: PluginServerContext) {
       return { ...request, metadata: { ...(request.metadata ?? {}), [CREATED_MODEL_KEY]: request.config.model } };
     }),
     server.addHook("agent.create.before", async ({ request }) => withDisallowedTools(request)),
+    // Before the move of a chat, which can wait long for the usage: hooks of one event run one after the other.
+    addOrchestratorHold(server),
     addChatMove(server, policy),
     startBackgroundJobs(),
     policyStore.subscribe(() => pickerSync.changed()),

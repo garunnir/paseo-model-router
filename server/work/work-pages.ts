@@ -5,7 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { buffer } from "node:stream/consumers";
 import { NO_WORK } from "../../shared/session-category.ts";
@@ -43,6 +43,17 @@ async function load(file: string, work: string): Promise<WorkPage | null> {
     return { text: bytes.toString("utf8"), revision: revisionOf(work, bytes) };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/** Throws when that cannot be told. */
+export async function workIsOpen(pluginDir: string, work: string): Promise<boolean> {
+  try {
+    await stat(pageFile(pluginDir, work));
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw err;
   }
 }

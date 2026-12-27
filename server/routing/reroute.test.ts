@@ -221,3 +221,23 @@ test("planReroute keeps a new agent in the category its model is there for", () 
   assert.equal(target({ agy_claude: { art: ["primary"] }, agy_neon: { dev: ["primary"] }, null_model_profile: { art: ["light"] } }), "null_model_profile");
   assert.equal(target({ agy_claude: { art: ["primary"], dev: ["light"] }, agy_neon: { dev: ["primary"] } }), "agy_neon");
 });
+
+test("planReroute gives a session that asks before it writes the mode that asks, and passes over a provider without one", () => {
+  const opencode: RouterProfile = { id: "oc", name: "OpenCode", provider: "opencode", model: "x/y", modeId: "build", thinkingOptionId: null };
+  const target = (ids: string[], asks: boolean) => {
+    const profiles = [opencode, ...PROFILES].filter(({ id }) => ids.includes(id));
+    const settings: RouterSettings = {
+      ...DEFAULT_ROUTER_SETTINGS,
+      blockedProviders: [],
+      unknownUsagePolicy: "allow",
+      quotaThresholdsByPool: { claude: { weekly: 99 } },
+      entries: listsOf(Object.fromEntries(profiles.map(({ id }) => [id, { orche: ["primary"] }]))),
+    };
+    const plan = planReroute({ profiles, usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5", requireOtherPool: true, requireModel: true, asks, category: "orche" });
+    return plan.kind === "move" ? [plan.target.profileId, plan.target.modeId] : plan.kind;
+  };
+  assert.deepEqual(target(["oc"], false), ["oc", "build"]);
+  assert.equal(target(["oc"], true), "no-target");
+  assert.deepEqual(target(["agy_neon"], false), ["agy_neon", "full-access"]);
+  assert.deepEqual(target(["oc", "agy_neon"], true), ["agy_neon", "default"]);
+});

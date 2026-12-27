@@ -8,6 +8,7 @@ import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
 import { planReroute } from "../routing/reroute.ts";
+import { isHeld } from "./hold-orchestrator.ts";
 
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
 
@@ -56,6 +57,7 @@ export function addChatMove(
       // The chat goes to a profile of its own category. The policy is read here, after the wait for the usage, not when
       // the turn ended: the user may have switched a profile, or the moving, off meanwhile.
       const planFrom = async (state: DaemonState, chat: SessionFacts) => {
+        const asks = await isHeld({ background: agent.background, labels: chat.labels, metadata: chat.metadata });
         const settings = await moving();
         return (
           settings &&
@@ -69,6 +71,7 @@ export function addChatMove(
             requireOtherPool: true,
             requireModel: true,
             readOnly: isReadOnly,
+            asks,
             category: sessionCategory(chat),
           })
         );
