@@ -7,6 +7,7 @@ import { WORK_KEY } from "../../shared/session-category.ts";
 import { pluginDir } from "../paseo/plugin-dir.ts";
 import { endWorkPage, PAGE_MAX_BYTES, readWorkPage, writeWorkPage } from "../work/work-pages.ts";
 import { REFUSED_HERE } from "../work/work-prompt.ts";
+import { letGo } from "./hold-orchestrator.ts";
 
 export function createWorkPageTool() {
   return defineAgentTool({
@@ -38,7 +39,7 @@ export function createWorkPageTool() {
           return { text: `${written} Pass \`work: "${work}"\` to \`pick_model\` for each unit you hand out; it does not see the page, so its prompt carries what it needs. From your next turn on: ${REFUSED_HERE}` };
         }
         await endWorkPage(dir, work, revision);
-        return { text: `The work "${work}" is over and its page is deleted. Nothing is refused here for it any more, but this chat goes on asking before each call until the user raises its mode in the composer.` };
+        return { text: `The work "${work}" is over and its page is deleted. ${await letGo(agent, work, paseo)}` };
       } catch (err) {
         return { text: `Not done: ${err instanceof Error ? err.message : String(err)}.`, isError: true };
       }

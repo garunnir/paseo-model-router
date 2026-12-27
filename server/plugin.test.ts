@@ -498,8 +498,9 @@ describe("the page of a work", () => {
     const { metadata } = (await plugin.paseo.agents.ref("a").refresh()).agent as unknown as { metadata: object };
     assert.deepEqual(metadata, { "model-router.work": "stairs" });
     assert.match(last(await plugin.open({ metadata, reason: "resume" })), /You are its orchestrator[^]*refused in this chat[^]*계단의 개요$/);
-    assert.match((await tool({ action: "end", revision: revisionIn(written) })).text, /goes on asking .* until the user raises its mode/);
-    assert.deepEqual(world.agent, { metadata });
+    world.agent = { provider: "claude", metadata };
+    assert.match((await tool({ action: "end", revision: revisionIn(written) })).text, /its page is deleted\. The mode of this chat stays as it is, until the user changes it in the composer: it is not the one the hold sets\.$/);
+    assert.deepEqual(world.agent, { provider: "claude", metadata });
   });
   it("a page that is written while the chat cannot be noted says so, and is noted by writing it again", async () => {
     const world: World = { agent: "unreadable" };

@@ -11,6 +11,7 @@ process.env.PASEO_HOME = home;
 writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } } }));
 const { addOrchestratorHold } = await import("./hold-orchestrator.ts");
 const { addChatMove } = await import("./move-chat.ts");
+const { createWorkPageTool } = await import("./work-page-tool.ts");
 const { DEFAULT_ROUTER_SETTINGS } = await import("../../shared/policy.ts");
 const pages = path.join(home, "work-pages");
 beforeEach(() => {
@@ -29,32 +30,57 @@ const edit = { kind: "tool", name: "Write", detail: { type: "write", filePath: "
 const pick = { kind: "tool", name: "pick_model", mcp: { server: "paseo", tool: "pick_model" } };
 const shell = (command: string) => ({ kind: "tool", name: "Bash", detail: { type: "shell", command } });
 /** What is asked of Paseo while it does not work. */
-interface Broken { record?: boolean; answer?: boolean; mode?: boolean }
+interface Broken { record?: boolean; answer?: boolean; mode?: boolean; config?: boolean }
 
-function start(record: Record<string, unknown> | null, { provider = "claude", background = false, broken = {} as Broken } = {}) {
+const PROFILES = [
+  { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "bypassPermissions" },
+  { id: "neon", name: "Neon", provider: "antigravity", model: "gemini-4-neon", modeId: "full-access" },
+  { id: "astra", name: "Astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access" },
+];
+
+function start(record: Record<string, unknown> | null, { provider = "claude", background = false, broken = {} as Broken, id = "a" } = {}) {
   const logged = mock.method(console, "error", () => {}).mock;
   const hooks: Record<string, any> = {};
   const answers: any[] = [];
   const modes: string[][] = [];
   const live = record && { provider, currentModeId: "default", labels: {}, metadata: {}, ...record };
-  const paseo = { agents: { ref: (id: string) => ({
+  const agent = { id, provider, background };
+  const world = { profiles: PROFILES as object[], whileConnecting: () => {} };
+  const paseo = { config: { get: async () => {
+    if (broken.config) throw new Error("no config");
+    return { config: { agentProfiles: world.profiles } };
+  } }, agents: { ref: (id: string) => ({
     refresh: async () => {
       if (broken.record) throw new Error("no record");
-      return live && { agent: live };
+      return live && { agent: { ...live } };
     },
+    setMetadata: async (patch: object) => void (live && Object.assign(live.metadata, patch)),
     respondToPermission: async (answer: any) => {
       if (broken.answer) throw new Error("already answered");
       answers.push({ id, ...answer });
     },
   }) } };
-  addOrchestratorHold({ addHook: (name: string, hook: any) => ((hooks[name] = hook), () => {}) } as any, async (id, mode, expected) => {
+  const load = () => addOrchestratorHold({ addHook: (name: string, hook: any) => ((hooks[name] = hook), () => {}) } as any, async (id, decide) => {
     if (broken.mode) throw new Error("Finish or stop the current turn");
-    modes.push([id, mode, expected]);
-    if (live) live.currentModeId = mode;
+    world.whileConnecting();
+    const change = await decide();
+    if (!change) return;
+    modes.push([id, change.mode, change.provider]);
+    if (live) live.currentModeId = change.mode;
   });
-  const agent = { id: "a", provider, background };
+  let stop = load();
+  const page = async (input: object) => createWorkPageTool().execute({ work: "stairs", ...input }, { agent, paseo } as any) as Promise<{ text: string; isError?: boolean }>;
   return {
     broken,
+    world,
+    page,
+    /** The chat ends a work, with the revision its page has. */
+    ends: async (work = "stairs") => page({ work, action: "end", revision: /^Revision (\w+)/.exec((await page({ work, action: "read" })).text)?.[1] }),
+    /** As when the plugin is loaded anew. */
+    reload: () => {
+      stop();
+      stop = load();
+    },
     modes,
     live,
     answers,
@@ -186,7 +212,7 @@ describe("the mode of a held chat", () => {
     await chat.turnEnds();
     assert.equal(chat.modes.length, 1);
   });
-  it("when the work ends the chat is let go as it is: nothing is answered, no mode is changed", async () => {
+  it("when the page goes without `end` the chat is let go as it is: nothing is answered, no mode is changed", async () => {
     const chat = start({ labels: root });
     assert.equal(await chat.asks(edit), "deny");
     rmSync(path.join(pages, "stairs.md"));
@@ -196,13 +222,170 @@ describe("the mode of a held chat", () => {
   });
 });
 
+describe("the mode of a chat that ended its work", () => {
+  const model = "claude-opus-5-6";
+  const file = path.join(pages, "stairs.md");
+  const RAISED = [["a", "bypassPermissions", "claude"]];
+  const will = (mode: string) => `The work "stairs" is over and its page is deleted. When this turn ends, this chat gets the mode of its profile, ${mode}.`;
+  const stays = (why: string) => `The work "stairs" is over and its page is deleted. The mode of this chat stays as it is, until the user changes it in the composer: ${why}.`;
+
+  for (const [provider, itsModel, asking, mode] of [["claude", model, "default", "bypassPermissions"], ["antigravity", "gemini-4-neon", "default", "full-access"], ["codex", "gpt-6.3-astra", "read-only", "full-access"]] as const) {
+    it(`${provider}: it is its profile's, ${mode}, from the end of that turn, once`, async () => {
+      const chat = start({ labels: root, model: itsModel, currentModeId: asking }, { provider });
+      assert.deepEqual(await chat.ends(), { text: will(mode) });
+      assert.deepEqual([chat.modes, await chat.asks(edit)], [[], undefined]);
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, [["a", mode, provider]]);
+      // Put back into the asking mode by the user: theirs from here on.
+      chat.live!.currentModeId = asking;
+      await chat.turnEnds();
+      assert.deepEqual([chat.modes.length, chat.logged()], [1, 0]);
+    });
+  }
+  it("so it is for the chat that wrote the page, and for one that asked before the work", async () => {
+    const chat = start({ model });
+    rmSync(file);
+    await chat.page({ action: "write", text: "계단" });
+    await chat.turnEnds();
+    assert.equal((await chat.ends()).text, will("bypassPermissions"));
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, RAISED);
+  });
+  it("after a reload of the plugin in between nothing is changed", async () => {
+    const chat = start({ labels: root, model });
+    await chat.ends();
+    chat.reload();
+    await chat.turnEnds();
+    assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
+  });
+  it("a page written again before the turn ended keeps the chat held, and ending without `end` later raises nothing", async () => {
+    const chat = start({ labels: root, model });
+    await chat.ends();
+    await chat.page({ action: "write", text: "다시" });
+    await chat.turnEnds();
+    assert.deepEqual([chat.modes, await chat.asks(edit)], [[], "deny"]);
+    rmSync(file);
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
+  });
+  it("a chat that took up another work in the same turn is not raised, whether that one's page is there or not", async () => {
+    for (const gone of [false, true]) {
+      writeFileSync(file, "계단");
+      const chat = start({ labels: root, model });
+      await chat.ends();
+      await chat.page({ work: "ramp", action: "write", text: "경사로" });
+      if (gone) rmSync(path.join(pages, "ramp.md"));
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, []);
+      rmSync(path.join(pages, "ramp.md"), { force: true });
+    }
+  });
+  const meanwhile: [string, (chat: ReturnType<typeof start>) => void][] = [
+    ["the page was written again", () => writeFileSync(file, "다시")],
+    ["the user picked another mode", (chat) => void (chat.live!.currentModeId = "plan")],
+    ["the chat went to a provider that is not held", (chat) => void Object.assign(chat.live!, { provider: "opencode", currentModeId: null })],
+    ["the chat was archived", (chat) => void Object.assign(chat.live!, { archivedAt: "2026-12-28" })],
+    ["the profile was deleted", (chat) => void (chat.world.profiles = [])],
+  ];
+  for (const [what, happens] of meanwhile) {
+    it(`nothing is changed when ${what} before the turn ended, or while the daemon was being reached`, async () => {
+      for (const late of [false, true]) {
+        writeFileSync(file, "계단");
+        const chat = start({ labels: root, model });
+        assert.equal((await chat.ends()).text, will("bypassPermissions"));
+        if (late) chat.world.whileConnecting = () => happens(chat);
+        else happens(chat);
+        await chat.turnEnds();
+        assert.deepEqual(chat.modes, []);
+        mock.restoreAll();
+      }
+    });
+  }
+  it("the profile's mode is the one it has when the turn ends", async () => {
+    const chat = start({ labels: root, model });
+    await chat.ends();
+    chat.world.profiles = [{ ...PROFILES[0], modeId: "acceptEdits" }];
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, [["a", "acceptEdits", "claude"]]);
+  });
+  const kept: [string, Record<string, unknown>, object[], string][] = [
+    ["a chat in another mode", { currentModeId: "plan" }, PROFILES, "it is not the one the hold sets"],
+    ["no profile for the model", { model: "claude-fable-5-2" }, PROFILES, "the user has no profile for its provider and model"],
+    ["no profile for the provider", {}, [{ ...PROFILES[0], provider: "codex" }], "the user has no profile for its provider and model"],
+    ["profiles with two modes", {}, [...PROFILES, { ...PROFILES[0], modeId: "auto" }], "the user's profiles for its provider and model do not name one mode"],
+    ["a profile that names a mode and one that names none", {}, [...PROFILES, { ...PROFILES[0], modeId: undefined }], "the user's profiles for its provider and model do not name one mode"],
+    ["a profile that asks", {}, [{ ...PROFILES[0], modeId: "default" }], "it is the one of its profile"],
+  ];
+  for (const [name, record, profiles, why] of kept) {
+    it(`${name}: it stays, and the answer says why`, async () => {
+      const chat = start({ labels: root, model, ...record });
+      chat.world.profiles = profiles;
+      assert.deepEqual(await chat.ends(), { text: stays(why) });
+      await chat.turnEnds();
+      assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
+    });
+  }
+  it("two profiles that name the same mode are as good as one", async () => {
+    const chat = start({ labels: root, model });
+    chat.world.profiles = [...PROFILES, { ...PROFILES[0], id: "again" }];
+    await chat.ends();
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, RAISED);
+  });
+  it("a chat that ends a work it is not held for keeps its mode, held for another or for none", async () => {
+    for (const labels of [{ ...root, [WORK]: "ramp" }, { "model-router.origin": "root" }]) {
+      writeFileSync(file, "계단");
+      writeFileSync(path.join(pages, "ramp.md"), "경사로");
+      const chat = start({ labels, model });
+      assert.equal((await chat.ends()).text, stays("it was not held for this work"));
+      rmSync(path.join(pages, "ramp.md"));
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, []);
+    }
+  });
+  it("another chat held for the work keeps its mode", async () => {
+    const [caller, other] = [start({ labels: root, model }), start({ labels: root, model }, { id: "b" })];
+    await caller.ends();
+    await other.turnEnds();
+    assert.deepEqual(other.modes, []);
+    await caller.turnEnds();
+    assert.deepEqual(caller.modes, RAISED);
+  });
+  it("a page that is not deleted changes nothing, even when it goes by hand after that", async () => {
+    const chat = start({ labels: root, model });
+    const failed = await chat.page({ action: "end", revision: "x" });
+    assert.match(failed.text, /^Not done: /);
+    await chat.turnEnds();
+    assert.equal(await chat.asks(edit), "deny");
+    rmSync(file);
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
+  });
+  it("what cannot be read once the page is deleted leaves the mode, and the answer does not say the work goes on", async () => {
+    for (const broken of [{ record: true }, { config: true }]) {
+      writeFileSync(file, "계단");
+      const chat = start({ labels: root, model }, { broken });
+      assert.deepEqual(await chat.ends(), { text: stays("what it should be could not be read") });
+      assert.equal(chat.logged(), 1);
+      Object.assign(chat.broken, { record: false, config: false });
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, []);
+      mock.restoreAll();
+    }
+  });
+  it("a change that fails is not made later", async () => {
+    const chat = start({ labels: root, model }, { broken: { mode: true } });
+    await chat.ends();
+    await chat.turnEnds();
+    assert.equal(chat.logged(), 1);
+    chat.broken.mode = false;
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
+  });
+});
+
 describe("a chat that is moved off a quota at its floor", () => {
   const usage = (providerId: string, id: string, remainingPct: number) => ({ providerId, status: "available", fetchedAt: new Date().toISOString(), windows: [{ id, label: id, remainingPct }] });
-  const PROFILES = [
-    { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "bypassPermissions" },
-    { id: "neon", name: "Neon", provider: "antigravity", model: "gemini-4-neon", modeId: "full-access" },
-    { id: "astra", name: "Astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access" },
-  ];
   /** The target's provider and the mode the chat gets there. */
   const movedTo = async (labels: object, others: string[]) => {
     let turnAfter: any;
