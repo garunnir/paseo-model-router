@@ -2,11 +2,12 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, afterEach, describe, it, mock } from "node:test";
+import { after, afterEach, before, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
 
 const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
@@ -137,6 +138,7 @@ function start(world: World) {
     return request;
   };
   return {
+    paseo,
     notes,
     /** What was put in a chat, in order. */
     rows,
@@ -156,9 +158,10 @@ function start(world: World) {
         for (const listener of told.policy) listener(stored("policy"));
       };
     },
+    whileUsageIsRead: (act: () => void) => void (whileUsageIsRead = act),
     async pick(input: object) {
       const { tools } = await this.open();
-      return tools[0].execute({ role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude" } });
+      return tools[0].execute({ work: "none", role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude" } });
     },
     /** The agent calls `remember_instruction`, in the chat of these messages. */
     async remember(input: object, cwd = home) {
@@ -181,7 +184,7 @@ describe("session open", () => {
   it("the user's chat gets the tools, the hint, the rules for its category, the nicknames and the memory", async () => {
     const plugin = start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
     const request = await plugin.open();
-    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction"]);
+    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction", "work_page"]);
     assert.deepEqual(told(request), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Rules for handing out work", "Staff nicknames the user gave to models", "Standing memory"]);
     assert.match(request.appendSystemPrompt[0], /Pass the `labels` it returns to `create_agent`/);
     assert.match(request.appendSystemPrompt[3], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
@@ -189,7 +192,7 @@ describe("session open", () => {
     const art = await plugin.open({ metadata: { "model-router.category": "art" } });
     // Outside `dev` and `orche`: neither the engineering principles nor what is about handing out work, but the tool for it.
     assert.deepEqual(told(art), ["Session category", "Paseo interactive-session rules", "Standing memory"]);
-    assert.deepEqual(art.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction"]);
+    assert.deepEqual(art.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction", "work_page"]);
   });
   it("a session that answers to another agent gets the text of its category, not the rules for the user's chats", async () => {
     const plugin = start({});
@@ -371,18 +374,19 @@ describe("pick_model", () => {
     assert.doesNotMatch(JSON.stringify(result), /opus/i);
   });
   it("an answer holds the labels the new agent is to carry, as text too", async () => {
+    const none = { "model-router.work": "none" };
     const plugin = start({});
     const labels = async (input: object) => {
       const result = await plugin.pick(input);
       assert.ok(result.text.endsWith(JSON.stringify(result.structuredContent.labels)), result.text);
       return result.structuredContent.labels;
     };
-    assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
-    assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { "model-router.category": "dev", "model-router.origin": "delegated", "model-router.readOnly": "true" });
+    assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated", ...none });
+    assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { "model-router.category": "dev", "model-router.origin": "delegated", "model-router.readOnly": "true", ...none });
     // A reader is read-only by its role.
     assert.deepEqual(await labels({ role: "reader" }), { ...await labels({ role: "advisor", readOnly: true }), "model-router.reader": "true" });
-    assert.deepEqual(await labels({ category: "orche", readOnly: true }), { "model-router.category": "orche", "model-router.origin": "root" });
-    assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
+    assert.deepEqual(await labels({ category: "orche", readOnly: true }), { "model-router.category": "orche", "model-router.origin": "root", ...none });
+    assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root", ...none });
   });
   it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {
     const result = await start({}).pick({ category: "art" });
@@ -433,6 +437,198 @@ describe("pick_model", () => {
     assert.equal(result.isError, true);
     assert.match(result.text, /could not read its policy/);
     assert.equal(result.structuredContent, undefined);
+  });
+});
+
+describe("the page of a work", () => {
+  // Pages are read from the folder the plugin is installed from.
+  const folder = path.join(home, "installed");
+  const file = (work: string) => path.join(folder, "work-pages", `${work}.md`);
+  const page = (work: string, text: string) => {
+    mkdirSync(path.dirname(file(work)), { recursive: true });
+    writeFileSync(file(work), text);
+  };
+  before(() => installedFrom(folder));
+  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+  after(() => installedFrom(ROOT));
+
+  const forUnit = { "model-router.origin": "delegated", "model-router.category": "dev", "model-router.work": "stairs" };
+  const last = (request: any): string => (request.appendSystemPrompt ?? []).at(-1) ?? "";
+  const revisionIn = ({ text }: { text: string }) => /revision (\w{12})/i.exec(text)?.[1];
+  /** Of one session: its tool, as it was given when the session opened with these labels. */
+  const toolOf = async (plugin: ReturnType<typeof start>, id: string, labels: object = {}) => {
+    const tool = (await plugin.open({ agentId: id, labels })).tools.find(({ name }: any) => name === "work_page");
+    return (input: object): Promise<{ text: string; isError?: boolean }> => tool.execute(tool.input.parse({ work: "stairs", ...input }), { agent: { id } });
+  };
+
+  it("a pick names its work, and every role gets it back as a label", async () => {
+    const plugin = start({});
+    const [pick] = (await plugin.open()).tools;
+    // As Paseo does: a call has to pass the schema made from the tool's JSON Schema, then the tool's own.
+    const present: Record<string, any> = z.toJSONSchema(pick.input, { io: "input" });
+    const { work: _, ...before } = present.properties;
+    const call = { role: "primary" };
+    assert.deepEqual(z.fromJSONSchema(present).safeParse(call).error?.issues.map(({ path }) => path), [["work"]]);
+    // A session that keeps the schema from before the field was there.
+    const kept = z.fromJSONSchema({ ...present, properties: before, required: undefined });
+    const callOld = (input: object) => pick.execute(pick.input.parse(kept.parse(input)), { paseo: plugin.paseo, agent: { id: "a", provider: "claude" } });
+    const old = await callOld(call);
+    assert.equal(old.isError, true);
+    assert.match(old.text, /^Nobody was picked: `work` is missing\. Call again with the name of the work .* or "none" for a one-off\.$/);
+    // Doing as it is told helps: the schema it keeps lets the field through.
+    assert.equal((await callOld({ ...call, work: "none" })).structuredContent.labels["model-router.work"], "none");
+    page("stairs", "계단");
+    for (const work of ["none", "stairs"]) {
+      for (const input of [{}, { role: "light" }, { role: "advisor", readOnly: true }, { role: "reader" }, { role: "diverse" }, { category: "orche" }]) {
+        const { structuredContent } = await plugin.pick({ work, ...input });
+        assert.equal(structuredContent.labels["model-router.work"], work, JSON.stringify(input));
+      }
+    }
+  });
+  it("nobody is picked for a work whose page is missing, empty or too long, and the answer says what to do", async () => {
+    page("empty", " \n");
+    page("long", "가".repeat(2_001));
+    page("full", "가".repeat(2_000));
+    const plugin = start({});
+    const cases = [["stairs", /there is no page .*`work_page`/], ["empty", /is empty.*`work_page`/], ["long", /more than the 6000 bytes.*shorten the file itself.*long\.md/], ["../stairs", /cannot name a work/], ["nul", /no Windows device name/]] as const;
+    for (const [work, says] of cases) {
+      const result = await plugin.pick({ work });
+      assert.equal(result.isError, true, work);
+      assert.match(result.text, says);
+      assert.equal(result.structuredContent, undefined);
+    }
+    assert.equal((await plugin.pick({ work: "full" })).isError, false);
+  });
+  it("a page deleted while the pick waits for the usage is seen as missing", async () => {
+    page("stairs", "계단");
+    const plugin = start({});
+    plugin.whileUsageIsRead(() => rmSync(file("stairs")));
+    assert.match((await plugin.pick({ work: "stairs" })).text, /there is no page/);
+  });
+  it("a session of the work starts with the page and its role, at every open and as the page then stands", async () => {
+    const plugin = start({});
+    page("stairs", "    계단의 개요 1");
+    const unit = last(await plugin.open({ labels: forUnit }));
+    assert.match(unit, /`work: "stairs"`[^]*result first[^]*\n\n    계단의 개요 1$/);
+    page("stairs", "계단의 개요 2");
+    assert.match(last(await plugin.open({ labels: forUnit, reason: "resume" })), /계단의 개요 2$/);
+    const reader = await plugin.open({ labels: { ...forUnit, "model-router.readOnly": "true", "model-router.reader": "true" } });
+    assert.match(last(reader), /result first[^]*계단의 개요 2$/);
+    for (const category of ["orche", "dev", "art", "writing"]) {
+      const orchestrator = last(await plugin.open({ labels: { ...forUnit, "model-router.origin": "root", "model-router.category": category } }));
+      assert.match(orchestrator, /orchestrator and do no unit yourself, and checking is a unit too[^]*`work_page`[^]*계단의 개요 2$/);
+      assert.doesNotMatch(orchestrator, /result first/);
+    }
+  });
+  it("without a page to give, a session opens with all else it is given; `none` adds nothing and logs nothing", async () => {
+    const plugin = start({});
+    const without = { "model-router.origin": "delegated", "model-router.category": "dev" };
+    const plain = await plugin.open({ labels: without });
+    const same = async (work: string) => {
+      const request = await plugin.open({ labels: { ...without, "model-router.work": work } });
+      assert.deepEqual([request.appendSystemPrompt, request.tools], [plain.appendSystemPrompt, plain.tools], work);
+    };
+    const logged = () => plugin.errors().filter((line) => line.includes("work page skipped")).length;
+    await same("none");
+    assert.equal(logged(), 0);
+    page("empty", "");
+    page("long", "가".repeat(2_001));
+    mkdirSync(file("folder"), { recursive: true });
+    for (const work of ["stairs", "empty", "long", "folder", "../../secret", "con"]) await same(work);
+    assert.equal(logged(), 6);
+  });
+  it("only the user's chats write a page: whole, and within the limit in bytes", async () => {
+    const plugin = start({});
+    assert.equal((await plugin.open({ labels: forUnit })).tools.some(({ name }: any) => name === "work_page"), false);
+    const tool = await toolOf(plugin, "a");
+    const tooLong = await tool({ action: "write", text: "가".repeat(2_001) });
+    assert.equal(tooLong.isError, true);
+    assert.match(tooLong.text, /6003 bytes/);
+    for (const input of [{ action: "write", text: " " }, { action: "write" }, { action: "read", text: "x" }, { action: "read" }, { action: "end" }, { action: "write", work: "none", text: "x" }, { action: "write", work: "../x", text: "x" }, ...["con", "prn", "aux", "nul", "com1", "lpt9"].map((work) => ({ action: "write", work, text: "x" }))]) {
+      assert.equal((await tool(input)).isError, true, JSON.stringify(input));
+    }
+    assert.equal(existsSync(path.join(folder, "work-pages")), false);
+    assert.equal((await tool({ action: "write", text: "가".repeat(2_000) })).isError, undefined);
+    await tool({ action: "write", text: "둘째", revision: revisionIn(await tool({ action: "read" })) });
+    assert.equal(readFileSync(file("stairs"), "utf8"), "둘째");
+    assert.deepEqual(readdirSync(path.dirname(file("stairs"))), ["stairs.md"]);
+    assert.match((await tool({ action: "read" })).text, /^Revision \w{12}:\n\n둘째$/);
+    assert.equal((await tool({ action: "end", revision: revisionIn(await tool({ action: "read" })) })).isError, undefined);
+    assert.equal(existsSync(file("stairs")), false);
+  });
+  it("a page is changed only by whoever was given it as it now stands, whatever session that is", async () => {
+    let plugin = start({});
+    let a = await toolOf(plugin, "a");
+    const first = revisionIn(await a({ action: "write", text: "하나" }));
+    const refused = async (input: object, says: RegExp) => {
+      const before = readFileSync(file("stairs"));
+      const result = await a(input);
+      assert.equal(result.isError, true);
+      assert.match(result.text, says);
+      assert.deepEqual(readFileSync(file("stairs")), before);
+    };
+    await refused({ action: "write", text: "다른 작업" }, /already a page/);
+    await refused({ action: "end" }, /not the revision/);
+    const second = revisionIn(await a({ action: "write", text: "둘", revision: first }));
+    // The plugin is loaded anew and the session reopened, which tells the session nothing: what it holds is still old.
+    void stop?.();
+    mock.restoreAll();
+    plugin = start({});
+    a = await toolOf(plugin, "a", { "model-router.origin": "root", "model-router.work": "stairs" });
+    await refused({ action: "write", text: "셋", revision: first }, /not the revision.*Read it again/);
+    await refused({ action: "end", revision: first }, /not the revision.*Read it again/);
+    // Two at once with the same revision, and two at once for a new name: the second is refused.
+    const twice = async (input: object) => (await Promise.all([a(input), a(input)])).map(({ isError }) => Boolean(isError));
+    assert.deepEqual(await twice({ action: "write", text: "셋", revision: second }), [false, true]);
+    assert.deepEqual(await twice({ work: "ramp", action: "write", text: "x" }), [false, true]);
+    // Given at the open, the revision needs no read.
+    const given = revisionIn({ text: last(await plugin.open({ labels: { "model-router.origin": "root", "model-router.work": "stairs" } })) });
+    assert.equal((await a({ action: "end", revision: given })).isError, undefined);
+    // An old revision does not bring an ended work back.
+    assert.match((await a({ action: "write", text: "넷", revision: given })).text, /there is no page/);
+    assert.equal(existsSync(file("stairs")), false);
+  });
+  it("the same text in two works is two revisions: who read one page cannot end the other", async () => {
+    page("stairs", "같은 글");
+    page("ramp", "같은 글");
+    const tool = await toolOf(start({}), "a");
+    const [stairs, ramp] = [revisionIn(await tool({ action: "read" })), revisionIn(await tool({ work: "ramp", action: "read" }))];
+    assert.notEqual(stairs, ramp);
+    assert.match((await tool({ work: "ramp", action: "end", revision: stairs })).text, /not the revision/);
+    assert.equal((await tool({ work: "ramp", action: "end", revision: ramp })).isError, undefined);
+  });
+  it("a change whose answer was lost, as at a plugin reload, is plain when the chat tries it again", async () => {
+    const tool = await toolOf(start({}), "a");
+    const first = revisionIn(await tool({ action: "write", text: "하나" }));
+    await tool({ action: "write", text: "둘", revision: first });
+    assert.match((await tool({ action: "write", text: "둘", revision: first })).text, /^Not done: that is not the revision .*Read it again/);
+    const read = await tool({ action: "read" });
+    assert.match(read.text, /둘$/);
+    const end = { action: "end", revision: revisionIn(read) };
+    await tool(end);
+    assert.equal((await tool(end)).text, 'Not done: there is no page for the work "stairs".');
+  });
+  it("bytes that are no text still count: two broken pages that read the same are two revisions", async () => {
+    page("stairs", "");
+    writeFileSync(file("stairs"), Buffer.from([0x61, 0xff]));
+    const tool = await toolOf(start({}), "a");
+    const read = await tool({ action: "read" });
+    writeFileSync(file("stairs"), Buffer.from([0x61, 0xfe]));
+    assert.equal((await tool({ action: "read" })).text.split("\n").at(-1), read.text.split("\n").at(-1));
+    assert.match((await tool({ action: "end", revision: revisionIn(read) })).text, /not the revision/);
+    assert.equal(existsSync(file("stairs")), true);
+  });
+  it("no more of a page is read than tells that it is too long", async () => {
+    page("stairs", "");
+    // Node refuses to read a whole file of this size, with another message.
+    truncateSync(file("stairs"), 2 ** 31 + 1);
+    const plugin = start({});
+    const says = /more than the 6000 bytes allowed/;
+    const tool = await toolOf(plugin, "a");
+    for (const input of [{ action: "read" }, { action: "write", text: "x" }, { action: "end", revision: "x" }]) assert.match((await tool(input)).text, says);
+    assert.match((await plugin.pick({ work: "stairs" })).text, says);
+    await plugin.open({ labels: forUnit });
+    assert.match(plugin.errors().join("\n"), says);
   });
 });
 

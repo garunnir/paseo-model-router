@@ -2,13 +2,14 @@
 // (`hooks/open-session.ts`) hands the pieces to Paseo; `cli.ts --injection` prints them for every kind of session.
 
 import { type Category, DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../shared/policy.ts";
-import { type Audience, type SessionFacts, sessionAudience, sessionCategory } from "../shared/session-category.ts";
+import { type Audience, type SessionFacts, sessionAudience, sessionCategory, sessionWork } from "../shared/session-category.ts";
 import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
 import { memoryPrompt } from "./memory/memory-prompt.ts";
 import type { MemoryStore } from "./memory/memory-store.ts";
 import { modelRules } from "./model-rules.ts";
 import { categoryPart, promptParts } from "./session-prompts.ts";
 import { staffPrompt } from "./staff/staff-prompt.ts";
+import { workPrompt } from "./work/work-prompt.ts";
 
 export interface SessionPart {
   /** The same for the same piece in every kind of session, whatever its text there. */
@@ -22,7 +23,7 @@ export interface SessionPart {
   when?: { model: string };
 }
 
-export type SessionTool = "pick_model" | "remember_instruction" | "forget_instruction";
+export type SessionTool = "pick_model" | "remember_instruction" | "forget_instruction" | "work_page";
 
 export interface PartSources {
   policy(): Promise<RouterSettings | null>;
@@ -53,12 +54,24 @@ export function promptFiles(audience: Exclude<Audience, "none">, category: Categ
   return [...(root ? ["interactive.md"] : []), ...(delegation ? ["delegation.md"] : []), ...own];
 }
 
+interface Given {
+  parts: SessionPart[];
+  tools: SessionTool[];
+}
+
 /** `models` = the model the session opens with, when it is known; a caller that asks for a kind of session names all it wants the rules of. */
-export async function sessionParts(
-  session: SessionFacts & { cwd: string },
-  models: readonly string[],
-  from: PartSources,
-): Promise<{ parts: SessionPart[]; tools: SessionTool[] }> {
+export async function sessionParts(session: SessionFacts & { cwd: string }, models: readonly string[], from: PartSources): Promise<Given> {
+  const given = await partsOfKind(session, models, from);
+  const work = sessionWork(session);
+  const audience = sessionAudience(session);
+  if (!work || audience === "none") return given;
+  const text = await workPrompt(work, audience, from.dir);
+  // Last, as it changes the most: what stands before it stays as it was.
+  return text ? { ...given, parts: [...given.parts, { id: "work-page", title: "작업 개요", source: `work-pages/${work}.md`, text }] } : given;
+}
+
+/** What a session is given for the kind of session it is, whatever the work it belongs to. */
+async function partsOfKind(session: SessionFacts & { cwd: string }, models: readonly string[], from: PartSources): Promise<Given> {
   if (session.purpose === "history") return { parts: [], tools: [] };
   // To every session of the model, queue workers, background helpers and those Paseo runs for itself included.
   const rules = (await Promise.all(models.map((model) => modelRules(model, from.dir)))).flat();
@@ -74,9 +87,10 @@ export async function sessionParts(
   // Only the user calls an employee by a nickname.
   const nicknames = settings.injectAgentTool && audience === "root" && handsOut ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
   const memory = audience === "helper" ? [] : await memoryPrompt(from.memory, category, session.cwd);
-  // Only the user's own chat holds words of the user's to record.
+  // Only the user's own chat holds words of the user's to record, and only there is the page of a work written: a unit
+  // does not change the overview it was handed.
   const tools: SessionTool[] =
-    audience === "root" ? ["pick_model", "remember_instruction", "forget_instruction"] : audience === "reviewer" ? [] : ["pick_model"];
+    audience === "root" ? ["pick_model", "remember_instruction", "forget_instruction", "work_page"] : audience === "reviewer" ? [] : ["pick_model"];
   return {
     parts: [
       ...rules,

@@ -12,6 +12,7 @@ import { sessionParts, type SessionTool } from "../session-parts.ts";
 import { createForgetTool } from "./forget-tool.ts";
 import { createPickModelTool } from "./pick-model-tool.ts";
 import { createRememberTool } from "./remember-tool.ts";
+import { createWorkPageTool } from "./work-page-tool.ts";
 
 type OpenRequest = PluginHooks["agent.open.before"]["request"];
 
@@ -25,6 +26,7 @@ export function addSessionOpening(
     pick_model: createPickModelTool(policy, roster),
     remember_instruction: createRememberTool(memory),
     forget_instruction: createForgetTool(memory),
+    work_page: createWorkPageTool(),
   };
   return server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     if (request.purpose === "history") return;
