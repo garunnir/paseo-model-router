@@ -5,7 +5,6 @@ import fs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { setTimeout } from "node:timers/promises";
 import { testFolder } from "../test-folder.ts";
 
 const home = testFolder();
@@ -14,7 +13,8 @@ process.env.PASEO_HOME = home;
 const saveProfiles = (agentProfiles: object[]) =>
   writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } }, daemon: { agentProfiles } }));
 saveProfiles([]);
-const { addOrchestratorHold } = await import("./hold-orchestrator.ts");
+const { addOrchestratorHold, endWork } = await import("./hold-orchestrator.ts");
+const { endWorkPage } = await import("../work/work-pages.ts");
 const { addChatMove } = await import("./move-chat.ts");
 const { createWorkPageTool } = await import("./work-page-tool.ts");
 const { DEFAULT_ROUTER_SETTINGS } = await import("../../shared/policy.ts");
@@ -36,7 +36,7 @@ const edit = { kind: "tool", name: "Write", detail: { type: "write", filePath: "
 const pick = { kind: "tool", name: "pick_model", mcp: { server: "paseo", tool: "pick_model" } };
 const shell = (command: string) => ({ kind: "tool", name: "Bash", detail: { type: "shell", command } });
 /** What is asked of Paseo while it does not work. */
-interface Broken { record?: boolean; answer?: boolean; mode?: boolean }
+interface Broken { record?: boolean; answer?: boolean; mode?: boolean; metadata?: boolean }
 
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "bypassPermissions" },
@@ -66,7 +66,10 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
       if (connected) await world.answered?.();
       return agent && { agent };
     },
-    setMetadata: async (patch: object) => void (live && Object.assign(live.metadata, patch)),
+    setMetadata: async (patch: object) => {
+      if (broken.metadata) throw new Error("no metadata");
+      if (live) Object.assign(live.metadata, patch);
+    },
     respondToPermission: async (answer: any) => {
       if (broken.answer) throw new Error("already answered");
       answers.push({ id, ...answer });
@@ -101,7 +104,11 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
     return callTool(input);
   };
   const callTool = async (input: object) => createWorkPageTool().execute({ work: "stairs", ...input }, { agent, paseo } as any) as Promise<{ text: string; isError?: boolean }>;
+  /** Undefined when there is no page. */
+  const revision = async (work = "stairs") => /^Revision (\w+)/.exec((await page({ work, action: "read" })).text)?.[1];
   return {
+    agent,
+    paseo,
     broken,
     world,
     page,
@@ -109,7 +116,8 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
     begins,
     closes: () => happens("agent.close.after"),
     /** The chat ends a work, with the revision its page has. */
-    ends: async (work = "stairs") => page({ work, action: "end", revision: /^Revision (\w+)/.exec((await page({ work, action: "read" })).text)?.[1] }),
+    ends: async (work = "stairs") => page({ work, action: "end", revision: await revision(work) }),
+    revision,
     /** As when the plugin is loaded anew. */
     reload: () => {
       stop();
@@ -337,28 +345,6 @@ describe("the mode of a chat that ended its work", () => {
     await chat.turnEnds();
     assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
   });
-  it("a page written again before the turn ended keeps the chat held, and ending without `end` later raises nothing", async () => {
-    const chat = start({ labels: root, model });
-    await chat.ends();
-    await chat.page({ action: "write", text: "다시" });
-    await chat.turnEnds();
-    assert.deepEqual([chat.modes, await chat.asks(edit)], [[], "deny"]);
-    rmSync(file);
-    await chat.turnEnds();
-    assert.deepEqual(chat.modes, []);
-  });
-  it("a chat that took up another work in the same turn is not raised, whether that one's page is there or not", async () => {
-    for (const gone of [false, true]) {
-      writeFileSync(file, "계단");
-      const chat = start({ labels: root, model });
-      await chat.ends();
-      await chat.page({ work: "ramp", action: "write", text: "경사로" });
-      if (gone) rmSync(path.join(pages, "ramp.md"));
-      await chat.turnEnds();
-      assert.deepEqual(chat.modes, []);
-      rmSync(path.join(pages, "ramp.md"), { force: true });
-    }
-  });
   // `answered` = after the daemon has looked at the record: what changes on the record then cannot be seen, what is read here can.
   const meanwhile: [string, readonly ("planning" | "connecting" | "asking" | "answered")[], (chat: ReturnType<typeof start>) => void][] = [
     ["the page is written again", ["planning", "connecting", "asking", "answered"], () => writeFileSync(file, "다시")],
@@ -394,21 +380,6 @@ describe("the mode of a chat that ended its work", () => {
     await chat.turnEnds();
     assert.deepEqual(chat.modes, [["a", "acceptEdits", "claude"]]);
   });
-  it("an `end` that finishes after its turn has ended raises nothing, in that turn's end or a later one", async () => {
-    const chat = start({ labels: root, model });
-    const revision = /^Revision (\w+)/.exec((await chat.page({ action: "read" })).text)?.[1];
-    const ending = chat.callTool({ action: "end", revision });
-    // The record is not answered before the page is deleted and the end noted, so all but the turn speaks for raising.
-    chat.world.planning = async () => {
-      while (existsSync(file)) await setTimeout(1);
-      await setTimeout(20);
-    };
-    await chat.turnEnds();
-    assert.deepEqual([(await ending).text, chat.modes], [ANSWER, []]);
-    await chat.begins();
-    await chat.turnEnds();
-    assert.deepEqual(chat.modes, []);
-  });
   it("the end of an earlier turn that comes late neither uses nor drops the note of the one that runs", async () => {
     const chat = start({ labels: root, model });
     const earlier = (await chat.begins()) ?? undefined;
@@ -419,25 +390,13 @@ describe("the mode of a chat that ended its work", () => {
     await chat.turnEnds();
     assert.deepEqual(chat.modes, RAISED);
   });
-  it("a turn that never ended leaves nothing to the next one, nor does a chat that was closed", async () => {
-    for (const closed of [false, true]) {
-      writeFileSync(file, "계단");
-      const chat = start({ labels: root, model });
-      await chat.ends();
-      if (closed) await chat.closes();
-      else await chat.begins();
-      await chat.turnEnds();
-      assert.deepEqual(chat.modes, []);
-    }
-  });
   it("of two works ended in one turn the one it is held for counts, whichever is ended last", async () => {
-    for (const order of [["stairs", "ramp"], ["ramp", "stairs"], null]) {
+    for (const order of [["stairs", "ramp"], ["ramp", "stairs"]]) {
       writeFileSync(file, "계단");
       writeFileSync(path.join(pages, "ramp.md"), "경사로");
       const chat = start({ labels: root, model });
       await chat.begins();
-      if (order) for (const work of order) await chat.ends(work);
-      else await Promise.all([chat.ends("stairs"), chat.ends("ramp")]);
+      for (const work of order) await chat.ends(work);
       await chat.turnEnds();
       assert.deepEqual(chat.modes, RAISED);
     }
@@ -484,17 +443,14 @@ describe("the mode of a chat that ended its work", () => {
       assert.deepEqual(chat.modes, []);
     }
   });
-  it("nor does a work it ended before it was held for it, or before it wrote the page again, count once another chat deletes that page", async () => {
-    for (const work of ["ramp", "stairs"]) {
-      writeFileSync(file, "계단");
-      writeFileSync(path.join(pages, "ramp.md"), "경사로");
-      const chat = start({ labels: root, model });
-      await chat.ends(work);
-      await chat.page({ work, action: "write", text: "다시" });
-      rmSync(path.join(pages, `${work}.md`));
-      await chat.turnEnds();
-      assert.deepEqual(chat.modes, [], work);
-    }
+  it("nor does the end of a work count that it is held for only afterwards, once another chat deletes that page", async () => {
+    writeFileSync(path.join(pages, "ramp.md"), "경사로");
+    const chat = start({ labels: root, model });
+    await chat.ends("ramp");
+    await chat.page({ work: "ramp", action: "write", text: "다시" });
+    rmSync(path.join(pages, "ramp.md"));
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
   });
   it("a chat that ends its work in a raised mode and is put into the asking one by hand before the turn ends stays there", async () => {
     const chat = start({ labels: root, model, currentModeId: "bypassPermissions" });
@@ -502,31 +458,6 @@ describe("the mode of a chat that ended its work", () => {
     chat.live!.currentModeId = "default";
     await chat.turnEnds();
     assert.deepEqual(chat.modes, []);
-  });
-  it("so does one whose mode is changed by hand while the page is being deleted, whichever way", async () => {
-    for (const [before, after] of [["bypassPermissions", "default"], ["default", "bypassPermissions"]]) {
-      writeFileSync(file, "계단");
-      const chat = start({ labels: root, model, currentModeId: before });
-      chat.world.planning = () => void (existsSync(file) || (chat.live!.currentModeId = after));
-      await chat.ends();
-      delete chat.world.planning;
-      chat.live!.currentModeId = "default";
-      await chat.turnEnds();
-      assert.deepEqual(chat.modes, [], before);
-    }
-  });
-  it("a work can be ended while the record cannot be read; the chat then keeps its mode", async () => {
-    for (const onlyAfter of [false, true]) {
-      writeFileSync(file, "계단");
-      const chat = start({ labels: root, model }, { broken: { record: !onlyAfter } });
-      if (onlyAfter) chat.world.planning = () => { if (!existsSync(file)) throw new Error("no record"); };
-      assert.deepEqual([await chat.ends(), existsSync(file), chat.logged()], [{ text: ANSWER }, false, 1]);
-      chat.broken.record = false;
-      delete chat.world.planning;
-      await chat.turnEnds();
-      assert.deepEqual(chat.modes, []);
-      mock.restoreAll();
-    }
   });
   it("a turn without an ID uses no note: not one made in it, nor one of a turn that has an ID", async () => {
     for (const id of [null, "with an ID"]) {
@@ -583,6 +514,92 @@ describe("the mode of a chat that ended its work", () => {
     await chat.turnEnds();
     assert.deepEqual(chat.modes, []);
   });
+});
+
+/**
+ * What can come between: each event is let happen at each wait of `endWork`, and once it is done, with that wait then
+ * answered or failing. The waits are counted as they come, so one that is added to the code is tried too. A chat is raised
+ * only on a note: an end whose record was read and whose page was deleted, both while its turn ran.
+ */
+describe("what happens while a chat ends its work", () => {
+  type Chat = ReturnType<typeof start>;
+  /** noted = there is a note on the turn that runs; isOver = the turn in which the chat called `end` runs no more. */
+  interface Seen { noted: boolean; isOver: boolean; late?: Promise<void> }
+  const page = (work: string) => path.join(pages, `${work}.md`);
+  const writes = async (chat: Chat, work: string) => void (await chat.callTool({ work, action: "write", text: "다시", revision: await chat.revision(work) }));
+  const LATE = "the turn ends, and its hook gets the record only when the end is done";
+  const events: Record<string, (chat: Chat, seen: Seen) => unknown> = {
+    "nothing else": () => {},
+    "the turn ends": (chat, seen) => ((seen.isOver = true), chat.turnEnds()),
+    [LATE]: (chat, seen) => void ((seen.isOver = true), (seen.late = chat.turnEnds())),
+    "the next turn begins": (chat, seen) => (Object.assign(seen, { noted: false, isOver: true }), chat.begins()),
+    "the chat is closed": (chat, seen) => (Object.assign(seen, { noted: false, isOver: true }), chat.closes()),
+    "it ends the work a second time": async (chat, seen) => void (seen.noted = !(await chat.ends()).isError || seen.noted),
+    "it ends another work": (chat) => chat.ends("ramp"),
+    "it writes the page again": (chat) => writes(chat, "stairs"),
+    "it writes the page again and another chat deletes that": async (chat) => (await writes(chat, "stairs"), rmSync(page("stairs"))),
+    "it writes the page of another work": (chat) => writes(chat, "ramp"),
+    "it writes the page of another work and another chat deletes that": async (chat) => (await writes(chat, "ramp"), rmSync(page("ramp"))),
+    "it writes the page of another work and is not noted as its orchestrator": async (chat) => {
+      chat.broken.metadata = true;
+      await writes(chat, "ramp");
+    },
+  };
+  /** Lets the event happen at this wait, or once the end is done when there are fewer. Answers whether there was such a wait. */
+  async function endsWhile(event: (chat: Chat, seen: Seen) => unknown, at: number, fails: boolean, isLate: boolean): Promise<boolean> {
+    for (const work of ["stairs", "ramp"]) writeFileSync(page(work), "계단");
+    const chat = start({ labels: root, model: "claude-opus-5-6" });
+    await chat.begins();
+    const revision = await chat.revision();
+    const seen: Seen = { noted: false, isOver: false };
+    let [waits, isInEvent, isReadFailed] = [0, false, false];
+    let done = () => {};
+    const isDone = new Promise<void>((resolve) => (done = resolve));
+    const wait = async (isRead: boolean) => {
+      if (waits++ !== at) return;
+      isInEvent = true;
+      await event(chat, seen);
+      isInEvent = false;
+      if (!fails) return;
+      isReadFailed = isRead;
+      throw new Error("failed");
+    };
+    // A record that the event itself asks for is no wait of this end.
+    chat.world.planning = () => (isInEvent ? isLate && isDone : wait(true));
+    const isDeleted = await endWork(chat.agent as any, "stairs", chat.paseo as any, async () => {
+      await wait(false);
+      await endWorkPage(home, "stairs", revision);
+      await wait(false);
+    }).then(() => true, () => false);
+    delete chat.world.planning;
+    if (isDeleted && !isReadFailed && !seen.isOver) seen.noted = true;
+    const isReached = waits > at;
+    if (!isReached) await event(chat, seen);
+    done();
+    await seen.late;
+    await chat.turnEnds();
+
+    const isRaised = seen.noted && !existsSync(page("stairs")) && (chat.live!.metadata as any)[WORK] !== "ramp";
+    const where = isReached ? `at wait ${at + 1}` : "once it is done";
+    assert.deepEqual([chat.modes, chat.logged()], [isRaised ? [["a", "bypassPermissions", "claude"]] : [], isReadFailed ? 1 : 0], where);
+    // Whatever was noted is gone with the turn.
+    Object.assign(chat.live!, { currentModeId: "default", metadata: {} });
+    rmSync(page("stairs"), { force: true });
+    await chat.begins();
+    await chat.turnEnds();
+    assert.equal(chat.modes.length, isRaised ? 1 : 0, `${where}, a turn later`);
+    mock.restoreAll();
+    return isReached;
+  }
+  for (const [name, event] of Object.entries(events)) {
+    for (const fails of [false, true]) {
+      it(`${name}${fails ? ", and what it waited for fails" : ""}`, async () => {
+        let at = 0;
+        while (await endsWhile(event, at, fails, name === LATE)) at++;
+        assert.equal(at, 3, "the record, before the deletion and after it");
+      });
+    }
+  }
 });
 
 describe("a chat that is moved off a quota at its floor", () => {
