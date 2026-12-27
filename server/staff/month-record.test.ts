@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
+import { readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { type MonthRecord, monthScores, scoreLine, winnerOf } from "../../shared/staff/award.ts";
-import { readMonths } from "./month-record.ts";
+import { testFolder } from "../test-folder.ts";
+import { countMonths, readMonths } from "./month-record.ts";
 
 const row = (model: string, regressed: number, sessions: number, more = {}) => ({ model, sessions, regressed, pending: 0, large: 0, continued: 0, ...more });
 const record = (models: MonthRecord["models"], final = true): MonthRecord => ({ v: 1, month: "2026-12", final, finalAt: "2027-01-07T15:00:00.000Z", minSample: 8, gaps: [], models });
@@ -39,7 +40,7 @@ test("the card says provisional, waiting or too few", () => {
 });
 
 test("a broken month file does not hide the others", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "month-record-"));
+  const dir = testFolder();
   const originalError = console.error;
   console.error = () => {};
   try {
@@ -51,6 +52,22 @@ test("a broken month file does not hide the others", async () => {
     assert.deepEqual(await readMonths(path.join(dir, "missing")), { months: [], unreadable: [] });
   } finally {
     console.error = originalError;
-    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the count unpacks into a folder of its own where it is told to, and leaves nothing there, also when it fails", async () => {
+  const base = path.join(testFolder(), "not there yet");
+  for (const fails of [false, true]) {
+    const used: string[] = [];
+    const count = countMonths(async (command, args, { cwd }) => {
+      if (command === "git") used.push(path.dirname(args[args.indexOf("-o") + 1]));
+      if (command === "tar") used.push(path.dirname(cwd ?? ""));
+      if (command === "node") used.push(path.dirname(path.dirname(args[0])));
+      assert.ok(existsSync(used[0]));
+      if (fails) throw new Error("no git");
+    }, "Z:\\repo", base);
+    await (fails ? assert.rejects(count, /no git/) : count);
+    assert.deepEqual([new Set(used).size, used.length, path.dirname(used[0])], [1, fails ? 1 : 3, base]);
+    assert.deepEqual(await readdir(base), []);
   }
 });

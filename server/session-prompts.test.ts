@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CATEGORIES } from "../shared/policy.ts";
 import { pluginDir } from "./paseo/plugin-dir.ts";
 import { categoryPart, promptParts } from "./session-prompts.ts";
+import { testFolder } from "./test-folder.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -70,9 +70,8 @@ describe("the text a session is given", () => {
   });
 });
 
-it("the plugin's folder is the one Paseo's config names, else the usual one", (t) => {
-  const home = mkdtempSync(path.join(tmpdir(), "model-router-dir-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+it("the plugin's folder is the one Paseo's config names, else the usual one", () => {
+  const home = testFolder();
   assert.match(pluginDir(home), /paseo-model-router$/);
   for (const [config, expected] of [[{ plugins: { "model-router": { path: ROOT } } }, ROOT], [{ plugins: {} }, pluginDir(path.join(home, "none"))]] as const) {
     writeFileSync(path.join(home, "config.json"), JSON.stringify(config));

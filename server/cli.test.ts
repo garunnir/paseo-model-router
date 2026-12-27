@@ -4,10 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { DEFAULT_ROUTER_SETTINGS } from "../shared/policy.ts";
+import { testFolder } from "./test-folder.ts";
 
-test("CLI refuses broken policy envelopes and inaccessible paths before querying usage", (t) => {
-  const home = fs.mkdtempSync(path.resolve(".policy-test-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+test("CLI refuses broken policy envelopes and inaccessible paths before querying usage", () => {
+  const home = testFolder();
   const dir = path.join(home, "plugin-settings", "model-router");
   fs.mkdirSync(dir, { recursive: true });
   const check = () => {
@@ -29,9 +29,8 @@ test("CLI refuses broken policy envelopes and inaccessible paths before querying
   check();
 });
 
-test("CLI: an unknown category or role is refused with the list, and a policy of another version or not whole is not read", (t) => {
-  const home = fs.mkdtempSync(path.resolve(".policy-test-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+test("CLI: an unknown category or role is refused with the list, and a policy of another version or not whole is not read", () => {
+  const home = testFolder();
   const dir = path.join(home, "plugin-settings", "model-router");
   fs.mkdirSync(dir, { recursive: true });
   const list = (on: string | null) => ["chat", "a"].map((profileId) => ({ profileId, enabled: profileId === on, roles: ["primary"] }));

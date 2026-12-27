@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CREATED_MODEL_KEY, modelRules, modelsWithRules, openingModel, rulesFileName } from "./model-rules.ts";
+import { testFolder } from "./test-folder.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const created = { [CREATED_MODEL_KEY]: "claude-opus-5-6" };
@@ -40,8 +40,7 @@ describe("model rules", () => {
   });
   it("a document that cannot be read is logged and left out", async (t) => {
     const errors = t.mock.method(console, "error", () => {}).mock;
-    const dir = mkdtempSync(path.join(tmpdir(), "model-rules-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dir = testFolder();
     mkdirSync(path.join(dir, "rules", "claude-opus-5-6.md"), { recursive: true });
     assert.deepEqual(await modelRules("claude-opus-5-6", dir), []);
     assert.match(String(errors.calls[0].arguments[0]), /model rules skipped/);

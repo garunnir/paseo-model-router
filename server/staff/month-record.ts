@@ -2,17 +2,19 @@
 // (the main folder's own checkout may be behind) and reads the files it leaves in Logs/model-eval/months/.
 
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { type MonthRecord, MonthRecordSchema } from "../../shared/staff/award.ts";
+import { pluginDir } from "../paseo/plugin-dir.ts";
 
 export const GAME_REPO = "Z:\\Work\\Project\\Project_Pictureless";
 const MONTHS_DIR = path.join(GAME_REPO, "Logs", "model-eval", "months");
 
 export type Exec = (command: string, args: string[], options: { cwd?: string; timeout: number }) => Promise<unknown>;
 
-export async function countMonths(exec: Exec, repo: string = GAME_REPO): Promise<void> {
-  const dir = await mkdtemp(path.join(tmpdir(), "model-router-eval-"));
+/** Unpacks the tool under `base`, by default in the plugin's own folder: the system's temporary one is on C. */
+export async function countMonths(exec: Exec, repo: string = GAME_REPO, base: string = path.join(pluginDir(), ".tmp")): Promise<void> {
+  await mkdir(base, { recursive: true });
+  const dir = await mkdtemp(path.join(base, "eval-"));
   try {
     const archive = path.join(dir, "tool.tar");
     await mkdir(path.join(dir, "tool"));

@@ -1,12 +1,12 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { after, afterEach, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { testFolder } from "../test-folder.ts";
 
-const home = mkdtempSync(path.join(tmpdir(), "model-router-hold-"));
+const home = testFolder();
 process.env.PASEO_HOME = home;
 writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } } }));
 const { addOrchestratorHold } = await import("./hold-orchestrator.ts");
@@ -21,7 +21,6 @@ afterEach(() => {
   mock.restoreAll();
   rmSync(pages, { recursive: true, force: true });
 });
-after(() => rmSync(home, { recursive: true, force: true }));
 
 const WORK = "model-router.work";
 const root = { "model-router.origin": "root", [WORK]: "stairs" };
