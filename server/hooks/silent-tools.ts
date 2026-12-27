@@ -7,13 +7,15 @@ import { readOnlyModeForProvider } from "../routing/provider-traits.ts";
 import { SILENT_TOOLS } from "../work/hold.ts";
 
 interface CreateRequestShape {
-  config: { provider: string; modeId?: string; toolPolicy?: ToolPolicy };
+  config: { provider: string; modeId?: string; toolPolicy?: ToolPolicy; mcpServers?: Record<string, unknown> };
 }
 
-/** The request with those tools approved; undefined for a read-only session, and for one that comes with a policy of its own. */
+/** The request with those tools approved; undefined for a read-only session, and for one that brings a policy or a server named `paseo` of its own. */
 export function withSilentTools<T extends CreateRequestShape>(request: T): T | undefined {
-  const { provider, modeId, toolPolicy } = request.config;
+  const { provider, modeId, toolPolicy, mcpServers } = request.config;
   if (toolPolicy) return undefined;
+  // Paseo then leaves its own server out, and the names below would approve whatever that one calls so.
+  if (mcpServers?.paseo) return undefined;
   // With these tools it could have another agent write for it.
   if (modeId && modeId === readOnlyModeForProvider(provider, null, false)) return undefined;
   const preapproved = SILENT_TOOLS.map((tool) => ({ kind: "mcp" as const, server: "paseo", tool }));

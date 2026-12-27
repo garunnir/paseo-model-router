@@ -13,12 +13,20 @@ describe("withSilentTools", () => {
       assert.deepEqual(config, { provider, modeId, toolPolicy: config?.toolPolicy });
       const tools = config?.toolPolicy?.preapproved ?? [];
       assert.deepEqual(tools.find(({ tool }) => tool === "pick_model"), { kind: "mcp", server: "paseo", tool: "pick_model" });
-      assert.deepEqual(tools.map(({ tool }) => tool), SILENT_TOOLS);
+      const names = tools.map(({ tool }) => tool);
+      assert.deepEqual(names, SILENT_TOOLS);
+      for (const tool of ["pick_model", "work_page", "create_agent", "send_agent_prompt", "respond_to_permission", "archive_agent"]) assert.ok(names.includes(tool), tool);
+      for (const tool of ["update_agent", "inbox_copy", "notion_write", "create_terminal", "create_schedule"]) assert.ok(!names.includes(tool), tool);
     });
   }
   it("a session created read-only goes on asking", () => {
     assert.equal(granted({ provider: "claude", modeId: "plan" }), undefined);
     assert.equal(granted({ provider: "Antigravity", modeId: "plan" }), undefined);
+  });
+  it("a server of the session's own that is named as Paseo's gets nothing approved; one of another name changes nothing", () => {
+    const withServer = (name: string) => withSilentTools({ config: { provider: "claude", modeId: "default", mcpServers: { [name]: { type: "stdio", command: "x" } } } });
+    assert.equal(withServer("paseo"), undefined);
+    assert.ok(withServer("unity-mcp"));
   });
   it("a policy that is there is left as it is", () => {
     assert.equal(withSilentTools({ config: { provider: "claude", modeId: "default", toolPolicy: { preapproved: [] } } }), undefined);
