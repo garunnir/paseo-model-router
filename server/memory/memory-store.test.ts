@@ -4,7 +4,7 @@ import { rename } from "node:fs/promises";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { type MemoryEntry, type MemoryState, SESSION_MAX, sessionSize } from "../../shared/memory.ts";
-import { NO_REPOSITORY, testFolder } from "../test-folder.ts";
+import { outsideRepositories, testFolder } from "../test-folder.ts";
 import type { ChangeResult } from "./apply-change.ts";
 import { createMemoryStore, type MemoryStore } from "./memory-store.ts";
 import { projectKey } from "./project-key.ts";
@@ -333,7 +333,7 @@ describe("the project of a folder", () => {
     assert.equal(await projectKey(path.join(main, "src", "deep")), key);
     assert.equal(await projectKey(worktree), key);
     if (process.platform === "win32") assert.equal(await projectKey(main.toUpperCase()), key);
-    assert.equal(await projectKey(NO_REPOSITORY), null);
+    assert.equal(await projectKey(outsideRepositories()), null);
   });
   it("a .git file nobody can follow is an error, not \"no project\"", async () => {
     const broken = path.join(root, "broken");

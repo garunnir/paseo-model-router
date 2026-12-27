@@ -59,11 +59,13 @@ test("the count unpacks into a folder of its own where it is told to, and leaves
   const base = path.join(testFolder(), "not there yet");
   for (const fails of [false, true]) {
     const used: string[] = [];
-    const count = countMonths(async (command, args, { cwd }) => {
+    const count = countMonths(async (command, args, { cwd, env }) => {
       if (command === "git") used.push(path.dirname(args[args.indexOf("-o") + 1]));
       if (command === "tar") used.push(path.dirname(cwd ?? ""));
       if (command === "node") used.push(path.dirname(path.dirname(args[0])));
       assert.ok(existsSync(used[0]));
+      assert.deepEqual([env.TEMP, env.TMP, env.TMPDIR], [used[0], used[0], used[0]], command);
+      assert.equal(env.PATH, process.env.PATH);
       if (fails) throw new Error("no git");
     }, "Z:\\repo", base);
     await (fails ? assert.rejects(count, /no git/) : count);

@@ -8,7 +8,7 @@ import { after, afterEach, before, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
-import { NO_REPOSITORY, testFolder } from "./test-folder.ts";
+import { outsideRepositories, testFolder } from "./test-folder.ts";
 
 const home = testFolder();
 process.env.PASEO_HOME = home;
@@ -166,7 +166,7 @@ function start(world: World) {
       return tools[0].execute({ work: "none", role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude" } });
     },
     /** The agent calls `remember_instruction`, in the chat of these messages. */
-    async remember(input: object, cwd = NO_REPOSITORY) {
+    async remember(input: object, cwd = outsideRepositories()) {
       const tool = (await this.open()).tools.find(({ name }: any) => name === "remember_instruction");
       const asked = tool.input.parse({ text: "답은 짧게", category: "dev", scope: "everywhere", ...input });
       return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
