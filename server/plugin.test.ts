@@ -2,15 +2,15 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, afterEach, before, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
+import { outsideRepositories, testFolder } from "./test-folder.ts";
 
-const home = mkdtempSync(path.join(tmpdir(), "model-router-test-"));
+const home = testFolder();
 process.env.PASEO_HOME = home;
 // The plugin reads its own texts from the folder it is installed from: here, this checkout.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -20,7 +20,6 @@ process.env.PASEO_BIN = path.join(home, "no-paseo-here");
 const { default: contribute } = await import("../index.server.ts");
 const { pendingSwitches } = await import("./pending-switch.ts");
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
-after(() => rmSync(home, { recursive: true, force: true }));
 
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto", thinkingOptionId: "high" },
@@ -167,7 +166,7 @@ function start(world: World) {
       return tools[0].execute({ work: "none", role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude" } });
     },
     /** The agent calls `remember_instruction`, in the chat of these messages. */
-    async remember(input: object, cwd = home) {
+    async remember(input: object, cwd = outsideRepositories()) {
       const tool = (await this.open()).tools.find(({ name }: any) => name === "remember_instruction");
       const asked = tool.input.parse({ text: "답은 짧게", category: "dev", scope: "everywhere", ...input });
       return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });

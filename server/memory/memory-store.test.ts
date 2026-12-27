@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rename } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type MemoryEntry, type MemoryState, SESSION_MAX, sessionSize } from "../../shared/memory.ts";
+import { outsideRepositories, testFolder } from "../test-folder.ts";
 import type { ChangeResult } from "./apply-change.ts";
 import { createMemoryStore, type MemoryStore } from "./memory-store.ts";
 import { projectKey } from "./project-key.ts";
 
-const root = mkdtempSync(path.join(tmpdir(), "model-router-memory-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+const root = testFolder();
 let files = 0;
 const newFile = () => path.join(root, `home-${++files}`, "memory.json");
 const saved = (file: string) => JSON.parse(readFileSync(file, "utf8")).entries as MemoryEntry[];
@@ -334,9 +333,7 @@ describe("the project of a folder", () => {
     assert.equal(await projectKey(path.join(main, "src", "deep")), key);
     assert.equal(await projectKey(worktree), key);
     if (process.platform === "win32") assert.equal(await projectKey(main.toUpperCase()), key);
-    const outside = path.join(root, "nowhere");
-    mkdirSync(outside);
-    assert.equal(await projectKey(outside), null);
+    assert.equal(await projectKey(outsideRepositories()), null);
   });
   it("a .git file nobody can follow is an error, not \"no project\"", async () => {
     const broken = path.join(root, "broken");

@@ -2,24 +2,28 @@
 // (the main folder's own checkout may be behind) and reads the files it leaves in Logs/model-eval/months/.
 
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { type MonthRecord, MonthRecordSchema } from "../../shared/staff/award.ts";
+import { pluginDir } from "../paseo/plugin-dir.ts";
 
 export const GAME_REPO = "Z:\\Work\\Project\\Project_Pictureless";
 const MONTHS_DIR = path.join(GAME_REPO, "Logs", "model-eval", "months");
 
-export type Exec = (command: string, args: string[], options: { cwd?: string; timeout: number }) => Promise<unknown>;
+export type Exec = (command: string, args: string[], options: { cwd?: string; timeout: number; env: NodeJS.ProcessEnv }) => Promise<unknown>;
 
-export async function countMonths(exec: Exec, repo: string = GAME_REPO): Promise<void> {
-  const dir = await mkdtemp(path.join(tmpdir(), "model-router-eval-"));
+/** Unpacks the tool under `base`, by default in the plugin's own folder: the system's temporary one is on C. */
+export async function countMonths(exec: Exec, repo: string = GAME_REPO, base: string = path.join(pluginDir(), ".tmp")): Promise<void> {
+  await mkdir(base, { recursive: true });
+  const dir = await mkdtemp(path.join(base, "eval-"));
+  // What a child puts in "temp" goes with the folder: the tool itself writes a file there while a month is open.
+  const env = { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir };
   try {
     const archive = path.join(dir, "tool.tar");
     await mkdir(path.join(dir, "tool"));
-    await exec("git", ["-C", repo, "archive", "--format=tar", "-o", archive, "main:Tools/model-eval"], { timeout: 60_000 });
+    await exec("git", ["-C", repo, "archive", "--format=tar", "-o", archive, "main:Tools/model-eval"], { timeout: 60_000, env });
     // Relative path: GNU tar reads "C:\..." as a remote host.
-    await exec("tar", ["-xf", "../tool.tar"], { cwd: path.join(dir, "tool"), timeout: 60_000 });
-    await exec("node", [path.join(dir, "tool", "model-eval.mjs"), "months", "--repo", repo], { timeout: 10 * 60_000 });
+    await exec("tar", ["-xf", "../tool.tar"], { cwd: path.join(dir, "tool"), timeout: 60_000, env });
+    await exec("node", [path.join(dir, "tool", "model-eval.mjs"), "months", "--repo", repo], { timeout: 10 * 60_000, env });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
