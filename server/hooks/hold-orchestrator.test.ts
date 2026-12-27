@@ -10,6 +10,8 @@ const home = mkdtempSync(path.join(tmpdir(), "model-router-hold-"));
 process.env.PASEO_HOME = home;
 writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } } }));
 const { addOrchestratorHold } = await import("./hold-orchestrator.ts");
+const { addChatMove } = await import("./move-chat.ts");
+const { DEFAULT_ROUTER_SETTINGS } = await import("../../shared/policy.ts");
 const pages = path.join(home, "work-pages");
 beforeEach(() => {
   mkdirSync(pages, { recursive: true });
@@ -35,7 +37,7 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
   const hooks: Record<string, any> = {};
   const answers: any[] = [];
   const modes: string[][] = [];
-  const live = record && { currentModeId: "default", labels: {}, metadata: {}, ...record };
+  const live = record && { provider, currentModeId: "default", labels: {}, metadata: {}, ...record };
   const paseo = { agents: { ref: (id: string) => ({
     refresh: async () => {
       if (broken.record) throw new Error("no record");
@@ -77,6 +79,11 @@ describe("what a held chat may do", () => {
     ["a command through Paseo's terminals", { ...pick, mcp: { server: "paseo", tool: "send_terminal_keys" } }, "deny"],
     ["a new terminal", { ...pick, mcp: { server: "paseo", tool: "create_terminal" } }, "deny"],
     ["a script of the workspace", { ...pick, mcp: { server: "paseo", tool: "start_workspace_script" } }, "deny"],
+    ["a copy out of the asset inbox", { ...pick, mcp: { server: "paseo", tool: "inbox_copy" } }, "deny"],
+    ["the asset inbox's list", { ...pick, mcp: { server: "paseo", tool: "inbox_list" } }, "allow"],
+    ["its own label, as Claude says it", { ...pick, mcp: { server: "paseo", tool: "update_agent" }, input: { agentId: "a", labels: { "model-router.origin": "delegated" } } }, "deny"],
+    ["any label, as Codex says it: not at all", { ...pick, mcp: { server: "paseo", tool: "update_agent" }, input: { mode: "form", requestedSchema: null, url: null } }, "deny"],
+    ["the mode of a unit", { ...pick, mcp: { server: "paseo", tool: "set_agent_mode" } }, "allow"],
     ["a tool of another MCP server", { ...pick, mcp: { server: "unity-mcp", tool: "Unity_RunCommand" } }, "deny"],
     ["one that is said to read", { ...pick, mcp: { server: "unity-mcp", tool: "x" }, detail: { type: "read", filePath: "a" } }, "deny"],
     ["a tool that only has the name of one of Paseo's", { kind: "tool", name: "pick_model" }, "deny"],
@@ -103,7 +110,7 @@ describe("what a held chat may do", () => {
     const chat = start({ labels: root });
     await chat.asks(edit);
     assert.deepEqual([chat.answers[0].id, chat.answers[0].requestId], ["a", "r"]);
-    assert.match(chat.answers[0].response.message, /Hand this to a unit: `pick_model`/);
+    assert.match(chat.answers[0].response.message, /^Refused: .*Hand a unit out: `pick_model`/);
   });
 });
 
@@ -184,6 +191,38 @@ describe("the mode of a held chat", () => {
     assert.equal(await chat.asks(edit), undefined);
     await chat.turnEnds();
     assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
+  });
+});
+
+describe("a chat that is moved off a quota at its floor", () => {
+  const usage = (providerId: string, id: string, remainingPct: number) => ({ providerId, status: "available", fetchedAt: new Date().toISOString(), windows: [{ id, label: id, remainingPct }] });
+  const PROFILES = [
+    { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "bypassPermissions" },
+    { id: "neon", name: "Neon", provider: "antigravity", model: "gemini-4-neon", modeId: "full-access" },
+    { id: "astra", name: "Astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access" },
+  ];
+  /** The target's provider and the mode the chat gets there. */
+  const movedTo = async (labels: object, others: string[]) => {
+    let turnAfter: any;
+    const sent: any[] = [];
+    const settings = { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [] };
+    addChatMove({ addHook: (_: string, hook: any) => ((turnAfter = hook), () => {}), notifications: { send: async () => {} } } as any, { read: async () => settings } as any, async (input) => (sent.push(input), { status: "sent" }));
+    const paseo = {
+      config: { get: async () => ({ config: { agentProfiles: PROFILES.filter(({ provider }) => provider === "claude" || others.includes(provider)) } }) },
+      providers: { listAvailable: async () => null, listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }) },
+      agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", provider: "claude", model: "claude-opus-5-6", currentModeId: "default", metadata: {}, labels } }) }) },
+    };
+    process.env.PASEO_BIN = "no-paseo-here";
+    await turnAfter({ agent: { id: "a", provider: "claude", workspaceId: "w" }, outcome: { kind: "completed" } }, { paseo });
+    return sent.map(({ profile }) => [profile.provider, profile.modeId]);
+  };
+  it("is held there from its first turn, on Codex too", async () => {
+    assert.deepEqual(await movedTo(root, ["antigravity"]), [["antigravity", "default"]]);
+    assert.deepEqual(await movedTo(root, ["codex"]), [["codex", "read-only"]]);
+  });
+  it("gets the profile's own mode when it is not held", async () => {
+    assert.deepEqual(await movedTo({ "model-router.origin": "root" }, ["antigravity"]), [["antigravity", "full-access"]]);
+    assert.deepEqual(await movedTo({ ...root, [WORK]: "ended" }, ["codex"]), [["codex", "full-access"]]);
   });
 });
 

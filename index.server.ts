@@ -87,8 +87,9 @@ export default function contribute(server: PluginServerContext) {
       return { ...request, metadata: { ...(request.metadata ?? {}), [CREATED_MODEL_KEY]: request.config.model } };
     }),
     server.addHook("agent.create.before", async ({ request }) => withDisallowedTools(request)),
-    addChatMove(server, policy),
+    // Before the move of a chat, which can wait long for the usage: hooks of one event run one after the other.
     addOrchestratorHold(server),
+    addChatMove(server, policy),
     startBackgroundJobs(),
     policyStore.subscribe(() => pickerSync.changed()),
     stopConfigWatch,

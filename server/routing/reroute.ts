@@ -5,6 +5,7 @@ import { quotaPoolKey } from "../../shared/quota-pools.ts";
 import type { RoutePick, RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { matchQuotaWindows } from "../usage/remaining.ts";
+import { canAsk, modeToHold } from "../work/hold.ts";
 import { resolveEffectiveRules } from "./profile-rows.ts";
 import { evaluateQuotaThreshold, type QuotaThresholdViolation } from "./quota-floors.ts";
 import { selectModels } from "./select-models.ts";
@@ -21,6 +22,8 @@ export interface PlanRerouteInput {
   /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
   requireModel?: boolean;
   readOnly?: boolean;
+  /** The session asks before it writes and has to go on asking: a target gets the mode that does, and one without is passed over. */
+  asks?: boolean;
   /** Nobody is known to answer what the session asks. */
   unattended?: boolean;
   /** "orche" when the session being moved is the user's own chat. Default: what the model being left is there for. */
@@ -71,6 +74,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     if (input.requireModel && !p.model) return false;
     // Never silently escalate a read-only (`plan`) session into a writable mode on automatic reroute.
     if (decision.readOnly && p.modeId !== "plan") return false;
+    if (input.asks && !canAsk(p.provider)) return false;
     if (input.requireOtherPool) {
       return quotaPoolKey(p.provider, p.model) !== currentPool;
     }
@@ -79,5 +83,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     return !sameTarget;
   });
 
-  return target ? { kind: "move", target, violation } : { kind: "no-target", violation };
+  if (!target) return { kind: "no-target", violation };
+  const modeId = (input.asks && modeToHold(target.provider, target.modeId)) || target.modeId;
+  return { kind: "move", target: { ...target, modeId }, violation };
 }

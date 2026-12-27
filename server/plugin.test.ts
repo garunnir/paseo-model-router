@@ -512,6 +512,15 @@ describe("the page of a work", () => {
     assert.equal((await tool({ action: "write", text: "개요", revision: revisionIn(written) })).isError, undefined);
     assert.deepEqual(world.agent, { metadata: { "model-router.work": "stairs" } });
   });
+  it("at a turn end an orchestrator is held first and moved to another model after that", async () => {
+    page("stairs", "계단");
+    const chat = { status: "idle", provider: "claude", currentModeId: "bypassPermissions", metadata: { "model-router.work": "stairs" } };
+    const plugin = start({ left: { claude: 1 }, agent: chat });
+    await plugin.turnEnds();
+    // There is no daemon here to do either, so each says that it failed.
+    const failed = plugin.errors().map((line) => /not held until|mid-session move failed/.exec(line)?.[0]).filter(Boolean);
+    assert.deepEqual(failed, ["not held until", "mid-session move failed"]);
+  });
   it("a new orchestrator is created in the mode it is held in, where Paseo creates one in it; nobody else is", async () => {
     page("stairs", "계단");
     const plugin = start({});
@@ -1098,6 +1107,17 @@ describe("agent creation", () => {
       "model-router.rerouteReason": "weekly quota <= 3%",
       "model-router.createdModel": "gemini-4-neon",
     });
+  });
+  it("automatic fallback keeps a chat that asks before it writes one that asks, on Codex too, as an orchestrator is created", async () => {
+    const createdFor = async (left: object, modeId?: string) => {
+      const { config } = await start({ policy: { createGuardMode: "auto-fallback" }, left }).create({ model: "claude-opus-5-6", modeId });
+      void stop?.();
+      return [config.provider, config.modeId];
+    };
+    assert.deepEqual(await createdFor({ claude: 1 }, "default"), ["antigravity", "default"]);
+    assert.deepEqual(await createdFor({ claude: 1, gemini: 1 }, "default"), ["codex", "read-only"]);
+    assert.deepEqual(await createdFor({ claude: 1, gemini: 1 }, "bypassPermissions"), ["codex", "full-access"]);
+    assert.deepEqual(await createdFor({ claude: 1, gemini: 1 }), ["codex", "full-access"]);
   });
   it("automatic fallback stays in the category the user picked for the chat", async () => {
     const lists = ruleLists({ art: [{ profileId: "astra", enabled: true, roles: ["primary"] }] });

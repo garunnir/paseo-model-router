@@ -4,7 +4,7 @@
 
 import type { PluginHookAgent, PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
-import { orchestratedWork } from "../../shared/session-category.ts";
+import { orchestratedWork, type SessionFacts } from "../../shared/session-category.ts";
 import { withDaemon } from "../paseo/daemon-client.ts";
 import { pluginDir } from "../paseo/plugin-dir.ts";
 import { holdAnswer, isAsking, modeToHold } from "../work/hold.ts";
@@ -16,12 +16,17 @@ type SetMode = (agentId: string, mode: string, provider: string) => Promise<unkn
 const setModeInDaemon: SetMode = (agentId, mode, provider) =>
   withDaemon("model-router-hold", (daemon) => daemon.setAgentMode(agentId, mode, { expectedProvider: provider }));
 
-/** The record of a chat that orchestrates an open work, null for any other. */
-async function orchestrator(agent: PluginHookAgent, paseo: PaseoApi) {
+/** Whether the session orchestrates a work whose page is there. Throws when that cannot be told. */
+export async function isHeld(session: SessionFacts): Promise<boolean> {
+  const work = orchestratedWork(session);
+  return work !== null && workIsOpen(pluginDir(), work);
+}
+
+/** The record of a held chat, null for any other. */
+async function heldChat(agent: PluginHookAgent, paseo: PaseoApi) {
   const live = (await paseo.agents.ref(agent.id).refresh())?.agent;
   if (!live || live.archivedAt) return null;
-  const work = orchestratedWork({ background: agent.background, labels: live.labels, metadata: live.metadata });
-  return work && (await workIsOpen(pluginDir(), work)) ? live : null;
+  return (await isHeld({ background: agent.background, labels: live.labels, metadata: live.metadata })) ? live : null;
 }
 
 export function addOrchestratorHold(server: PluginServerContext, setMode: SetMode = setModeInDaemon): () => void {
@@ -30,21 +35,22 @@ export function addOrchestratorHold(server: PluginServerContext, setMode: SetMod
       try {
         const response = holdAnswer(request);
         if (!response) return;
-        const live = await orchestrator(agent, paseo);
+        const live = await heldChat(agent, paseo);
         // In another mode the user has raised it by hand, which frees the chat until the turn ends.
-        if (!live || !isAsking(agent.provider, live.currentModeId)) return;
+        if (!live || !isAsking(live.provider, live.currentModeId)) return;
         await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response });
       } catch (err) {
         console.error("[model-router] request of an orchestrator left to the user:", err);
       }
     }),
-    // The one place that lowers the mode: after the turn that wrote the page, a mode raised by hand or by another agent, and
-    // a move to another provider. During a turn some providers refuse the change; one that fails is made after the next turn.
+    // The one place that lowers the mode: after the turn that wrote the page, and after one in a mode that was raised by hand
+    // or by another agent. During a turn some providers refuse the change; one that fails is made after the next turn.
+    // Paseo does not wait for this before it starts a turn that was queued.
     server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
       try {
-        const live = await orchestrator(agent, paseo);
-        const mode = live && modeToHold(agent.provider, live.currentModeId);
-        if (mode) await setMode(agent.id, mode, agent.provider);
+        const live = await heldChat(agent, paseo);
+        const mode = live && modeToHold(live.provider, live.currentModeId);
+        if (mode) await setMode(agent.id, mode, live.provider);
       } catch (err) {
         console.error("[model-router] orchestrator not held until its next turn ends:", err);
       }
