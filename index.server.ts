@@ -18,6 +18,7 @@ import { startBackgroundJobs } from "./server/background-jobs.ts";
 import { addCreateGuard } from "./server/hooks/create-guard.ts";
 import { withDisallowedTools } from "./server/hooks/disallowed-tools.ts";
 import { addChatMove } from "./server/hooks/move-chat.ts";
+import { addOrchestratorHold } from "./server/hooks/hold-orchestrator.ts";
 import { addSessionOpening } from "./server/hooks/open-session.ts";
 import { setCategory } from "./server/hooks/set-category.ts";
 import { createMemoryStore } from "./server/memory/memory-store.ts";
@@ -87,6 +88,7 @@ export default function contribute(server: PluginServerContext) {
     }),
     server.addHook("agent.create.before", async ({ request }) => withDisallowedTools(request)),
     addChatMove(server, policy),
+    addOrchestratorHold(server),
     startBackgroundJobs(),
     policyStore.subscribe(() => pickerSync.changed()),
     stopConfigWatch,

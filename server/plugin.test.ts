@@ -36,7 +36,7 @@ interface World {
   policy?: Partial<RouterSettings> | "unreadable";
   staff?: Record<string, { nickname: string }>;
   left?: { claude?: number; gemini?: number; codex?: number };
-  /** The chat's record; "unreadable" = the daemon does not give it. */
+  /** The chat's record; "unreadable" = the daemon neither gives nor changes it. */
   agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
   messages?: [string | undefined, string][] | "unreadable";
@@ -118,6 +118,9 @@ function start(world: World) {
     }, refresh: async () => {
       if (world.agent === "unreadable") throw new Error("no record");
       return { agent: { status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } };
+    }, setMetadata: async (patch: object) => {
+      if (world.agent === "unreadable") throw new Error("no record");
+      world.agent = { ...world.agent, metadata: { ...(world.agent?.metadata as object), ...patch } };
     } }) },
   };
   stop = contribute({
@@ -458,7 +461,7 @@ describe("the page of a work", () => {
   /** Of one session: its tool, as it was given when the session opened with these labels. */
   const toolOf = async (plugin: ReturnType<typeof start>, id: string, labels: object = {}) => {
     const tool = (await plugin.open({ agentId: id, labels })).tools.find(({ name }: any) => name === "work_page");
-    return (input: object): Promise<{ text: string; isError?: boolean }> => tool.execute(tool.input.parse({ work: "stairs", ...input }), { agent: { id } });
+    return (input: object): Promise<{ text: string; isError?: boolean }> => tool.execute(tool.input.parse({ work: "stairs", ...input }), { paseo: plugin.paseo, agent: { id } });
   };
 
   it("a pick names its work, and every role gets it back as a label", async () => {
@@ -484,6 +487,43 @@ describe("the page of a work", () => {
         assert.equal(structuredContent.labels["model-router.work"], work, JSON.stringify(input));
       }
     }
+  });
+  it("whoever writes the page is its orchestrator from then on, at every open; ending the work changes no record", async () => {
+    const world: World = {};
+    const plugin = start(world);
+    const tool = await toolOf(plugin, "a");
+    await tool({ action: "read" });
+    assert.equal(world.agent, undefined);
+    const written = await tool({ action: "write", text: "계단의 개요" });
+    assert.match(written.text, /^Written, revision \w{12}\. .*From your next turn on: An edit or a command is refused in this chat/);
+    const { metadata } = (await plugin.paseo.agents.ref("a").refresh()).agent as unknown as { metadata: object };
+    assert.deepEqual(metadata, { "model-router.work": "stairs" });
+    assert.match(last(await plugin.open({ metadata, reason: "resume" })), /You are its orchestrator[^]*refused in this chat[^]*계단의 개요$/);
+    assert.match((await tool({ action: "end", revision: revisionIn(written) })).text, /goes on asking .* until the user raises its mode/);
+    assert.deepEqual(world.agent, { metadata });
+  });
+  it("a page that is written while the chat cannot be noted says so, and is noted by writing it again", async () => {
+    const world: World = { agent: "unreadable" };
+    const tool = await toolOf(start(world), "a");
+    const written = await tool({ action: "write", text: "개요" });
+    assert.equal(written.isError, true);
+    assert.match(written.text, /^Written, revision \w{12}\. But this chat could not be noted .*no record/);
+    world.agent = {};
+    assert.equal((await tool({ action: "write", text: "개요", revision: revisionIn(written) })).isError, undefined);
+    assert.deepEqual(world.agent, { metadata: { "model-router.work": "stairs" } });
+  });
+  it("a new orchestrator is created in the mode it is held in, where Paseo creates one in it; nobody else is", async () => {
+    page("stairs", "계단");
+    const plugin = start({});
+    const modes = async (input: object) => {
+      const { structuredContent, text } = await plugin.pick({ category: "orche", count: 3, ...input });
+      for (const { modeId } of structuredContent.picks) assert.ok(text.includes(`mode=${modeId}`));
+      return Object.fromEntries(structuredContent.picks.map((p: any) => [p.provider, p.modeId]));
+    };
+    const own = { claude: "auto", antigravity: "full-access", codex: "full-access" };
+    assert.deepEqual(await modes({ work: "stairs" }), { ...own, claude: "default", antigravity: "default" });
+    assert.deepEqual(await modes({ work: "none" }), own);
+    assert.deepEqual(await modes({ work: "stairs", category: "dev" }), own);
   });
   it("nobody is picked for a work whose page is missing, empty or too long, and the answer says what to do", async () => {
     page("empty", " \n");

@@ -21,8 +21,11 @@ export const READ_ONLY_LABEL = "model-router.readOnly";
 
 const READER_LABEL = "model-router.reader";
 
-/** Label: the work the session belongs to, as the name of its page (`server/work/work-pages.ts`), or `NO_WORK`. */
-export const WORK_LABEL = "model-router.work";
+/**
+ * The work the session belongs to, as the name of its page (`server/work/work-pages.ts`), or `NO_WORK`. As metadata: the
+ * work whose page the chat wrote last. As a label: what the agent that created the session said.
+ */
+export const WORK_KEY = "model-router.work";
 /** Said for a one-off, so that leaving a work out is never an oversight. */
 export const NO_WORK = "none";
 
@@ -90,10 +93,13 @@ export function sessionOf(audience: Audience, category: Category): SessionFacts 
 }
 
 /** The name of the work the session belongs to, null when it belongs to none or nobody said. */
-export function sessionWork({ labels }: SessionFacts): string | null {
-  const work = labels?.[WORK_LABEL];
-  return work && work !== NO_WORK ? work : null;
+export function sessionWork({ labels, metadata }: SessionFacts): string | null {
+  const work = metadata?.[WORK_KEY] ?? labels?.[WORK_KEY];
+  return typeof work === "string" && work && work !== NO_WORK ? work : null;
 }
+
+/** The work the session is the orchestrator of: a chat of the user's is that of its work, any other session has a unit of it. */
+export const orchestratedWork = (session: SessionFacts): string | null => (sessionAudience(session) === "root" ? sessionWork(session) : null);
 
 const asCategory = (value: unknown): Category | null => CategorySchema.safeParse(value).data ?? null;
 
@@ -133,6 +139,6 @@ export function delegationLabels(category: Category, role: string, readOnly: boo
     [ORIGIN_LABEL]: origin,
     ...(readOnly && origin === "delegated" ? { [READ_ONLY_LABEL]: "true" } : {}),
     ...(role === "reader" ? { [READER_LABEL]: "true" } : {}),
-    [WORK_LABEL]: work,
+    [WORK_KEY]: work,
   };
 }
