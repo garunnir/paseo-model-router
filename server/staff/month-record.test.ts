@@ -57,6 +57,8 @@ test("a broken month file does not hide the others", async () => {
 
 test("the count unpacks into a folder of its own where it is told to, and leaves nothing there, also when it fails", async () => {
   const base = path.join(testFolder(), "not there yet");
+  // A copy of the environment, unlike `process.env`, has the key only as it is spelled: `PATH` or `Path`.
+  const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
   for (const fails of [false, true]) {
     const used: string[] = [];
     const count = countMonths(async (command, args, { cwd, env }) => {
@@ -65,7 +67,7 @@ test("the count unpacks into a folder of its own where it is told to, and leaves
       if (command === "node") used.push(path.dirname(path.dirname(args[0])));
       assert.ok(existsSync(used[0]));
       assert.deepEqual([env.TEMP, env.TMP, env.TMPDIR], [used[0], used[0], used[0]], command);
-      assert.equal(env.PATH, process.env.PATH);
+      assert.equal(env[pathKey], process.env.PATH);
       if (fails) throw new Error("no git");
     }, "Z:\\repo", base);
     await (fails ? assert.rejects(count, /no git/) : count);

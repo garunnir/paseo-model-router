@@ -15,12 +15,13 @@ export function testFolder(): string {
   return dir;
 }
 
-/** A folder that is there and in no repository: the one this checkout is in. Nothing is to be written there. */
+/** The nearest folder above this checkout that is in no repository. Nothing is to be written there. */
 export function outsideRepositories(): string {
-  const outside = path.resolve(BASE, "../..");
-  assert.ok(existsSync(outside), outside);
-  for (let folder = outside; ; folder = path.dirname(folder)) {
-    assert.ok(!existsSync(path.join(folder, ".git")), `${folder} is a repository`);
-    if (path.dirname(folder) === folder) return outside;
+  const isRepository = (folder: string) => existsSync(path.join(folder, ".git"));
+  let outside = path.resolve(BASE, "../..");
+  for (let folder = outside; folder !== path.dirname(folder); folder = path.dirname(folder)) {
+    if (isRepository(folder)) outside = path.dirname(folder);
   }
+  assert.ok(!isRepository(path.parse(outside).root), "every folder above this checkout is in a repository");
+  return outside;
 }
