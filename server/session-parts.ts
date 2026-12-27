@@ -9,7 +9,6 @@ import type { MemoryStore } from "./memory/memory-store.ts";
 import { modelRules } from "./model-rules.ts";
 import { categoryPart, promptParts } from "./session-prompts.ts";
 import { staffPrompt } from "./staff/staff-prompt.ts";
-import type { WorkPage } from "./work/work-pages.ts";
 import { workPrompt } from "./work/work-prompt.ts";
 
 export interface SessionPart {
@@ -30,8 +29,6 @@ export interface PartSources {
   policy(): Promise<RouterSettings | null>;
   roster(): Promise<Roster | null>;
   memory: MemoryStore;
-  /** The page of a work, null when there is none. */
-  page(work: string): Promise<WorkPage | null>;
   /** The plugin's folder. */
   dir: string;
 }
@@ -68,7 +65,7 @@ export async function sessionParts(session: SessionFacts & { cwd: string }, mode
   const work = sessionWork(session);
   const audience = sessionAudience(session);
   if (!work || audience === "none") return given;
-  const text = await workPrompt(work, audience, sessionCategory(session), from.page);
+  const text = await workPrompt(work, audience, from.dir);
   // Last, as it changes the most: what stands before it stays as it was.
   return text ? { ...given, parts: [...given.parts, { id: "work-page", title: "작업 개요", source: `work-pages/${work}.md`, text }] } : given;
 }

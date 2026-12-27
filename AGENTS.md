@@ -14,7 +14,7 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else
 - `server/hooks/`: what is done to sessions: opening, creation, the move after a turn, the tools `pick_model`, `work_page`, `remember_instruction` and `forget_instruction`
 - `shared/memory.ts`, `server/memory/`, `client/memory/`: the standing memory. `memory-store.ts` is the only writer of its file and `apply-change.ts` says what each change does; an unreadable file throws and is never taken for an empty one; `latest-typed.ts` alone says whether the latest turn came from a message typed by the user, and an unknown message ID is no proof
-- `server/work/`: the pages of works handed out to several sessions. `work-pages.ts` is the only writer of `work-pages/<slug>.md` and holds the limit; `work-prompt.ts` = the page as a session is told it
+- `server/work/`: the pages of works handed out to several sessions. `work-pages.ts` is the only writer of `work-pages/<slug>.md` and holds the limit; a change needs the revision the page has now, passed by the caller: keep no record of what a session was given, the plugin cannot know it; `work-prompt.ts` = the page as a session is told it
 - `server/paseo/`: everything that talks to Paseo or reads its files
 - `server/picker/`, `server/staff/`: models shown in Paseo's pickers; naming an employee, monthly counts
 - `client/settings/`, `client/staff/`: the settings and roster screens and the staff button; `client/web/`: Paseo's own page by its test IDs, nothing else touches the DOM
