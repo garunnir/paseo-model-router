@@ -37,27 +37,57 @@ const REFUSED =
   "Refused: this chat is the orchestrator of a work. It does no unit itself and changes no agent's record. Hand a unit out: `pick_model`, then `create_agent`.";
 
 /**
- * The tools of Paseo and its plugins that a held chat does not get. A new tool belongs here when it runs commands, writes a
- * deliverable, in files or remote, or can change an agent's labels, which say who is held. The refused ones are named, not the permitted: a
- * tool missing here lets one unit through, while one missing there would stop the orchestrator at each update of Paseo.
+ * The tools of Paseo and its plugins that a held chat is refused, and those that are approved before anyone asks
+ * (`hooks/silent-tools.ts`). One not named here asks, and a held chat gets it: missing among the refused, it lets one unit
+ * through; if the permitted had to be named, a missing one would stop the orchestrator at each update of Paseo.
+ * Refused: what runs commands, writes a deliverable, in files or remote, or can change an agent's labels, which say who is held.
+ * Silent: what an orchestrator calls all the time. Every session not created read-only gets these unasked, so nothing that
+ * outlives the session, such as a schedule.
  */
-const REFUSED_TOOLS = new Set([
-  "create_terminal",
-  "send_terminal_keys",
-  "start_workspace_script",
-  "inbox_copy",
-  "notion_write",
-  "notion_upload_files",
+const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
+  create_terminal: "refused",
+  send_terminal_keys: "refused",
+  start_workspace_script: "refused",
+  inbox_copy: "refused",
+  notion_write: "refused",
+  notion_upload_files: "refused",
   // As a whole: a Codex request does not say what the tool is called with.
-  "update_agent",
-]);
+  update_agent: "refused",
+
+  pick_model: "silent",
+  work_page: "silent",
+  create_agent: "silent",
+  send_agent_prompt: "silent",
+  respond_to_permission: "silent",
+  set_agent_mode: "silent",
+  archive_agent: "silent",
+  cancel_agent: "silent",
+  subscribe_agent: "silent",
+  unsubscribe_agent: "silent",
+  get_agent_status: "silent",
+  get_agent_activity: "silent",
+  session_queue_status: "silent",
+  inspect_workspace: "silent",
+  inspect_provider: "silent",
+  inspect_schedule: "silent",
+  list_agents: "silent",
+  list_pending_permissions: "silent",
+  list_agent_subscriptions: "silent",
+  list_workspaces: "silent",
+  list_models: "silent",
+  list_profiles: "silent",
+  list_providers: "silent",
+  list_schedules: "silent",
+};
+export const SILENT_TOOLS: readonly string[] = Object.keys(PASEO_TOOLS).filter((tool) => PASEO_TOOLS[tool] === "silent");
+
 /** Of Paseo's `ToolCallDetail`, those that only read. */
 const READS = new Set(["read", "search", "fetch"]);
 /** One file as a branch has it, with nothing around it: the checkout can be behind. Antigravity asks for this too. */
 const GIT_SHOW = /^git show [\w./~][\w./~-]*:[\p{L}\p{N}_./-]+$/u;
 
 function passes({ mcp, detail }: AgentPermissionRequest): boolean {
-  if (mcp) return mcp.server === "paseo" && !REFUSED_TOOLS.has(mcp.tool);
+  if (mcp) return mcp.server === "paseo" && PASEO_TOOLS[mcp.tool] !== "refused";
   if (!detail) return false;
   return detail.type === "shell" ? GIT_SHOW.test(detail.command) : READS.has(detail.type);
 }
