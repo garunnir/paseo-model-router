@@ -7,6 +7,7 @@ import { modelsWithRules } from "./model-rules.ts";
 import { pluginDir } from "./paseo/plugin-dir.ts";
 import { loadRoster, loadSettings } from "./paseo/policy-file.ts";
 import { type PartSources, sessionParts } from "./session-parts.ts";
+import { createWorkPages } from "./work/work-pages.ts";
 
 const AUDIENCES: readonly Audience[] = ["root", "delegated", "reviewer", "reader", "helper", "queue", "none"];
 
@@ -29,7 +30,7 @@ export async function injectionAnswer(paseoHome: string, cwd: string) {
   if (!settings) console.error(`[model-router] ${source} cannot be read: sessions are given what the default settings say.`);
   const roster = loadRoster(paseoHome);
   if (!roster) console.error("[model-router] the roster cannot be read: sessions are told no nicknames.");
-  const from: PartSources = { policy: async () => settings, roster: async () => roster, memory: createMemoryStore(memoryFile(paseoHome)), dir };
+  const from: PartSources = { policy: async () => settings, roster: async () => roster, memory: createMemoryStore(memoryFile(paseoHome)), page: createWorkPages(() => dir).read, dir };
   const models = await modelsWithRules(dir).catch((err) => {
     console.error("[model-router] model rules skipped:", err);
     return [];

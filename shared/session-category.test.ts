@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CATEGORIES } from "./policy.ts";
+import { CATEGORIES, type Category } from "./policy.ts";
 import { atRest, AUDIENCE_LABEL, type Audience, delegationLabels, type SessionFacts, sessionAudience, sessionCategory, sessionOf } from "./session-category.ts";
 
 const parent = { "paseo.parent-agent-id": "p" };
@@ -62,8 +62,8 @@ it("the composer lets the category be changed only at rest: a heartbeat is rest,
 });
 
 it("a pick's labels make the session what the pick was for", () => {
-  const made = (of: Parameters<typeof delegationLabels>) => {
-    const session = { labels: { ...parent, ...delegationLabels(...of) } };
+  const made = (of: [Category, string, boolean]) => {
+    const session = { labels: { ...parent, ...delegationLabels(...of, "none") } };
     return [sessionAudience(session), sessionCategory(session)];
   };
   assert.deepEqual(made(["orche", "primary", false]), ["root", "orche"]);

@@ -21,6 +21,11 @@ export const READ_ONLY_LABEL = "model-router.readOnly";
 
 const READER_LABEL = "model-router.reader";
 
+/** Label: the work the session belongs to, as the name of its page (`server/work/work-pages.ts`), or `NO_WORK`. */
+export const WORK_LABEL = "model-router.work";
+/** Said for a one-off, so that leaving a work out is never an oversight. */
+export const NO_WORK = "none";
+
 /** Queue workers carry this label (session-queue runner). */
 export const QUEUE_WORKER_LABEL = "sq.run";
 /** Paseo puts it on every agent another agent created, unless that one was created `detached`. */
@@ -84,6 +89,12 @@ export function sessionOf(audience: Audience, category: Category): SessionFacts 
   };
 }
 
+/** The name of the work the session belongs to, null when it belongs to none or nobody said. */
+export function sessionWork({ labels }: SessionFacts): string | null {
+  const work = labels?.[WORK_LABEL];
+  return work && work !== NO_WORK ? work : null;
+}
+
 const asCategory = (value: unknown): Category | null => CategorySchema.safeParse(value).data ?? null;
 
 /** The category the user picked for the session, null when they picked none. */
@@ -115,12 +126,13 @@ export const isWorking = ({ status }: Pick<AgentActivity, "status">): boolean =>
 export const atRest = (agent: AgentActivity): boolean => !isWorking(agent) && !hasBackgroundWork(agent);
 
 /** The labels an agent created for this pick is to carry. `orche` primary is a new tab for the user; all else reports back. */
-export function delegationLabels(category: Category, role: string, readOnly: boolean): Record<string, string> {
+export function delegationLabels(category: Category, role: string, readOnly: boolean, work: string): Record<string, string> {
   const origin: Origin = category === "orche" && role === "primary" ? "root" : "delegated";
   return {
     [CATEGORY_KEY]: category,
     [ORIGIN_LABEL]: origin,
     ...(readOnly && origin === "delegated" ? { [READ_ONLY_LABEL]: "true" } : {}),
     ...(role === "reader" ? { [READER_LABEL]: "true" } : {}),
+    [WORK_LABEL]: work,
   };
 }

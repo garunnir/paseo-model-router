@@ -9,9 +9,11 @@ import { pluginDir } from "../paseo/plugin-dir.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { pendingSwitches } from "../pending-switch.ts";
 import { sessionParts, type SessionTool } from "../session-parts.ts";
+import { createWorkPages } from "../work/work-pages.ts";
 import { createForgetTool } from "./forget-tool.ts";
 import { createPickModelTool } from "./pick-model-tool.ts";
 import { createRememberTool } from "./remember-tool.ts";
+import { createWorkPageTool } from "./work-page-tool.ts";
 
 type OpenRequest = PluginHooks["agent.open.before"]["request"];
 
@@ -21,10 +23,12 @@ export function addSessionOpening(
   roster: SettingsCache<Roster>,
   memory: MemoryStore,
 ): () => void {
+  const pages = createWorkPages(pluginDir);
   const tools: Record<SessionTool, OpenRequest["tools"][number]> = {
-    pick_model: createPickModelTool(policy, roster),
+    pick_model: createPickModelTool(policy, roster, pages),
     remember_instruction: createRememberTool(memory),
     forget_instruction: createForgetTool(memory),
+    work_page: createWorkPageTool(pages),
   };
   return server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     if (request.purpose === "history") return;
@@ -37,7 +41,18 @@ export function addSessionOpening(
       console.error("[model-router] model rules skipped:", err);
     }
     // After the wait above: the policy is read in there.
-    const given = await sessionParts(request, model ? [model] : [], { policy: policy.read, roster: roster.read, memory, dir: pluginDir() });
+    const given = await sessionParts(request, model ? [model] : [], {
+      policy: policy.read,
+      roster: roster.read,
+      memory,
+      page: async (work) => {
+        const page = await pages.read(work);
+        // One with a problem is not given to the session.
+        if (page && !page.problem) pages.shown(request.agentId, work, page.text);
+        return page;
+      },
+      dir: pluginDir(),
+    });
     if (given.parts.length === 0) return;
     return {
       ...request,

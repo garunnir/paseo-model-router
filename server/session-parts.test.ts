@@ -31,7 +31,7 @@ describe("who is given which prompt files", () => {
     assert.deepEqual(table("queue"), ["dev.md", "dev.md", "dev.md", "dev.md"]);
   });
   it("a queue worker is told the engineering principles and nothing else", async () => {
-    const from = { policy: async () => null, roster: async () => null, memory: createMemoryStore(path.join(ROOT, "no-such-file")), dir: ROOT };
+    const from = { policy: async () => null, roster: async () => null, memory: createMemoryStore(path.join(ROOT, "no-such-file")), page: async () => null, dir: ROOT };
     const { parts, tools } = await sessionParts({ ...sessionOf("queue", "dev"), cwd: ROOT }, [], from);
     assert.deepEqual([parts.length, tools], [1, []]);
     assert.match(parts[0].text, /^- Engineering principles/);

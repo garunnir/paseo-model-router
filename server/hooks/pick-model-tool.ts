@@ -3,7 +3,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
-import { delegationLabels } from "../../shared/session-category.ts";
+import { delegationLabels, NO_WORK } from "../../shared/session-category.ts";
 import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
@@ -13,6 +13,7 @@ import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
+import { isWorkSlug, SLUG_RULE, type WorkPages } from "../work/work-pages.ts";
 
 /** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
 function parseAuthor(reviewOf: string) {
@@ -23,13 +24,29 @@ function parseAuthor(reviewOf: string) {
   return modelFamily(provider, model) ? { provider, model } : null;
 }
 
-export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>) {
+/** Why nobody is picked for this work: each session of a work starts with its page, so the page comes first. */
+async function workRefusal(pages: WorkPages, work: string): Promise<string | null> {
+  if (work === NO_WORK) return null;
+  const refused = (why: string, then: string) => `Nobody was picked: ${why}. ${then}`;
+  if (!isWorkSlug(work)) return refused(`"${work}" names no work`, `Correct the call: ${SLUG_RULE}.`);
+  const toDo = "Write the page with the tool `work_page`, then call again. If you do not have that tool, tell the agent that handed you your work.";
+  try {
+    const page = await pages.read(work);
+    if (!page) return refused(`there is no page for the work "${work}"`, toDo);
+    return page.problem ? refused(`the page of the work "${work}" ${page.problem}`, toDo) : null;
+  } catch (err) {
+    return refused(`the page of the work "${work}" cannot be read (${err instanceof Error ? err.message : String(err)})`, "Tell the user.");
+  }
+}
+
+export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>, pages: WorkPages) {
   return defineAgentTool({
     name: "pick_model",
     title: "Pick model",
     description:
       "Select the best available Paseo agent profile (provider, model, modeId, thinkingOptionId) according to Model Router priority, blocked-provider rules, and live quota windows (including Antigravity 3p vs gemini split). Always call this before spawning subagents, advisors, arena candidates, handovers, or schedules.",
     input: z.object({
+      work: z.string().describe(`The work this is part of, by the name of its page (tool \`work_page\`), or "${NO_WORK}" for a one-off that is part of no larger work.`),
       category: CategorySchema.default("dev").describe(
         "What the work is. dev = code, tools, technical documents, and writing up a plan or design document once it is decided; art = images, 3D models, visual judgement; writing = text that is itself the result (dialogue, story, descriptions), not technical or design documents; orche = the chat the user talks in, and deciding what to make (game or feature planning): primary = a new user-chat tab (always orche, since the user only talks directly to orche; a separate tab that runs decided dev, art or writing work picks that work's category and keeps its returned labels unchanged with origin `delegated`, just like a subagent), light = the report of a finished run, advisor = ideas for a plan or the holes in it. Only profiles the user switched on in that category answer (orche goes on with dev ones; a named `staff` may come from another).",
       ),
@@ -78,6 +95,8 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       // Fail closed: the defaults know neither the OFF switches nor which profile is for the user's chat only.
       const unreadable = { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
       if (!(await policy.read())) return unreadable;
+      const noPage = await workRefusal(pages, input.work);
+      if (noPage) return { text: noPage, isError: true };
       const author = input.reviewOf === undefined ? undefined : parseAuthor(input.reviewOf);
       if (author === null || (author && input.role !== "advisor")) {
         return {
@@ -135,7 +154,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
-      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly) : undefined;
+      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly, input.work) : undefined;
       const labelsLine = labels ? `\nlabels for create_agent: ${JSON.stringify(labels)}` : "";
 
       return {
