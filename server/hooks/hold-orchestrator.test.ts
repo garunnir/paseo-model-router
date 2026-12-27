@@ -1,14 +1,18 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { testFolder } from "../test-folder.ts";
 
 const home = testFolder();
 process.env.PASEO_HOME = home;
-writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } } }));
+/** Paseo's config file; the user's profiles are read from it. */
+const saveProfiles = (agentProfiles: object[]) =>
+  writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } }, daemon: { agentProfiles } }));
+saveProfiles([]);
 const { addOrchestratorHold } = await import("./hold-orchestrator.ts");
 const { addChatMove } = await import("./move-chat.ts");
 const { createWorkPageTool } = await import("./work-page-tool.ts");
@@ -17,6 +21,7 @@ const pages = path.join(home, "work-pages");
 beforeEach(() => {
   mkdirSync(pages, { recursive: true });
   writeFileSync(path.join(pages, "stairs.md"), "계단");
+  saveProfiles(PROFILES);
 });
 afterEach(() => {
   mock.restoreAll();
@@ -30,7 +35,7 @@ const edit = { kind: "tool", name: "Write", detail: { type: "write", filePath: "
 const pick = { kind: "tool", name: "pick_model", mcp: { server: "paseo", tool: "pick_model" } };
 const shell = (command: string) => ({ kind: "tool", name: "Bash", detail: { type: "shell", command } });
 /** What is asked of Paseo while it does not work. */
-interface Broken { record?: boolean; answer?: boolean; mode?: boolean; config?: boolean }
+interface Broken { record?: boolean; answer?: boolean; mode?: boolean }
 
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "bypassPermissions" },
@@ -38,6 +43,7 @@ const PROFILES = [
   { id: "astra", name: "Astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access" },
 ];
 
+let turns = 0;
 function start(record: Record<string, unknown> | null, { provider = "claude", background = false, broken = {} as Broken, id = "a" } = {}) {
   const logged = mock.method(console, "error", () => {}).mock;
   const hooks: Record<string, any> = {};
@@ -45,14 +51,19 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
   const modes: string[][] = [];
   const live = record && { provider, currentModeId: "default", labels: {}, metadata: {}, ...record };
   const agent = { id, provider, background };
-  const world = { profiles: PROFILES as object[], whileConnecting: () => {} };
-  const paseo = { config: { get: async () => {
-    if (broken.config) throw new Error("no config");
-    return { config: { agentProfiles: world.profiles } };
-  } }, agents: { ref: (id: string) => ({
+  /**
+   * What happens meanwhile: before the change is planned, while the daemon is being reached, while it is asked for the
+   * record and has not looked yet, and once its answer is on the way.
+   */
+  const world: Partial<Record<"planning" | "connecting" | "asking" | "answered", () => unknown>> = {};
+  let connected = false;
+  const paseo = { agents: { ref: (id: string) => ({
     refresh: async () => {
       if (broken.record) throw new Error("no record");
-      return live && { agent: { ...live } };
+      await (connected ? world.asking : world.planning)?.();
+      const agent = live && structuredClone(live);
+      if (connected) await world.answered?.();
+      return agent && { agent };
     },
     setMetadata: async (patch: object) => void (live && Object.assign(live.metadata, patch)),
     respondToPermission: async (answer: any) => {
@@ -60,20 +71,41 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
       answers.push({ id, ...answer });
     },
   }) } };
-  const load = () => addOrchestratorHold({ addHook: (name: string, hook: any) => ((hooks[name] = hook), () => {}) } as any, async (id, decide) => {
-    if (broken.mode) throw new Error("Finish or stop the current turn");
-    world.whileConnecting();
-    const change = await decide();
-    if (!change) return;
-    modes.push([id, change.mode, change.provider]);
-    if (live) live.currentModeId = change.mode;
-  });
+  const connect = async (_client: string, use: (daemon: any) => Promise<unknown>) => {
+    await world.connecting?.();
+    connected = true;
+    try {
+      return await use({ setAgentMode: async (id: string, mode: string, { expectedProvider }: { expectedProvider: string }) => {
+        if (broken.mode) throw new Error("Finish or stop the current turn");
+        modes.push([id, mode, expectedProvider]);
+        if (live) live.currentModeId = mode;
+      } });
+    } finally {
+      connected = false;
+    }
+  };
+  const load = () => addOrchestratorHold({ addHook: (name: string, hook: any) => ((hooks[name] = hook), () => {}) } as any, connect as any);
   let stop = load();
-  const page = async (input: object) => createWorkPageTool().execute({ work: "stairs", ...input }, { agent, paseo } as any) as Promise<{ text: string; isError?: boolean }>;
+  let turn: string | null = null;
+  const happens = async (name: string, event: object = {}) => hooks[name]?.({ agent, ...event }, { paseo });
+  const begins = async () => {
+    turn = `turn ${++turns}`;
+    await happens("agent.turn.before", { turnId: turn });
+    return turn;
+  };
+  /** The tool is called in the turn that runs, or in a new one. */
+  const page = async (input: object) => {
+    if (!turn) await begins();
+    return callTool(input);
+  };
+  const callTool = async (input: object) => createWorkPageTool().execute({ work: "stairs", ...input }, { agent, paseo } as any) as Promise<{ text: string; isError?: boolean }>;
   return {
     broken,
     world,
     page,
+    callTool,
+    begins,
+    closes: () => happens("agent.close.after"),
     /** The chat ends a work, with the revision its page has. */
     ends: async (work = "stairs") => page({ work, action: "end", revision: /^Revision (\w+)/.exec((await page({ work, action: "read" })).text)?.[1] }),
     /** As when the plugin is loaded anew. */
@@ -91,7 +123,11 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
       await hooks["agent.permission.before"]({ agent, request: { id: "r", provider, ...request } }, { paseo });
       return answers.slice(before)[0]?.response.behavior;
     },
-    turnEnds: () => hooks["agent.turn.after"]({ agent, turnId: null, outcome: { kind: "completed" } }, { paseo }) as Promise<void>,
+    /** The turn that runs, or the one named. */
+    turnEnds: async (turnId = turn) => {
+      if (turnId === turn) turn = null;
+      await happens("agent.turn.after", { turnId, outcome: { kind: "completed" } });
+    },
   };
 }
 
@@ -212,6 +248,29 @@ describe("the mode of a held chat", () => {
     await chat.turnEnds();
     assert.equal(chat.modes.length, 1);
   });
+  for (const time of ["planning", "connecting", "asking", "answered"] as const) {
+    it(`a chat whose page is deleted before its mode is lowered is not lowered (${time})`, async () => {
+      const chat = start({ labels: root, currentModeId: "bypassPermissions" });
+      chat.world[time] = () => rmSync(path.join(pages, "stairs.md"));
+      await chat.turnEnds();
+      assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
+    });
+  }
+  it("a mode the user picks before it is lowered counts, if it asks", async () => {
+    const chat = start({ labels: root, currentModeId: "bypassPermissions" });
+    chat.world.connecting = () => void (chat.live!.currentModeId = "plan");
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
+  });
+  it("the daemon is reached only for a chat whose mode is to change", async () => {
+    let reached = 0;
+    for (const record of [{ labels: root }, { labels: unit, currentModeId: "auto" }, { labels: { ...root, [WORK]: "ended" } }]) {
+      const chat = start(record);
+      chat.world.connecting = () => void reached++;
+      await chat.turnEnds();
+    }
+    assert.equal(reached, 0);
+  });
   it("when the page goes without `end` the chat is let go as it is: nothing is answered, no mode is changed", async () => {
     const chat = start({ labels: root });
     assert.equal(await chat.asks(edit), "deny");
@@ -226,13 +285,12 @@ describe("the mode of a chat that ended its work", () => {
   const model = "claude-opus-5-6";
   const file = path.join(pages, "stairs.md");
   const RAISED = [["a", "bypassPermissions", "claude"]];
-  const will = (mode: string) => `The work "stairs" is over and its page is deleted. When this turn ends, this chat gets the mode of its profile, ${mode}.`;
-  const stays = (why: string) => `The work "stairs" is over and its page is deleted. The mode of this chat stays as it is, until the user changes it in the composer: ${why}.`;
+  const ANSWER = 'The work "stairs" is over and its page is deleted. If this chat was held for it, the plugin tries to give it the mode of its profile when this turn ends; should it still ask after that, the user raises the mode in the composer.';
 
   for (const [provider, itsModel, asking, mode] of [["claude", model, "default", "bypassPermissions"], ["antigravity", "gemini-4-neon", "default", "full-access"], ["codex", "gpt-6.3-astra", "read-only", "full-access"]] as const) {
     it(`${provider}: it is its profile's, ${mode}, from the end of that turn, once`, async () => {
       const chat = start({ labels: root, model: itsModel, currentModeId: asking }, { provider });
-      assert.deepEqual(await chat.ends(), { text: will(mode) });
+      assert.deepEqual(await chat.ends(), { text: ANSWER });
       assert.deepEqual([chat.modes, await chat.asks(edit)], [[], undefined]);
       await chat.turnEnds();
       assert.deepEqual(chat.modes, [["a", mode, provider]]);
@@ -247,7 +305,7 @@ describe("the mode of a chat that ended its work", () => {
     rmSync(file);
     await chat.page({ action: "write", text: "계단" });
     await chat.turnEnds();
-    assert.equal((await chat.ends()).text, will("bypassPermissions"));
+    await chat.ends();
     await chat.turnEnds();
     assert.deepEqual(chat.modes, RAISED);
   });
@@ -280,54 +338,116 @@ describe("the mode of a chat that ended its work", () => {
       rmSync(path.join(pages, "ramp.md"), { force: true });
     }
   });
-  const meanwhile: [string, (chat: ReturnType<typeof start>) => void][] = [
-    ["the page was written again", () => writeFileSync(file, "다시")],
-    ["the user picked another mode", (chat) => void (chat.live!.currentModeId = "plan")],
-    ["the chat went to a provider that is not held", (chat) => void Object.assign(chat.live!, { provider: "opencode", currentModeId: null })],
-    ["the chat was archived", (chat) => void Object.assign(chat.live!, { archivedAt: "2026-12-28" })],
-    ["the profile was deleted", (chat) => void (chat.world.profiles = [])],
+  // `answered` = after the daemon has looked at the record: what changes on the record then cannot be seen, what is read here can.
+  const meanwhile: [string, readonly ("planning" | "connecting" | "asking" | "answered")[], (chat: ReturnType<typeof start>) => void][] = [
+    ["the page is written again", ["planning", "connecting", "asking", "answered"], () => writeFileSync(file, "다시")],
+    ["the profile is deleted", ["planning", "connecting", "asking", "answered"], () => saveProfiles([])],
+    ["the user picks another mode", ["planning", "connecting", "asking"], (chat) => void (chat.live!.currentModeId = "plan")],
+    ["the user picks a model without a profile", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { model: "claude-fable-5-2" })],
+    ["the chat goes to a provider that is not held", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { provider: "opencode", currentModeId: null })],
+    ["the chat takes up another work", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { metadata: { [WORK]: "ramp" } })],
+    ["the chat is archived", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { archivedAt: "2026-12-28" })],
   ];
-  for (const [what, happens] of meanwhile) {
-    it(`nothing is changed when ${what} before the turn ended, or while the daemon was being reached`, async () => {
-      for (const late of [false, true]) {
-        writeFileSync(file, "계단");
+  for (const [what, times, happens] of meanwhile) {
+    for (const time of times) {
+      it(`it is not changed when ${what} (${time})`, async () => {
         const chat = start({ labels: root, model });
-        assert.equal((await chat.ends()).text, will("bypassPermissions"));
-        if (late) chat.world.whileConnecting = () => happens(chat);
-        else happens(chat);
+        await chat.ends();
+        chat.world[time] = () => happens(chat);
         await chat.turnEnds();
         assert.deepEqual(chat.modes, []);
-        mock.restoreAll();
-      }
-    });
+      });
+    }
   }
-  it("the profile's mode is the one it has when the turn ends", async () => {
+  it("a profile that gets another mode, or a chat that gets another model, at the last moment gives the mode of then", async () => {
+    saveProfiles([...PROFILES, { id: "fable", name: "Fable", provider: "claude", model: "claude-fable-5-2", modeId: "auto" }]);
+    const other = start({ labels: root, model });
+    await other.ends();
+    other.world.asking = () => Object.assign(other.live!, { model: "claude-fable-5-2" });
+    await other.turnEnds();
+    assert.deepEqual(other.modes, [["a", "auto", "claude"]]);
+    writeFileSync(file, "계단");
     const chat = start({ labels: root, model });
     await chat.ends();
-    chat.world.profiles = [{ ...PROFILES[0], modeId: "acceptEdits" }];
+    chat.world.answered = () => saveProfiles([{ ...PROFILES[0], modeId: "acceptEdits" }]);
     await chat.turnEnds();
     assert.deepEqual(chat.modes, [["a", "acceptEdits", "claude"]]);
   });
-  const kept: [string, Record<string, unknown>, object[], string][] = [
-    ["a chat in another mode", { currentModeId: "plan" }, PROFILES, "it is not the one the hold sets"],
-    ["no profile for the model", { model: "claude-fable-5-2" }, PROFILES, "the user has no profile for its provider and model"],
-    ["no profile for the provider", {}, [{ ...PROFILES[0], provider: "codex" }], "the user has no profile for its provider and model"],
-    ["profiles with two modes", {}, [...PROFILES, { ...PROFILES[0], modeId: "auto" }], "the user's profiles for its provider and model do not name one mode"],
-    ["a profile that names a mode and one that names none", {}, [...PROFILES, { ...PROFILES[0], modeId: undefined }], "the user's profiles for its provider and model do not name one mode"],
-    ["a profile that asks", {}, [{ ...PROFILES[0], modeId: "default" }], "it is the one of its profile"],
+  it("an `end` that finishes after its turn has ended raises nothing, in that turn's end or a later one", async () => {
+    const chat = start({ labels: root, model });
+    const revision = /^Revision (\w+)/.exec((await chat.page({ action: "read" })).text)?.[1];
+    const ending = chat.callTool({ action: "end", revision });
+    // The record is not answered before the page is deleted and `end` is done, so all but the turn speaks for raising.
+    chat.world.planning = async () => {
+      while (existsSync(file)) await setTimeout(1);
+      await setTimeout(20);
+    };
+    await chat.turnEnds();
+    assert.deepEqual([(await ending).text, chat.modes], [ANSWER, []]);
+    await chat.begins();
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
+  });
+  it("the end of an earlier turn that comes late neither uses nor drops the note of the one that runs", async () => {
+    const chat = start({ labels: root, model });
+    const earlier = await chat.begins();
+    await chat.begins();
+    await chat.ends();
+    await chat.turnEnds(earlier);
+    assert.deepEqual(chat.modes, []);
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, RAISED);
+  });
+  it("a turn that never ended leaves nothing to the next one, nor does a chat that was closed", async () => {
+    for (const closed of [false, true]) {
+      writeFileSync(file, "계단");
+      const chat = start({ labels: root, model });
+      await chat.ends();
+      if (closed) await chat.closes();
+      else await chat.begins();
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, []);
+    }
+  });
+  it("of two works ended in one turn the one it is held for counts, whichever is ended last", async () => {
+    for (const order of [["stairs", "ramp"], ["ramp", "stairs"], null]) {
+      writeFileSync(file, "계단");
+      writeFileSync(path.join(pages, "ramp.md"), "경사로");
+      const chat = start({ labels: root, model });
+      await chat.begins();
+      if (order) for (const work of order) await chat.ends(work);
+      else await Promise.all([chat.ends("stairs"), chat.ends("ramp")]);
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, RAISED);
+    }
+  });
+  it("the profile's mode is the one it has when the turn ends", async () => {
+    const chat = start({ labels: root, model });
+    await chat.ends();
+    saveProfiles([{ ...PROFILES[0], modeId: "acceptEdits" }]);
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, [["a", "acceptEdits", "claude"]]);
+  });
+  const kept: [string, Record<string, unknown>, object[]][] = [
+    ["a chat in another mode", { currentModeId: "plan" }, PROFILES],
+    ["no profile for the model", { model: "claude-fable-5-2" }, PROFILES],
+    ["no profile for the provider", {}, [{ ...PROFILES[0], provider: "codex" }]],
+    ["profiles with two modes", {}, [...PROFILES, { ...PROFILES[0], modeId: "auto" }]],
+    ["a profile that names a mode and one that names none", {}, [...PROFILES, { ...PROFILES[0], modeId: undefined }]],
+    ["a profile that asks", {}, [{ ...PROFILES[0], modeId: "default" }]],
   ];
-  for (const [name, record, profiles, why] of kept) {
-    it(`${name}: it stays, and the answer says why`, async () => {
+  for (const [name, record, profiles] of kept) {
+    it(`${name}: it stays`, async () => {
       const chat = start({ labels: root, model, ...record });
-      chat.world.profiles = profiles;
-      assert.deepEqual(await chat.ends(), { text: stays(why) });
+      saveProfiles(profiles);
+      assert.deepEqual(await chat.ends(), { text: ANSWER });
       await chat.turnEnds();
       assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
     });
   }
   it("two profiles that name the same mode are as good as one", async () => {
     const chat = start({ labels: root, model });
-    chat.world.profiles = [...PROFILES, { ...PROFILES[0], id: "again" }];
+    saveProfiles([...PROFILES, { ...PROFILES[0], id: "again" }]);
     await chat.ends();
     await chat.turnEnds();
     assert.deepEqual(chat.modes, RAISED);
@@ -337,7 +457,7 @@ describe("the mode of a chat that ended its work", () => {
       writeFileSync(file, "계단");
       writeFileSync(path.join(pages, "ramp.md"), "경사로");
       const chat = start({ labels, model });
-      assert.equal((await chat.ends()).text, stays("it was not held for this work"));
+      assert.equal((await chat.ends()).text, ANSWER);
       rmSync(path.join(pages, "ramp.md"));
       await chat.turnEnds();
       assert.deepEqual(chat.modes, []);
@@ -361,13 +481,19 @@ describe("the mode of a chat that ended its work", () => {
     await chat.turnEnds();
     assert.deepEqual(chat.modes, []);
   });
-  it("what cannot be read once the page is deleted leaves the mode, and the answer does not say the work goes on", async () => {
-    for (const broken of [{ record: true }, { config: true }]) {
+  it("when the record or the profiles cannot be read nothing is changed, then or later", async () => {
+    for (const unreadable of ["record", "profiles"]) {
       writeFileSync(file, "계단");
-      const chat = start({ labels: root, model }, { broken });
-      assert.deepEqual(await chat.ends(), { text: stays("what it should be could not be read") });
-      assert.equal(chat.logged(), 1);
-      Object.assign(chat.broken, { record: false, config: false });
+      saveProfiles(PROFILES);
+      const chat = start({ labels: root, model });
+      await chat.ends();
+      if (unreadable === "record") chat.broken.record = true;
+      else chat.world.answered = () => writeFileSync(path.join(home, "config.json"), "{");
+      await chat.turnEnds();
+      assert.deepEqual([chat.modes, chat.logged()], [[], 1], unreadable);
+      chat.broken.record = false;
+      delete chat.world.answered;
+      saveProfiles(PROFILES);
       await chat.turnEnds();
       assert.deepEqual(chat.modes, []);
       mock.restoreAll();

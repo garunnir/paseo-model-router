@@ -498,9 +498,8 @@ describe("the page of a work", () => {
     const { metadata } = (await plugin.paseo.agents.ref("a").refresh()).agent as unknown as { metadata: object };
     assert.deepEqual(metadata, { "model-router.work": "stairs" });
     assert.match(last(await plugin.open({ metadata, reason: "resume" })), /You are its orchestrator[^]*refused in this chat[^]*계단의 개요$/);
-    world.agent = { provider: "claude", metadata };
-    assert.match((await tool({ action: "end", revision: revisionIn(written) })).text, /its page is deleted\. The mode of this chat stays as it is, until the user changes it in the composer: it is not the one the hold sets\.$/);
-    assert.deepEqual(world.agent, { provider: "claude", metadata });
+    assert.match((await tool({ action: "end", revision: revisionIn(written) })).text, /its page is deleted\. If this chat was held for it, the plugin tries to give it the mode of its profile when this turn ends; .* the user raises the mode in the composer\.$/);
+    assert.deepEqual(world.agent, { metadata });
   });
   it("a page that is written while the chat cannot be noted says so, and is noted by writing it again", async () => {
     const world: World = { agent: "unreadable" };
@@ -518,8 +517,8 @@ describe("the page of a work", () => {
     const plugin = start({ left: { claude: 1 }, agent: chat });
     await plugin.turnEnds();
     // There is no daemon here to do either, so each says that it failed.
-    const failed = plugin.errors().map((line) => /not held until|mid-session move failed/.exec(line)?.[0]).filter(Boolean);
-    assert.deepEqual(failed, ["not held until", "mid-session move failed"]);
+    const failed = plugin.errors().map((line) => /mode of an orchestrator not set|mid-session move failed/.exec(line)?.[0]).filter(Boolean);
+    assert.deepEqual(failed, ["mode of an orchestrator not set", "mid-session move failed"]);
   });
   it("a new orchestrator is created in the mode it is held in, where Paseo creates one in it; nobody else is", async () => {
     page("stairs", "계단");
