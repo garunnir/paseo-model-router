@@ -7,7 +7,7 @@ import { WORK_KEY } from "../../shared/session-category.ts";
 import { pluginDir } from "../paseo/plugin-dir.ts";
 import { endWorkPage, PAGE_MAX_BYTES, readWorkPage, writeWorkPage } from "../work/work-pages.ts";
 import { REFUSED_HERE } from "../work/work-prompt.ts";
-import { noteOfEnd } from "./hold-orchestrator.ts";
+import { endWork, forgetEnd } from "./hold-orchestrator.ts";
 
 export function createWorkPageTool() {
   return defineAgentTool({
@@ -30,6 +30,7 @@ export function createWorkPageTool() {
         }
         if (action === "write") {
           const written = `Written, revision ${await writeWorkPage(dir, work, text ?? "", revision)}.`;
+          forgetEnd(agent.id);
           try {
             // Whoever writes the page is the orchestrator: from here on the chat opens with the page, and is held.
             await paseo.agents.ref(agent.id).setMetadata({ [WORK_KEY]: work });
@@ -38,9 +39,7 @@ export function createWorkPageTool() {
           }
           return { text: `${written} Pass \`work: "${work}"\` to \`pick_model\` for each unit you hand out; it does not see the page, so its prompt carries what it needs. From your next turn on: ${REFUSED_HERE}` };
         }
-        const noteEnd = noteOfEnd(agent.id, work);
-        await endWorkPage(dir, work, revision);
-        noteEnd();
+        await endWork(agent, work, paseo, () => endWorkPage(dir, work, revision));
         return { text: `The work "${work}" is over and its page is deleted. If this chat was held for it, the plugin tries to give it the mode of its profile when this turn ends; should it still ask after that, the user raises the mode in the composer.` };
       } catch (err) {
         return { text: `Not done: ${err instanceof Error ? err.message : String(err)}.`, isError: true };

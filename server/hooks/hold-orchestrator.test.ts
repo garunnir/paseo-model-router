@@ -1,7 +1,8 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -86,16 +87,17 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
   };
   const load = () => addOrchestratorHold({ addHook: (name: string, hook: any) => ((hooks[name] = hook), () => {}) } as any, connect as any);
   let stop = load();
-  let turn: string | null = null;
+  /** Paseo's ID of the turn that runs, null when it gives none; undefined = no turn runs. */
+  let turn: string | null | undefined;
   const happens = async (name: string, event: object = {}) => hooks[name]?.({ agent, ...event }, { paseo });
-  const begins = async () => {
-    turn = `turn ${++turns}`;
+  const begins = async (id: string | null = `turn ${++turns}`) => {
+    turn = id;
     await happens("agent.turn.before", { turnId: turn });
     return turn;
   };
   /** The tool is called in the turn that runs, or in a new one. */
   const page = async (input: object) => {
-    if (!turn) await begins();
+    if (turn === undefined) await begins();
     return callTool(input);
   };
   const callTool = async (input: object) => createWorkPageTool().execute({ work: "stairs", ...input }, { agent, paseo } as any) as Promise<{ text: string; isError?: boolean }>;
@@ -125,8 +127,8 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
     },
     /** The turn that runs, or the one named. */
     turnEnds: async (turnId = turn) => {
-      if (turnId === turn) turn = null;
-      await happens("agent.turn.after", { turnId, outcome: { kind: "completed" } });
+      if (turnId === turn) turn = undefined;
+      await happens("agent.turn.after", { turnId: turnId ?? null, outcome: { kind: "completed" } });
     },
   };
 }
@@ -262,6 +264,25 @@ describe("the mode of a held chat", () => {
     await chat.turnEnds();
     assert.deepEqual(chat.modes, []);
   });
+  it("it is lowered also while Paseo's config, and with it the profiles, cannot be read", async () => {
+    const chat = start({ labels: root, currentModeId: "bypassPermissions" });
+    writeFileSync(path.join(home, "config.json"), "{");
+    // The page is then looked for where the plugin usually is. That is the live folder, so the test's own answers for it.
+    const { statSync } = fs;
+    const asked = new Set<string>();
+    mock.method(fs, "statSync", (page: string, options: object) => {
+      asked.add(page);
+      return statSync(path.join(pages, path.basename(page)), options);
+    });
+    syncBuiltinESMExports();
+    try {
+      await chat.turnEnds();
+    } finally {
+      mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual([chat.modes, [...asked]], [[["a", "default", "claude"]], ["Z:\\Work\\Project\\paseo-model-router\\work-pages\\stairs.md"]]);
+  });
   it("the daemon is reached only for a chat whose mode is to change", async () => {
     let reached = 0;
     for (const record of [{ labels: root }, { labels: unit, currentModeId: "auto" }, { labels: { ...root, [WORK]: "ended" } }]) {
@@ -377,7 +398,7 @@ describe("the mode of a chat that ended its work", () => {
     const chat = start({ labels: root, model });
     const revision = /^Revision (\w+)/.exec((await chat.page({ action: "read" })).text)?.[1];
     const ending = chat.callTool({ action: "end", revision });
-    // The record is not answered before the page is deleted and `end` is done, so all but the turn speaks for raising.
+    // The record is not answered before the page is deleted and the end noted, so all but the turn speaks for raising.
     chat.world.planning = async () => {
       while (existsSync(file)) await setTimeout(1);
       await setTimeout(20);
@@ -390,7 +411,7 @@ describe("the mode of a chat that ended its work", () => {
   });
   it("the end of an earlier turn that comes late neither uses nor drops the note of the one that runs", async () => {
     const chat = start({ labels: root, model });
-    const earlier = await chat.begins();
+    const earlier = (await chat.begins()) ?? undefined;
     await chat.begins();
     await chat.ends();
     await chat.turnEnds(earlier);
@@ -461,6 +482,60 @@ describe("the mode of a chat that ended its work", () => {
       rmSync(path.join(pages, "ramp.md"));
       await chat.turnEnds();
       assert.deepEqual(chat.modes, []);
+    }
+  });
+  it("nor does a work it ended before it was held for it, or before it wrote the page again, count once another chat deletes that page", async () => {
+    for (const work of ["ramp", "stairs"]) {
+      writeFileSync(file, "계단");
+      writeFileSync(path.join(pages, "ramp.md"), "경사로");
+      const chat = start({ labels: root, model });
+      await chat.ends(work);
+      await chat.page({ work, action: "write", text: "다시" });
+      rmSync(path.join(pages, `${work}.md`));
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, [], work);
+    }
+  });
+  it("a chat that ends its work in a raised mode and is put into the asking one by hand before the turn ends stays there", async () => {
+    const chat = start({ labels: root, model, currentModeId: "bypassPermissions" });
+    await chat.ends();
+    chat.live!.currentModeId = "default";
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
+  });
+  it("so does one whose mode is changed by hand while the page is being deleted, whichever way", async () => {
+    for (const [before, after] of [["bypassPermissions", "default"], ["default", "bypassPermissions"]]) {
+      writeFileSync(file, "계단");
+      const chat = start({ labels: root, model, currentModeId: before });
+      chat.world.planning = () => void (existsSync(file) || (chat.live!.currentModeId = after));
+      await chat.ends();
+      delete chat.world.planning;
+      chat.live!.currentModeId = "default";
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, [], before);
+    }
+  });
+  it("a work can be ended while the record cannot be read; the chat then keeps its mode", async () => {
+    for (const onlyAfter of [false, true]) {
+      writeFileSync(file, "계단");
+      const chat = start({ labels: root, model }, { broken: { record: !onlyAfter } });
+      if (onlyAfter) chat.world.planning = () => { if (!existsSync(file)) throw new Error("no record"); };
+      assert.deepEqual([await chat.ends(), existsSync(file), chat.logged()], [{ text: ANSWER }, false, 1]);
+      chat.broken.record = false;
+      delete chat.world.planning;
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, []);
+      mock.restoreAll();
+    }
+  });
+  it("a turn without an ID uses no note: not one made in it, nor one of a turn that has an ID", async () => {
+    for (const id of [null, "with an ID"]) {
+      writeFileSync(file, "계단");
+      const chat = start({ labels: root, model });
+      await chat.begins(id);
+      await chat.ends();
+      await chat.turnEnds(null);
+      assert.deepEqual(chat.modes, [], String(id));
     }
   });
   it("another chat held for the work keeps its mode", async () => {
