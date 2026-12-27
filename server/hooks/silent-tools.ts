@@ -1,0 +1,21 @@
+// Approves the tools an orchestrator works with before they are asked for: the hold allows them anyway (`work/hold.ts`), but
+// Paseo rings the PC and the phone before it can answer. Paseo saves the policy with the session and takes one only at its
+// creation, where nothing tells who will orchestrate a work, so every session gets it that is not created read-only.
+
+import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
+import { readOnlyModeForProvider } from "../routing/provider-traits.ts";
+import { SILENT_TOOLS } from "../work/hold.ts";
+
+interface CreateRequestShape {
+  config: { provider: string; modeId?: string; toolPolicy?: ToolPolicy };
+}
+
+/** The request with those tools approved; undefined for a read-only session, and for one that comes with a policy of its own. */
+export function withSilentTools<T extends CreateRequestShape>(request: T): T | undefined {
+  const { provider, modeId, toolPolicy } = request.config;
+  if (toolPolicy) return undefined;
+  // With these tools it could have another agent write for it.
+  if (modeId && modeId === readOnlyModeForProvider(provider, null, false)) return undefined;
+  const preapproved = SILENT_TOOLS.map((tool) => ({ kind: "mcp" as const, server: "paseo", tool }));
+  return { ...request, config: { ...request.config, toolPolicy: { preapproved } } };
+}

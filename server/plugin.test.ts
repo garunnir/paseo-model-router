@@ -1099,7 +1099,9 @@ describe("agent creation", () => {
     const request = await start({ policy: { createGuardMode: "auto-fallback" }, left: { claude: 1 } }).create({
       model: "claude-opus-5-6", modeId: "auto", thinkingOptionId: "high", providerOptions: { mine: 1 }, featureValues: { x: 1 }, title: "kept",
     });
-    assert.deepEqual(request.config, {
+    const { toolPolicy, ...config } = request.config;
+    assert.ok(toolPolicy, "the tools approved beforehand go to the session as it is created");
+    assert.deepEqual(config, {
       provider: "antigravity", model: "gemini-4-neon", modeId: "full-access", thinkingOptionId: undefined, providerOptions: { fast: true }, title: "kept",
     });
     assert.deepEqual(request.metadata, {
@@ -1139,6 +1141,17 @@ describe("agent creation", () => {
   it("the tool diet applies to the request the guard let through", async () => {
     const request = await start({}).create({ model: "claude-opus-5-6" }, { env: { MODEL_ROUTER_DISALLOWED_TOOLS: "Agent" } });
     assert.deepEqual(request.config.providerOptions.disallowedTools, ["Agent"]);
+  });
+  it("Paseo's tools are approved beforehand, but not for a session that only reads, also when the guard moves it", async () => {
+    const approved = async (left: object, config: object) => {
+      const { provider, toolPolicy } = (await start({ policy: { createGuardMode: "auto-fallback" }, left }).create(config)).config;
+      void stop?.();
+      return [provider, toolPolicy?.preapproved.some(({ tool }: { tool: string }) => tool === "create_agent") ?? false];
+    };
+    assert.deepEqual(await approved({}, { model: "claude-opus-5-6", modeId: "default" }), ["claude", true]);
+    assert.deepEqual(await approved({ claude: 1 }, { model: "claude-opus-5-6", modeId: "default" }), ["antigravity", true]);
+    assert.deepEqual(await approved({}, { model: "claude-opus-5-6", modeId: "plan" }), ["claude", false]);
+    assert.deepEqual(await approved({ gemini: 1 }, { provider: "antigravity", model: "gemini-4-neon", modeId: "plan" }), ["claude", false]);
   });
 });
 

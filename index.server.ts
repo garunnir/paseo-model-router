@@ -21,6 +21,7 @@ import { addChatMove } from "./server/hooks/move-chat.ts";
 import { addOrchestratorHold } from "./server/hooks/hold-orchestrator.ts";
 import { addSessionOpening } from "./server/hooks/open-session.ts";
 import { setCategory } from "./server/hooks/set-category.ts";
+import { withSilentTools } from "./server/hooks/silent-tools.ts";
 import { createMemoryStore } from "./server/memory/memory-store.ts";
 import { changeMemory, listMemory } from "./server/memory/memory-rpcs.ts";
 import { CREATED_MODEL_KEY } from "./server/model-rules.ts";
@@ -80,13 +81,14 @@ export default function contribute(server: PluginServerContext) {
 
   const stops = [
     addSessionOpening(server, policy, roster, memory),
-    // The order of these three counts: a reroute may have changed the model, the provider and its options.
+    // The order of these four counts: a reroute may have changed the model, the provider, its mode and its options.
     addCreateGuard(server, policy),
     server.addHook("agent.create.before", async ({ request }) => {
       if (request.config.internal === true || !request.config.model) return;
       return { ...request, metadata: { ...(request.metadata ?? {}), [CREATED_MODEL_KEY]: request.config.model } };
     }),
     server.addHook("agent.create.before", async ({ request }) => withDisallowedTools(request)),
+    server.addHook("agent.create.before", async ({ request }) => withSilentTools(request)),
     // Before the move of a chat, which can wait long for the usage: hooks of one event run one after the other.
     addOrchestratorHold(server),
     addChatMove(server, policy),
