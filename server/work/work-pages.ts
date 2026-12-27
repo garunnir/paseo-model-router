@@ -4,8 +4,10 @@
 // What a session was given is known to that session alone, so it is not recorded here.
 
 import { createHash } from "node:crypto";
-import { readFile, rm, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+import { buffer } from "node:stream/consumers";
 import { NO_WORK } from "../../shared/session-category.ts";
 import { replaceFile } from "../replace-file.ts";
 
@@ -17,7 +19,7 @@ const DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 
 export interface WorkPage {
   text: string;
-  /** Of the bytes in the file, as two broken files can read as the same text. */
+  /** Of the name and the bytes in the file: two works can have the same text, and two broken files can read as the same. */
   revision: string;
 }
 
@@ -29,16 +31,16 @@ function pageFile(pluginDir: string, work: string): string {
   return path.join(pluginDir, "work-pages", `${work}.md`);
 }
 
-const revisionOf = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+const revisionOf = (work: string, bytes: string | Buffer) => createHash("sha256").update(`${work}\0`).update(bytes).digest("hex").slice(0, 12);
 const missing = (work: string) => new Error(`there is no page for the work "${work}"`);
 
-/** null = there is none. Throws when it cannot be read or is too long; a too long one is not read at all. */
-async function load(file: string): Promise<WorkPage | null> {
+/** null = there is none. Throws when it cannot be read or is too long. */
+async function load(file: string, work: string): Promise<WorkPage | null> {
   try {
-    const { size } = await stat(file);
-    if (size > PAGE_MAX_BYTES) throw new Error(`the page has ${size} bytes, at most ${PAGE_MAX_BYTES} are allowed: it was changed by hand, so shorten the file itself, ${file}`);
-    const bytes = await readFile(file);
-    return { text: bytes.toString("utf8"), revision: revisionOf(bytes) };
+    // `end` is read too: one byte more than a page may have tells a longer one, however long it is or grows meanwhile.
+    const bytes = await buffer(createReadStream(file, { end: PAGE_MAX_BYTES }));
+    if (bytes.length > PAGE_MAX_BYTES) throw new Error(`the page has more than the ${PAGE_MAX_BYTES} bytes allowed: it was changed by hand, so shorten the file itself, ${file}`);
+    return { text: bytes.toString("utf8"), revision: revisionOf(work, bytes) };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
@@ -47,7 +49,7 @@ async function load(file: string): Promise<WorkPage | null> {
 
 /** Throws, with the reason, when there is no page to read. */
 export async function readWorkPage(pluginDir: string, work: string): Promise<WorkPage> {
-  const page = await load(pageFile(pluginDir, work));
+  const page = await load(pageFile(pluginDir, work), work);
   if (!page) throw missing(work);
   return page;
 }
@@ -68,7 +70,7 @@ function inTurn<T>(change: () => Promise<T>): Promise<T> {
 }
 
 async function checkRevision(file: string, work: string, revision: string | undefined) {
-  const page = await load(file);
+  const page = await load(file, work);
   if (!page) throw missing(work);
   if (page.revision !== revision) throw new Error(`that is not the revision of the page "${work}" as it now stands. Read it again before you change it`);
 }
@@ -81,9 +83,9 @@ export async function writeWorkPage(pluginDir: string, work: string, text: strin
   if (size > PAGE_MAX_BYTES) throw new Error(`the text has ${size} bytes of UTF-8, at most ${PAGE_MAX_BYTES} are allowed`);
   return inTurn(async () => {
     if (revision !== undefined) await checkRevision(file, work, revision);
-    else if (await load(file)) throw new Error(`there is already a page "${work}". To replace it, read it and pass its revision; for another work, take another name`);
+    else if (await load(file, work)) throw new Error(`there is already a page "${work}". To replace it, read it and pass its revision; for another work, take another name`);
     await replaceFile(file, text);
-    return revisionOf(text);
+    return revisionOf(work, text);
   });
 }
 

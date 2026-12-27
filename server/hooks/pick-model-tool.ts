@@ -44,8 +44,9 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
     description:
       "Select the best available Paseo agent profile (provider, model, modeId, thinkingOptionId) according to Model Router priority, blocked-provider rules, and live quota windows (including Antigravity 3p vs gemini split). Always call this before spawning subagents, advisors, arena candidates, handovers, or schedules.",
     input: z.object({
-      // Required, as said at the end of this schema: a session opened before this field was there still calls without it,
-      // and is to be told what to pass, where a failed parse would answer with zod's own report.
+      // Required, as said at the end of this schema. Claude and OpenCode sessions keep the schema they opened with, so one
+      // from before this field calls without it and gets here, to be told what to pass; a failed parse would answer with
+      // zod's own report. For the other providers Paseo checks each call against the present schema and answers itself.
       work: z.string().optional().describe(`The larger work this is part of, by the name of its \`work_page\`; "${NO_WORK}" for a one-off.`),
       category: CategorySchema.default("dev").describe(
         "What the work is. dev = code, tools, technical documents, and writing up a plan or design document once it is decided; art = images, 3D models, visual judgement; writing = text that is itself the result (dialogue, story, descriptions), not technical or design documents; orche = the chat the user talks in, and deciding what to make (game or feature planning): primary = a new user-chat tab (always orche, since the user only talks directly to orche; a separate tab that runs decided dev, art or writing work picks that work's category and keeps its returned labels unchanged with origin `delegated`, just like a subagent), light = the report of a finished run, advisor = ideas for a plan or the holes in it. Only profiles the user switched on in that category answer (orche goes on with dev ones; a named `staff` may come from another).",

@@ -464,11 +464,19 @@ describe("the page of a work", () => {
   it("a pick names its work, and every role gets it back as a label", async () => {
     const plugin = start({});
     const [pick] = (await plugin.open()).tools;
-    assert.deepEqual((z.toJSONSchema(pick.input, { io: "input" }) as { required?: string[] }).required, ["work"]);
-    // A session opened before the field was there calls without it.
-    const old = await pick.execute(pick.input.parse({ role: "primary" }), { paseo: plugin.paseo, agent: { id: "a", provider: "claude" } });
+    // As Paseo does: a call has to pass the schema made from the tool's JSON Schema, then the tool's own.
+    const present: Record<string, any> = z.toJSONSchema(pick.input, { io: "input" });
+    const { work: _, ...before } = present.properties;
+    const call = { role: "primary" };
+    assert.deepEqual(z.fromJSONSchema(present).safeParse(call).error?.issues.map(({ path }) => path), [["work"]]);
+    // A session that keeps the schema from before the field was there.
+    const kept = z.fromJSONSchema({ ...present, properties: before, required: undefined });
+    const callOld = (input: object) => pick.execute(pick.input.parse(kept.parse(input)), { paseo: plugin.paseo, agent: { id: "a", provider: "claude" } });
+    const old = await callOld(call);
     assert.equal(old.isError, true);
     assert.match(old.text, /^Nobody was picked: `work` is missing\. Call again with the name of the work .* or "none" for a one-off\.$/);
+    // Doing as it is told helps: the schema it keeps lets the field through.
+    assert.equal((await callOld({ ...call, work: "none" })).structuredContent.labels["model-router.work"], "none");
     page("stairs", "계단");
     for (const work of ["none", "stairs"]) {
       for (const input of [{}, { role: "light" }, { role: "advisor", readOnly: true }, { role: "reader" }, { role: "diverse" }, { category: "orche" }]) {
@@ -482,7 +490,7 @@ describe("the page of a work", () => {
     page("long", "가".repeat(2_001));
     page("full", "가".repeat(2_000));
     const plugin = start({});
-    const cases = [["stairs", /there is no page .*`work_page`/], ["empty", /is empty.*`work_page`/], ["long", /6003 bytes.*6000.*shorten the file itself.*long\.md/], ["../stairs", /cannot name a work/], ["nul", /no Windows device name/]] as const;
+    const cases = [["stairs", /there is no page .*`work_page`/], ["empty", /is empty.*`work_page`/], ["long", /more than the 6000 bytes.*shorten the file itself.*long\.md/], ["../stairs", /cannot name a work/], ["nul", /no Windows device name/]] as const;
     for (const [work, says] of cases) {
       const result = await plugin.pick({ work });
       assert.equal(result.isError, true, work);
@@ -580,6 +588,26 @@ describe("the page of a work", () => {
     assert.match((await a({ action: "write", text: "넷", revision: given })).text, /there is no page/);
     assert.equal(existsSync(file("stairs")), false);
   });
+  it("the same text in two works is two revisions: who read one page cannot end the other", async () => {
+    page("stairs", "같은 글");
+    page("ramp", "같은 글");
+    const tool = await toolOf(start({}), "a");
+    const [stairs, ramp] = [revisionIn(await tool({ action: "read" })), revisionIn(await tool({ work: "ramp", action: "read" }))];
+    assert.notEqual(stairs, ramp);
+    assert.match((await tool({ work: "ramp", action: "end", revision: stairs })).text, /not the revision/);
+    assert.equal((await tool({ work: "ramp", action: "end", revision: ramp })).isError, undefined);
+  });
+  it("a change whose answer was lost, as at a plugin reload, is plain when the chat tries it again", async () => {
+    const tool = await toolOf(start({}), "a");
+    const first = revisionIn(await tool({ action: "write", text: "하나" }));
+    await tool({ action: "write", text: "둘", revision: first });
+    assert.match((await tool({ action: "write", text: "둘", revision: first })).text, /^Not done: that is not the revision .*Read it again/);
+    const read = await tool({ action: "read" });
+    assert.match(read.text, /둘$/);
+    const end = { action: "end", revision: revisionIn(read) };
+    await tool(end);
+    assert.equal((await tool(end)).text, 'Not done: there is no page for the work "stairs".');
+  });
   it("bytes that are no text still count: two broken pages that read the same are two revisions", async () => {
     page("stairs", "");
     writeFileSync(file("stairs"), Buffer.from([0x61, 0xff]));
@@ -590,13 +618,12 @@ describe("the page of a work", () => {
     assert.match((await tool({ action: "end", revision: revisionIn(read) })).text, /not the revision/);
     assert.equal(existsSync(file("stairs")), true);
   });
-  it("a page far too long is refused by its size, without being read", async () => {
+  it("no more of a page is read than tells that it is too long", async () => {
     page("stairs", "");
-    // Node refuses to read a file of this size at all, with another message.
-    const size = 2 ** 31 + 1;
-    truncateSync(file("stairs"), size);
+    // Node refuses to read a whole file of this size, with another message.
+    truncateSync(file("stairs"), 2 ** 31 + 1);
     const plugin = start({});
-    const says = new RegExp(`has ${size} bytes`);
+    const says = /more than the 6000 bytes allowed/;
     const tool = await toolOf(plugin, "a");
     for (const input of [{ action: "read" }, { action: "write", text: "x" }, { action: "end", revision: "x" }]) assert.match((await tool(input)).text, says);
     assert.match((await plugin.pick({ work: "stairs" })).text, says);
