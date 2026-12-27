@@ -87,8 +87,8 @@ async function partsOfKind(session: SessionFacts & { cwd: string }, models: read
   // Only the user calls an employee by a nickname.
   const nicknames = settings.injectAgentTool && audience === "root" && handsOut ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
   const memory = audience === "helper" ? [] : await memoryPrompt(from.memory, category, session.cwd);
-  // Only the user's own chat holds words of the user's to record, and only there is the page of a work written: a unit
-  // does not change the overview it was handed.
+  // Only the user's own chat holds words of the user's to record, and only there is the page of a work read and
+  // written: it is its orchestrator's alone.
   const tools: SessionTool[] =
     audience === "root" ? ["pick_model", "remember_instruction", "forget_instruction", "work_page"] : audience === "reviewer" ? [] : ["pick_model"];
   return {

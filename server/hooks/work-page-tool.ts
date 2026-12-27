@@ -12,7 +12,7 @@ export function createWorkPageTool() {
   return defineAgentTool({
     name: "work_page",
     description:
-      "The one-page overview of a work done by several sessions; each starts with it. Write it before handing out the first unit, rewrite it as results come in.",
+      "The one-page overview of a work you hand out to several sessions; only you see it. Write it before the first unit, rewrite it as your view of the whole changes.",
     input: z.object({
       work: z.string().describe('Name: a-z, 0-9, "-"; shared by all projects.'),
       action: z.enum(["read", "write", "end"]).describe("write = make or replace the whole page; end = delete it for good, once what must stay is moved."),
@@ -35,7 +35,7 @@ export function createWorkPageTool() {
           } catch (err) {
             return { text: `${written} But this chat could not be noted as the orchestrator of the work: ${err instanceof Error ? err.message : String(err)}. Write the page once more, with that revision.`, isError: true };
           }
-          return { text: `${written} Pass \`work: "${work}"\` to \`pick_model\` for each unit you hand out. From your next turn on: ${REFUSED_HERE}` };
+          return { text: `${written} Pass \`work: "${work}"\` to \`pick_model\` for each unit you hand out; it does not see the page, so its prompt carries what it needs. From your next turn on: ${REFUSED_HERE}` };
         }
         await endWorkPage(dir, work, revision);
         return { text: `The work "${work}" is over and its page is deleted. Nothing is refused here for it any more, but this chat goes on asking before each call until the user raises its mode in the composer.` };
