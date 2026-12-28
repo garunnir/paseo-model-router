@@ -325,6 +325,8 @@ describe("session open", () => {
     ];
     try {
       for (const world of worlds) {
+        // The plugin of the world before still watches the config, and would log that the one written below is broken.
+        for (const stop of stops.splice(0)) stop();
         installedFrom(world.dir ?? INSTALLED, elsewhere);
         writeFileSync(memoryThere, world.memory);
         rmSync(path.join(saved, "policy.json"), { force: true });

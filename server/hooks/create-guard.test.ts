@@ -103,6 +103,20 @@ describe("creating an agent on a model nobody may work with", () => {
     assert.equal(await gone.create("antigravity", "gemini-4-neon"), null);
     assert.match(String(errors.calls[0].arguments[0]), /created unchecked/);
   });
+  it("Paseo's config not answering stops no new agent, but a blocked provider stays refused", async (t) => {
+    const errors = quiet(t);
+    const guard = start(on({ opus: ["dev"] }));
+    guard.during.config = () => {
+      throw new Error("the daemon does not answer");
+    };
+    assert.equal(await guard.create("antigravity", "gemini-4-neon"), null);
+    assert.match(String(errors.calls[0].arguments[0]), /created as asked/);
+    guard.during.config = () => {
+      guard.saves({ blockedProviders: ["antigravity"] });
+      throw new Error("the daemon does not answer");
+    };
+    await assert.rejects(guard.create("antigravity", "gemini-4-neon"), /is blocked/);
+  });
   it("is created as asked when nobody can take over, and the log says so", async (t) => {
     const errors = quiet(t);
     assert.equal(await start(on({})).create("antigravity", "gemini-4-neon"), null);

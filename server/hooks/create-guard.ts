@@ -33,9 +33,14 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
     };
     if (!(await guarding())) return;
 
-    const { profiles, disabledProviders } = await fetchDaemonConfig(paseo);
+    const config = await fetchDaemonConfig(paseo).catch((err) => {
+      // A throw here would stop every new agent, also one there is nothing to say against.
+      console.error("[model-router] Paseo's config unreadable: this agent is created as asked.", err);
+      return null;
+    });
     const known = await guarding();
-    if (!known) return;
+    if (!known || !config) return;
+    const { profiles, disabledProviders } = config;
     // The usage can take long, so it is waited for only when there is something to replace, or there may be.
     const own = { provider: request.config.provider, model: request.config.model ?? null };
     if (known.createGuardMode !== "auto-fallback" && !unusableModel(own, profiles, disabledProviders, known)) return;
