@@ -1,4 +1,4 @@
-// The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: both are pointed at a folder of the test's own.
+// The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: all that is outside the plugin is a folder of the test's own.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -8,17 +8,18 @@ import { after, afterEach, before, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
-import { outsideRepositories, testFolder } from "./test-folder.ts";
+import { startBackgroundJobs } from "./background-jobs.ts";
+import { pendingSwitches } from "./pending-switch.ts";
+import { startPlugin } from "./plugin.ts";
+import { outsideRepositories, testOutside } from "./test-folder.ts";
 
-const home = testFolder();
-process.env.PASEO_HOME = home;
-// The plugin reads its own texts from the folder it is installed from: here, this checkout.
+const { home, asked } = testOutside();
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const installedFrom = (dir: string) => writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: dir } } }));
-installedFrom(ROOT);
-process.env.PASEO_BIN = path.join(home, "no-paseo-here");
-const { default: contribute } = await import("../index.server.ts");
-const { pendingSwitches } = await import("./pending-switch.ts");
+// The plugin reads its own texts from the folder it is installed from. A copy, as it writes work pages there too.
+const INSTALLED = path.join(home, "plugin");
+for (const texts of ["prompts", "rules"]) cpSync(path.join(ROOT, texts), path.join(INSTALLED, texts), { recursive: true });
+installedFrom(INSTALLED);
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 
 const PROFILES = [
@@ -45,9 +46,10 @@ interface World {
   daemon?: "down";
 }
 
-let stop: (() => unknown) | undefined;
+/** Of every plugin a test started. */
+const stops: (() => void)[] = [];
 afterEach(() => {
-  void stop?.();
+  for (const stop of stops.splice(0)) stop();
   mock.restoreAll();
   rmSync(memoryFile, { force: true });
 });
@@ -122,7 +124,7 @@ function start(world: World) {
       world.agent = { ...world.agent, metadata: { ...(world.agent?.metadata as object), ...patch } };
     } }) },
   };
-  stop = contribute({
+  stops.push(startPlugin({
     registerSettings: ({ id }: { id: string }) => ({
       read: async () => stored(id),
       subscribe: (listener: (state: unknown) => void) => ((told[id] ??= []).push(listener), () => {}),
@@ -133,7 +135,7 @@ function start(world: World) {
       return () => {};
     },
     notifications: { send: async (note: any) => void notes.push(note) },
-  } as any);
+  } as any));
   /** Runs a "before" hook chain: each hook gets what the one ahead of it returned. */
   const chain = async (name: string, request: any) => {
     for (const hook of hooks[name]) request = (await hook({ request }, { paseo })) ?? request;
@@ -230,7 +232,6 @@ describe("session open", () => {
     expected();
     assert.equal(await hasRules(plugin, { ...move, provider: "codex" }), false);
     assert.equal(await hasRules(plugin), false);
-    void stop?.();
     mock.restoreAll();
     expected();
     assert.equal(await hasRules(start({ agent: "unreadable" })), true);
@@ -256,7 +257,6 @@ describe("session open", () => {
       assert.equal(heads[1], next);
     }
     assert.equal((await plugin.open({ purpose: "history", ...created })).appendSystemPrompt, undefined);
-    void stop?.();
     mock.restoreAll();
     const failing = start({ agent: "unreadable" });
     assert.equal(told(await failing.open(created))[0], "Model Router is active");
@@ -320,7 +320,7 @@ describe("session open", () => {
       for (const world of worlds) {
         const state: World = { staff, policy: world.policy };
         const plugin = start(state);
-        installedFrom(world.dir ?? ROOT);
+        installedFrom(world.dir ?? INSTALLED);
         writeFileSync(memoryFile, world.memory);
         rmSync(path.join(saved, "policy.json"), { force: true });
         if (world.file !== null) writeFileSync(path.join(saved, "policy.json"), world.file);
@@ -348,11 +348,10 @@ describe("session open", () => {
             assert.deepEqual(request.tools.map((tool: any) => tool.name), tools, name);
           }
         }
-        void stop?.();
         mock.restoreAll();
       }
     } finally {
-      installedFrom(ROOT);
+      installedFrom(INSTALLED);
       rmSync(saved, { recursive: true, force: true });
     }
   });
@@ -452,7 +451,7 @@ describe("the page of a work", () => {
   };
   before(() => installedFrom(folder));
   afterEach(() => rmSync(folder, { recursive: true, force: true }));
-  after(() => installedFrom(ROOT));
+  after(() => installedFrom(INSTALLED));
 
   const forUnit = { "model-router.origin": "delegated", "model-router.category": "dev", "model-router.work": "stairs" };
   const last = (request: any): string => (request.appendSystemPrompt ?? []).at(-1) ?? "";
@@ -588,7 +587,6 @@ describe("the page of a work", () => {
       const { appendSystemPrompt, tools } = await start({ policy }).open(request);
       assert.equal(tools.some((tool: any) => tool.name === "pick_model"), hasTool, name);
       assert.equal(appendSystemPrompt.at(-1), hasTool ? `${part} If you hand out part of it, pass \`work: "stairs"\` to \`pick_model\`.` : part, name);
-      void stop?.();
     }
   });
   it("of the sessions picked for a work, the user's new tab starts with its page and nobody else", async () => {
@@ -650,7 +648,7 @@ describe("the page of a work", () => {
     await refused({ action: "end" }, /not the revision/);
     const second = revisionIn(await a({ action: "write", text: "둘", revision: first }));
     // The plugin is loaded anew and the session reopened, which tells the session nothing: what it holds is still old.
-    void stop?.();
+    for (const stop of stops.splice(0)) stop();
     mock.restoreAll();
     plugin = start({});
     a = await toolOf(plugin, "a", { "model-router.origin": "root", "model-router.work": "stairs" });
@@ -741,7 +739,6 @@ describe("remember_instruction", () => {
         String(id),
       );
       rmSync(memoryFile);
-      void stop?.();
       mock.restoreAll();
     }
   });
@@ -760,7 +757,6 @@ describe("remember_instruction", () => {
       assert.match(result.text, /reaches no session until the user approves/);
       assert.doesNotMatch(memoryOf(await plugin.open({ metadata: { "model-router.category": "dev" } })), /답은 짧게/);
       rmSync(memoryFile);
-      void stop?.();
       mock.restoreAll();
     }
   });
@@ -772,7 +768,6 @@ describe("remember_instruction", () => {
     assert.equal(saved()[0].source.quote, "ㅇㅇ");
 
     rmSync(memoryFile);
-    void stop?.();
     mock.restoreAll();
     const longMsg = "😀".repeat(200);
     const plugin2 = start({ messages: [[TYPED, longMsg]] });
@@ -797,7 +792,6 @@ describe("remember_instruction", () => {
       assert.equal(res.structuredContent.status, "pending", toolName);
       assert.equal(saved()[0].source.quote, undefined, toolName);
       rmSync(memoryFile, { force: true });
-      void stop?.();
       mock.restoreAll();
     }
 
@@ -965,7 +959,6 @@ describe("forget_instruction", () => {
 
     // Unreadable timeline -> non-correctable error pointing to memory screen
     rmSync(memoryFile, { force: true });
-    void stop?.();
     mock.restoreAll();
     const unreadable = start({ messages: "unreadable" });
     const res = await unreadable.forget({ id: "x1", text: "답은 짧게" });
@@ -983,7 +976,6 @@ describe("forget_instruction", () => {
     const plugin1 = start({ messages: [[TYPED, "앞으로 짧게 답해줘"]] });
     await plugin1.remember({ scope: "project" }, shop);
     const [entry] = saved();
-    void stop?.();
     mock.restoreAll();
 
     // Latest turn is a heartbeat tool_call after an earlier typed turn -> refused (never inherits t1!)
@@ -997,7 +989,6 @@ describe("forget_instruction", () => {
     assert.equal(refusedHb.isError, true);
     assert.match(refusedHb.text, /not triggered by a message typed by the user/);
     assert.equal(saved().length, 1);
-    void stop?.();
     mock.restoreAll();
 
     // Widened page returning BOTH t1 (typed) and t2 (heartbeat without user_message) -> newest turnId filter still refuses
@@ -1011,7 +1002,6 @@ describe("forget_instruction", () => {
     const refusedWidened = await widened.forget({ id: entry.id, text: entry.text }, shop);
     assert.equal(refusedWidened.isError, true);
     assert.equal(saved().length, 1);
-    void stop?.();
     mock.restoreAll();
 
     // Latest message is a CLI/queue bare-UUID user_message after an earlier typed turn -> refused
@@ -1025,7 +1015,6 @@ describe("forget_instruction", () => {
     assert.equal(refusedAuto.isError, true);
     assert.match(refusedAuto.text, /not triggered by a message typed by the user/);
     assert.equal(saved().length, 1);
-    void stop?.();
     mock.restoreAll();
 
     // Human-typed turn in another project -> refused; same project -> succeeds
@@ -1099,7 +1088,6 @@ describe("the standing memory a session opens with", () => {
       await assert.rejects(plugin.call("memory.change", { change: { kind: "add", text: "x", category: "dev", project: null } }), /깨졌거나/);
       assert.equal(readFileSync(memoryFile, "utf8"), text);
       assert.deepEqual(plugin.rows, []);
-      void stop?.();
       mock.restoreAll();
     }
   });
@@ -1143,7 +1131,6 @@ describe("agent creation", () => {
   it("automatic fallback keeps a chat that asks before it writes one that asks, on Codex too, as an orchestrator is created", async () => {
     const createdFor = async (left: object, modeId?: string) => {
       const { config } = await start({ policy: { createGuardMode: "auto-fallback" }, left }).create({ model: "claude-opus-5-6", modeId });
-      void stop?.();
       return [config.provider, config.modeId];
     };
     assert.deepEqual(await createdFor({ claude: 1 }, "default"), ["antigravity", "default"]);
@@ -1161,7 +1148,6 @@ describe("agent creation", () => {
   it("automatic fallback gives an agent that only reads no model that asks before it writes", async () => {
     const createdFor = async (left: object, config: object) => {
       const { provider, modeId } = (await start({ policy: { createGuardMode: "auto-fallback" }, left }).create({ ...config, modeId: "plan" })).config;
-      void stop?.();
       return [provider, modeId];
     };
     // Antigravity has quota left, but its plan mode asks.
@@ -1175,7 +1161,6 @@ describe("agent creation", () => {
   it("Paseo's tools are approved beforehand, but not for a session that only reads, also when the guard moves it", async () => {
     const approved = async (left: object, config: object) => {
       const { provider, toolPolicy } = (await start({ policy: { createGuardMode: "auto-fallback" }, left }).create(config)).config;
-      void stop?.();
       return [provider, toolPolicy?.preapproved.some(({ tool }: { tool: string }) => tool === "create_agent") ?? false];
     };
     assert.deepEqual(await approved({}, { model: "claude-opus-5-6", modeId: "default" }), ["claude", true]);
@@ -1229,7 +1214,6 @@ describe("after a turn", () => {
       const plugin = start({ left: allOut, ...world });
       await plugin.turnEnds(agent, outcome);
       assert.deepEqual([plugin.notes, plugin.errors()], [[], []]);
-      void stop?.();
       mock.restoreAll();
     };
     await quiet({}, {}, "canceled");
@@ -1318,4 +1302,27 @@ describe("while the policy cannot be read, nothing acts on the defaults", () => 
     assert.equal((await plugin.create({ provider: "codex", model: "gpt-6.3-astra" })).config.provider, "codex");
     assert.match(plugin.errors().join(), /created unchecked/);
   });
+});
+
+it("a plugin left running asks for no process in 25 hours; the jobs, which only the entry starts, ask the test's own outside", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const hours = async (count: number) => {
+      for (let minute = 0; minute < count * 60; minute++) {
+        mock.timers.tick(60_000);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    asked.splice(0);
+    start({});
+    await hours(25);
+    assert.equal(asked.join(), "");
+    // The same clock does start the jobs: what is seen above is not that nothing runs.
+    stops.push(startBackgroundJobs());
+    await hours(1);
+    assert.ok(asked.includes("python recorder"), asked.join());
+  } finally {
+    for (const stop of stops.splice(0)) stop();
+    mock.timers.reset();
+  }
 });
