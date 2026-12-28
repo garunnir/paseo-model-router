@@ -11,6 +11,9 @@ export function readOnlyModeForProvider(provider: string, fallback: string | nul
       // (Project_Pictureless, Tools/session-queue/src/runner/session-paseo.ts). It would lose each command it has to ask about.
       return unattended ? fallback : "plan";
     default:
+      // Codex too. Tried 2026-12-28, Paseo 0.22.4: it refuses `read-only` at creation; set later, a tool that starts a child `git`
+      // waits for a person. `sandbox_mode: "read-only"` under `auto-review` runs unattended, but the auto-reviewer approved a
+      // write: no barrier, so the warning stays.
       return fallback;
   }
 }
