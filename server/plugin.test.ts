@@ -10,6 +10,7 @@ import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type Route
 import { startBackgroundJobs } from "./background-jobs.ts";
 import { cliAnswer } from "./cli-answer.ts";
 import { pendingSwitches } from "./pending-switch.ts";
+import { outside } from "./outside.ts";
 import { startPlugin } from "./plugin.ts";
 import { outsideRepositories, testOutside } from "./test-folder.ts";
 
@@ -1308,6 +1309,13 @@ describe("while the policy cannot be read, nothing acts on the defaults", () => 
     assert.equal((await plugin.create({ provider: "codex", model: "gpt-6.3-astra" })).config.provider, "codex");
     assert.match(plugin.errors().join(), /created unchecked/);
   });
+});
+
+it("what a test said is outside stays so: it can be neither changed nor said again", () => {
+  assert.throws(() => Object.assign(outside(), { paseoHome: "/other" }), TypeError);
+  assert.throws(() => Object.assign(outside(), { run: async () => ({ stdout: "" }) }), TypeError);
+  assert.throws(testOutside, /already set/);
+  assert.equal(outside().paseoHome, home);
 });
 
 it("a plugin left running asks for no process in 25 hours; the jobs, which only the entry starts, ask the test's own outside", async () => {

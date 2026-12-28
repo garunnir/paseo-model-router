@@ -26,6 +26,8 @@ export function testOutside(): { home: string; asked: string[] } {
     gameRepo: path.join(home, "game"),
     usageRecorder: "recorder",
     paseoBin: "paseo",
+    opencodeBin: "opencode",
+    env: { OF: "the test" },
     run: async (command, args) => {
       asked.push([command, ...args].join(" "));
       throw new Error(`a test starts no process: ${command}`);

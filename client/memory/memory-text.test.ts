@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { MemoryEntry } from "../../shared/memory.ts";
 import { originText, rowView, scopeText, shownEntries } from "./memory-text.ts";
 
-const SHOP = "z:/work/shop/.git";
+const SHOP = "/work/shop/.git";
 const source = { kind: "said", quote: "앞으로 짧게", messageId: "msg_1_a", at: "2026-12-23T12:00:00.000Z" } as const;
 const entry = (rest: Partial<MemoryEntry> = {}): MemoryEntry => ({
   id: "a1", rev: 1, text: "답은 짧게", category: "dev", project: SHOP, status: "active", source, ...rest,

@@ -1,26 +1,28 @@
-// What is outside this plugin and where: folders, and the one way to start a process. Nothing here or in what reads it has a
+// What is outside this plugin and where: folders, programs, the environment, and the one way to start a process. Nothing here or in what reads it has a
 // default, so code that was not told where it runs throws instead of finding the user's data. `real.ts` tells the plugin and
 // the scripts, `testOutside` in `test-folder.ts` a test.
 
 export interface Outside {
   /** Paseo's home folder. */
-  paseoHome: string;
+  readonly paseoHome: string;
   /** Where the plugin is installed, for as long as Paseo's config cannot say. */
-  usualPluginDir: string;
+  readonly usualPluginDir: string;
   /** Project_Pictureless, where the monthly counts are made and kept. */
-  gameRepo: string;
+  readonly gameRepo: string;
   /** The script that writes the token-free usage ledger. */
-  usageRecorder: string;
-  paseoBin: string;
-  run(command: string, args: string[], options?: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal }): Promise<{ stdout: string }>;
+  readonly usageRecorder: string;
+  readonly paseoBin: string;
+  readonly opencodeBin: string;
+  readonly env: Readonly<NodeJS.ProcessEnv>;
+  readonly run: (command: string, args: string[], options?: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal }) => Promise<{ stdout: string }>;
 }
 
 let told: Outside | undefined;
 
-/** Once in a process: a test cannot be led out of its folder by a later call. */
+/** Once in a process and for good: a test cannot be led out of its folder by a later call, nor by changing what it was given. */
 export function setOutside(outside: Outside): void {
   if (told) throw new Error("what is outside the plugin was already set in this process");
-  told = outside;
+  told = Object.freeze(outside);
 }
 
 export function outside(): Outside {

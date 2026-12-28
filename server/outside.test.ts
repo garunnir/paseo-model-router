@@ -37,26 +37,31 @@ describe("code that was not told where it runs", () => {
   }
 });
 
-describe("only the entries are pointed at the user's machine", () => {
+// Read as text, this cannot see a path or a module name built from pieces, nor what goes over the network.
+describe("only `real.ts` knows the user's machine, and only the entries know it", () => {
   const ROOT = fileURLToPath(new URL("..", import.meta.url));
   const files = [
     ...["index.server.ts", "index.client.tsx"],
     ...["server", "shared", "client"].flatMap((folder) => readdirSync(path.join(ROOT, folder), { recursive: true, encoding: "utf8" }).map((file) => `${folder}/${file.replaceAll("\\", "/")}`)),
-  ].filter((file) => /\.tsx?$/.test(file) && file !== "server/outside.test.ts");
-  const having = (pattern: RegExp, among = files) => among.filter((file) => pattern.test(readFileSync(path.join(ROOT, file), "utf8"))).sort();
-  const code = files.filter((file) => !file.endsWith(".test.ts"));
+  ].filter((file) => /\.tsx?$/.test(file));
+  const having = (pattern: RegExp) => files.filter((file) => pattern.test(readFileSync(path.join(ROOT, file), "utf8"))).sort();
+  const importing = (name: string) => having(new RegExp(`(from|import)\\s*\\(?\\s*["'][^"']*/${name}\\.ts["']`));
 
-  it("`real.ts` alone names a place on this machine or can start a process", () => {
-    assert.ok(code.length > 50, String(code.length));
-    assert.deepEqual(having(/\b[A-Z]:[\\/]|\bPASEO_(HOME|BIN)\b|\bhomedir\b|\b(exec|spawn)[A-Z]\w*|\bchild_process\b/, code), ["server/real.ts"]);
-  });
+  const machine: Record<string, RegExp> = {
+    "a path with a drive letter": /\b[A-Za-z]:[\\/]/,
+    "the environment": /\bprocess\.env\b/,
+    "the module for the home and temporary folders, or the one for processes": /["'](node:)?(os|child_process)["']/,
+    "Paseo's way to start a process": /\b(execCommand|spawnProcess)\b[^;]*\bfrom\s*["']@getpaseo\/plugin\/server["']/,
+  };
+  for (const [what, pattern] of Object.entries(machine)) {
+    it(`it alone has ${what}`, () => assert.deepEqual(having(pattern), ["server/real.ts"]));
+  }
   it("an entry alone imports it, and nothing imports an entry", () => {
-    const importing = (name: string) => having(new RegExp(`(from|import)\\s*\\(?\\s*["'][^"']*/${name}\\.ts["']`));
+    assert.ok(files.length > 100, String(files.length));
     assert.deepEqual(importing("real"), ["index.server.ts", "server/cli.ts", "server/try-mode.ts"]);
     assert.deepEqual(importing("(cli|try-mode|index\\.server)"), []);
   });
-  it("what is outside is said by `real.ts` and by `testOutside`, nowhere else", () => {
-    assert.deepEqual(having(/\bsetOutside\b/), ["server/outside.ts", "server/real.ts", "server/test-folder.ts"]);
+  it("it and `testOutside` alone say what is outside", () => {
+    assert.deepEqual(having(/\bimport\s*{[^}]*\bsetOutside\b/), ["server/real.ts", "server/test-folder.ts"]);
   });
-  it("nothing uses the system's temporary folder, which is on C", () => assert.deepEqual(having(/\btmpdir\b/), []));
 });

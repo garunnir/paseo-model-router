@@ -29,7 +29,7 @@ const stop = new AbortController();
 process.on("SIGINT", () => stop.abort());
 
 /** As from a terminal of the user's: run by an agent, the chats would otherwise be its subagents. */
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PASEO_/i.test(key)));
+const env = Object.fromEntries(Object.entries(outside().env).filter(([key]) => !/^PASEO_/i.test(key)));
 async function paseo(args: string[], signal?: AbortSignal) {
   const { stdout } = await outside().run(outside().paseoBin, [...args, "--json"], { env, signal, timeout: 300_000 });
   return JSON.parse(stdout);

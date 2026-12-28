@@ -18,5 +18,12 @@ setOutside({
   get paseoBin() {
     return process.env.PASEO_BIN?.trim() || (process.platform === "win32" && existsSync(WINDOWS_BIN) ? WINDOWS_BIN : "paseo");
   },
+  get opencodeBin() {
+    if (process.platform !== "win32") return "opencode";
+    // The binary itself, so that a timeout ends OpenCode, even with npm's Windows shim.
+    const npmExe = process.env.APPDATA && path.join(process.env.APPDATA, "npm/node_modules/@opencode/cli/bin/opencode.exe");
+    return npmExe && existsSync(npmExe) ? npmExe : "opencode.exe";
+  },
+  env: process.env,
   run: execCommand,
 });

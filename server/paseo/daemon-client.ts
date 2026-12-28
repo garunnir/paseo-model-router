@@ -9,7 +9,7 @@ export async function withDaemon<T>(clientId: string, use: (daemon: HostClient) 
   const { stdout } = await outside().run(outside().paseoBin, ["daemon", "status", "--json"], { timeout: 10_000 });
   const { listen } = JSON.parse(stdout) as { listen?: string };
   if (!listen) throw new Error("Paseo 데몬 주소를 찾지 못했습니다.");
-  const password = process.env.PASEO_PASSWORD?.trim();
+  const password = outside().env.PASEO_PASSWORD?.trim();
   const daemon = createHostClient(listen, {
     clientId,
     ...(password ? { password } : {}),

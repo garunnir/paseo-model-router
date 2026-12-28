@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { testOutside } from "../test-folder.ts";
 import { costByModel, type Run, spendReport } from "./opencode-spend.ts";
+
+testOutside();
 
 // 2026-12-23, early afternoon, wherever the test runs.
 const NOW = new Date(2026, 11, 23, 13);
@@ -29,9 +32,9 @@ test("every model OpenCode has run has its cost ever and since the 1st, also whe
     month: "2026-12",
     models: { opencode: { "anthropic/claude-opus-5-6": { everUsd: 9.75, monthUsd: 0 }, "opencode/deepseek-v4.1-flash-free": { everUsd: 0, monthUsd: 0 } } },
   });
-  assert.deepEqual(asked.map((args) => args.slice(1).join(" ")).sort(), [
-    "stats --models --json --standalone --all",
-    "stats --models --json --standalone --days 23",
+  assert.deepEqual(asked.map((args) => args.join(" ")).sort(), [
+    "opencode stats --models --json --standalone --all",
+    "opencode stats --models --json --standalone --days 23",
   ]);
 });
 

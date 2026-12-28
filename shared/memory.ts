@@ -103,7 +103,7 @@ export function overfilled(before: readonly MemoryEntry[], after: readonly Memor
   return full.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
-/** "z:/work/shop/.git" is called "shop". */
+/** "/work/shop/.git" is called "shop". */
 export const projectName = (key: string): string => key.replace(/\/?\.git$/, "").split("/").at(-1) || key;
 
 /** The row in a chat that says what was recorded there: 「기억함」 or 「기억 후보」. */

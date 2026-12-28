@@ -16,7 +16,7 @@ export async function countMonths(exec: Exec, repo: string = outside().gameRepo,
   await mkdir(base, { recursive: true });
   const dir = await mkdtemp(path.join(base, "eval-"));
   // What a child puts in "temp" goes with the folder: the tool itself writes a file there while a month is open.
-  const env = { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir };
+  const env = { ...outside().env, TEMP: dir, TMP: dir, TMPDIR: dir };
   try {
     const archive = path.join(dir, "tool.tar");
     await mkdir(path.join(dir, "tool"));

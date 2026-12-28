@@ -12,7 +12,7 @@ export async function fetchUsageViaCli(paseoHome: string, refresh: boolean): Pro
     const cliArgs = ["usage", "--json", "--home", paseoHome];
     if (withRefresh) cliArgs.push("--refresh");
     const env: Record<string, string | undefined> = {};
-    for (const [k, v] of Object.entries(process.env)) {
+    for (const [k, v] of Object.entries(outside().env)) {
       if (!/^PASEO_/i.test(k)) env[k] = v;
     }
     const { stdout } = await outside().run(outside().paseoBin, cliArgs, { timeout: timeoutMs, env });

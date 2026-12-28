@@ -96,20 +96,20 @@ describe("changing the memory", () => {
   it("forget removes global and same-project entries by ID+text, refuses missing IDs, edited text, and other-project entries", async () => {
     const store = createMemoryStore(newFile());
     const globalEntry = await made(record(store, "전역 규칙", { project: null }));
-    const shopEntry = await made(record(store, "쇼핑 규칙", { project: "z:/work/shop/.git" }));
-    const otherEntry = await made(record(store, "다른 프로젝트 규칙", { project: "z:/work/other/.git" }));
+    const shopEntry = await made(record(store, "쇼핑 규칙", { project: "/work/shop/.git" }));
+    const otherEntry = await made(record(store, "다른 프로젝트 규칙", { project: "/work/other/.git" }));
 
-    await refused(store.change({ kind: "forget", id: "nobody", text: "전역 규칙", project: "z:/work/shop/.git" }), /nobody/);
-    await refused(store.change({ kind: "forget", id: otherEntry.id, text: otherEntry.text, project: "z:/work/shop/.git" }), /another project \(other\)/);
+    await refused(store.change({ kind: "forget", id: "nobody", text: "전역 규칙", project: "/work/shop/.git" }), /nobody/);
+    await refused(store.change({ kind: "forget", id: otherEntry.id, text: otherEntry.text, project: "/work/shop/.git" }), /another project \(other\)/);
     await refused(store.change({ kind: "forget", id: otherEntry.id, text: otherEntry.text, project: null }), /another project \(other\)/);
-    await refused(store.change({ kind: "forget", id: shopEntry.id, text: "예전 규칙", project: "z:/work/shop/.git" }), /바뀌었습니다.*쇼핑 규칙/);
+    await refused(store.change({ kind: "forget", id: shopEntry.id, text: "예전 규칙", project: "/work/shop/.git" }), /바뀌었습니다.*쇼핑 규칙/);
 
-    const removedShop = await store.change({ kind: "forget", id: shopEntry.id, text: "쇼핑 규칙", project: "z:/work/shop/.git" });
+    const removedShop = await store.change({ kind: "forget", id: shopEntry.id, text: "쇼핑 규칙", project: "/work/shop/.git" });
     assert.equal(removedShop.status, "done");
     assert.equal(removedShop.entry, null);
     assert.equal(removedShop.removed?.id, shopEntry.id);
 
-    const removedGlobal = await store.change({ kind: "forget", id: globalEntry.id, text: "전역 규칙", project: "z:/work/shop/.git" });
+    const removedGlobal = await store.change({ kind: "forget", id: globalEntry.id, text: "전역 규칙", project: "/work/shop/.git" });
     assert.equal(removedGlobal.status, "done");
     assert.equal(removedGlobal.removed?.id, globalEntry.id);
 
@@ -202,7 +202,7 @@ describe("the scope of a replacement", () => {
     const before = await store.read();
     for (const status of ["active", "pending"] as const) {
       for (const replaces of [old.id, candidate.id]) {
-        for (const scope of [{ category: "dev" as const }, { category: "common" as const, project: "z:/work/shop/.git" }]) {
+        for (const scope of [{ category: "dev" as const }, { category: "common" as const, project: "/work/shop/.git" }]) {
           await refused(record(store, "답은 세 줄로", { status, replaces, ...scope }), /`replaces`/);
         }
       }
@@ -243,21 +243,21 @@ describe("what a session may be given at most", () => {
   async function full() {
     const store = createMemoryStore(newFile());
     for (let index = 0; index < 4; index += 1) await made(record(store, long(index), { category: "common" }));
-    for (let index = 4; index < 8; index += 1) await made(record(store, long(index), { project: "z:/work/shop/.git" }));
-    assert.ok(sessionSize(await store.read(), "dev", "z:/work/shop/.git") <= SESSION_MAX);
+    for (let index = 4; index < 8; index += 1) await made(record(store, long(index), { project: "/work/shop/.git" }));
+    assert.ok(sessionSize(await store.read(), "dev", "/work/shop/.git") <= SESSION_MAX);
     return store;
   }
   it("a save past it is refused, names what is full and changes nothing", async () => {
     const store = await full();
     const before = await store.read();
-    for (const rest of [{ project: "z:/work/shop/.git" }, { project: null }, { category: "common" as const }]) {
+    for (const rest of [{ project: "/work/shop/.git" }, { project: null }, { category: "common" as const }]) {
       await refused(record(store, long(9), rest), /개발 역할, shop 프로젝트.*3,000자/);
     }
     await refused(store.change({ kind: "add", text: long(9), category: "dev", project: null }), /가득/);
     assert.deepEqual(await store.read(), before);
     // Another category, or another project, still has room.
     await made(record(store, long(9), { category: "art" }));
-    await made(record(store, long(9), { project: "z:/work/other/.git" }));
+    await made(record(store, long(9), { project: "/work/other/.git" }));
   });
   it("a candidate may be kept, but not approved past it", async () => {
     const store = await full();
