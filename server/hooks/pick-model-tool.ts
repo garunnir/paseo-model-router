@@ -3,7 +3,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
-import { delegationLabels } from "../../shared/session-category.ts";
+import { delegationLabels, sessionAudience } from "../../shared/session-category.ts";
 import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
@@ -119,6 +119,8 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         excludeProviders: input.excludeProviders,
         excludeModels: input.excludeModels,
         readOnly: Boolean(input.readOnly),
+        // Whom a queue session hands work to may have nobody to answer what it asks.
+        unattended: sessionAudience({ labels: callerRefetch?.agent.labels }) === "queue",
       };
       const decision = member ? selectStaff(request, member.key) : selectModels(request);
       const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly) : undefined;

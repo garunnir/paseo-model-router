@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
 import { testOutside } from "../test-folder.ts";
-import { endWorkPage } from "../work/work-pages.ts";
+import { endWorkPage, namedPage, projectId } from "../work/work-pages.ts";
 import { addOrchestratorHold, endWork } from "./hold-orchestrator.ts";
 import { addChatMove } from "./move-chat.ts";
 import { createWorkPageTool } from "./work-page-tool.ts";
@@ -190,7 +190,6 @@ describe("which chats are held", () => {
     ["a chat with the default category", {}],
     ["a delegated orchestrator", { labels: delegated }],
     ["a read-only orchestrator", { labels: reviewer }],
-    ["a queue orchestrator", { labels: { ...delegated, "sq.run": "1" } }],
     ["a helper orchestrator", { labels: delegated }, { background: true }],
     ["a new tab for the user, opened for the work", { labels: root }],
     ["the same with a parent", { labels: { ...root, "paseo.parent-agent-id": "p" } }],
@@ -201,6 +200,7 @@ describe("which chats are held", () => {
     ["a reviewer", { labels: { ...unit, "model-router.readOnly": "true" } }],
     ["a reader", { labels: { ...unit, "model-router.readOnly": "true", "model-router.reader": "true" } }],
     ["a queue worker", { labels: { ...root, "sq.run": "1" } }],
+    ["a queue orchestrator", { labels: { ...delegated, "sq.run": "1" } }],
     ["a hidden helper", { labels: root }, { background: true }],
     ["a dev chat", { metadata: { [CATEGORY]: "dev" } }],
     ["a workspace with no page", { workspaceId: "other" }],
@@ -545,10 +545,11 @@ describe("what happens while a chat ends its work", () => {
     };
     // A record that the event itself asks for is no wait of this end.
     chat.world.planning = () => (isInEvent ? isLate && isDone : wait());
-    const isDeleted = await endWork(chat.agent as any, chat.paseo as any, async (workspaceId) => {
+    const isDeleted = await endWork(chat.agent as any, chat.paseo as any, async ({ page }) => {
       await wait();
-      await endWorkPage(workspaceId, revision);
+      await endWorkPage(page, revision);
       await wait();
+      return page;
     }).then(() => true, () => false);
     delete chat.world.planning;
     if (isDeleted && !seen.isOver) seen.noted = true;
@@ -579,6 +580,70 @@ describe("what happens while a chat ends its work", () => {
       });
     }
   }
+});
+
+describe("the page of a named work", () => {
+  const model = "claude-opus-5-6";
+  const WORK = "work/stairs-plan";
+  const labelled = { ...root, "model-router.work": WORK };
+  /** In a folder of this repository. The page of the workspace is there, that of the work is not yet. */
+  const startIn = (record: Record<string, unknown>) => {
+    const chat = start({ model, ...record });
+    Object.assign(chat.agent, { cwd: import.meta.dirname });
+    return chat;
+  };
+  const open = async () => {
+    const page = path.join(pages, `${namedPage(await projectId(import.meta.dirname), WORK)}.md`);
+    writeFileSync(page, "overview");
+    return page;
+  };
+  const endNamed = async (chat: ReturnType<typeof start>) => {
+    const given = /^Revision (\w+)/.exec((await chat.page({ action: "read", work: WORK })).text)?.[1];
+    return chat.page({ action: "end", work: WORK, revision: given });
+  };
+
+  it("holds a chat with its label, instead of the workspace's page, and lets it go at the end, named or not", async () => {
+    assert.equal(await startIn({ labels: labelled }).asks(edit), undefined);
+    for (const isNamed of [false, true]) {
+      const page = await open();
+      const chat = startIn({ labels: labelled });
+      assert.equal(await chat.asks(edit), "deny");
+      const { text } = await (isNamed ? endNamed(chat) : chat.ends());
+      assert.match(text, /return to its profile mode/);
+      assert.deepEqual([existsSync(page), existsSync(path.join(pages, "stairs.md"))], [false, true]);
+      await chat.turnEnds();
+      assert.deepEqual(chat.modes, [["a", "bypassPermissions", "claude"]]);
+    }
+  });
+  it("written or ended from another chat it does not touch that chat's hold", async () => {
+    const held = startIn({ labels: root });
+    assert.match((await held.page({ action: "write", work: WORK, text: "overview" })).text, /does not hold this chat/);
+    assert.deepEqual(await endNamed(held), { text: "Page deleted." });
+    await held.turnEnds();
+    assert.deepEqual([held.modes, await held.asks(edit)], [[], "deny"]);
+
+    rmSync(path.join(pages, "stairs.md"));
+    for (const currentModeId of ["default", "bypassPermissions"]) {
+      const free = startIn({ labels: root, currentModeId });
+      await free.page({ action: "write", work: WORK, text: "overview" });
+      await free.turnEnds();
+      assert.deepEqual([free.modes, await free.asks(edit)], [[], undefined]);
+      await endNamed(free);
+      await free.turnEnds();
+      assert.deepEqual(free.modes, []);
+    }
+  });
+  it("the queue's orchestrator writes and ends it, and its mode is never changed", async () => {
+    for (const currentModeId of ["default", "auto"]) {
+      const chat = startIn({ labels: { ...labelled, [CATEGORY]: "orche", "sq.run": "1" }, currentModeId });
+      assert.match((await chat.page({ action: "write", text: "overview" })).text, /does not hold this chat/);
+      await chat.turnEnds();
+      assert.deepEqual([chat.modes, await chat.asks(edit)], [[], undefined]);
+      assert.deepEqual(await chat.ends(), { text: "Page deleted." });
+      await chat.turnEnds();
+      assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
+    }
+  });
 });
 
 describe("a chat that is moved off a quota at its floor", () => {

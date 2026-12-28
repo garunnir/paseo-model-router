@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CATEGORIES, type Category } from "./policy.ts";
-import { atRest, AUDIENCE_LABEL, type Audience, delegationLabels, type SessionFacts, sessionAudience, sessionCategory, sessionOf } from "./session-category.ts";
+import { atRest, AUDIENCE_LABEL, type Audience, canBeHeld, delegationLabels, type SessionFacts, sessionAudience, sessionCategory, sessionOf } from "./session-category.ts";
 
 const parent = { "paseo.parent-agent-id": "p" };
 const queue = { "sq.run": "20261223-2111" };
@@ -74,6 +74,12 @@ it("a pick's labels make the session what the pick was for", () => {
   assert.deepEqual(made(["dev", "advisor", true]), ["reviewer", "dev"]);
   // The user talks in it, so it stays a chat like the others.
   assert.deepEqual(made(["orche", "primary", true]), ["root", "orche"]);
+});
+
+it("a page can hold every kind of session but the queue's, whatever else its labels say", () => {
+  const free = (Object.keys(AUDIENCE_LABEL) as Audience[]).filter((audience) => !canBeHeld(sessionOf(audience, "orche")));
+  assert.deepEqual(free, ["queue"]);
+  assert.equal(canBeHeld({ labels: { ...queue, ...origin("root"), ...category("orche") } }), false);
 });
 
 it("the plainest session of a kind is of that kind", () => {

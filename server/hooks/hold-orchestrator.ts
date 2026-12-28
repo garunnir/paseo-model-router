@@ -1,60 +1,68 @@
 // Recheck the live category, workspace, page and mode at each event. A successful end may restore the profile
-// mode only for that chat, turn and workspace. No mode is saved. The last read is after reaching the daemon.
+// mode only for that chat, turn and page. No mode is saved. The last read is after reaching the daemon.
 
 import type { PluginHookAgent, PluginServerContext } from "@getpaseo/plugin/server";
 import type { PaseoApi } from "@getpaseo/client";
-import { labeledReadOnly, pageWorkspace, type SessionFacts } from "../../shared/session-category.ts";
+import { canBeHeld, labeledReadOnly, type SessionFacts } from "../../shared/session-category.ts";
 import { readConfigFile } from "../paseo/config-file.ts";
 import { withDaemon } from "../paseo/daemon-client.ts";
 import { readOnlyModeForProvider } from "../routing/provider-traits.ts";
 import { holdAnswer, isAsking, modeToHold } from "../work/hold.ts";
-import { workIsOpen } from "../work/work-pages.ts";
+import { pageOf, projectId, workIsOpen } from "../work/work-pages.ts";
 
-export function isHeld(session: SessionFacts): boolean {
-  const workspaceId = pageWorkspace(session);
-  return workspaceId !== null && workIsOpen(workspaceId);
+/** `project` = `projectId` of its folder, asked for before the record is read: nothing is waited for in here. */
+export function isHeld(session: SessionFacts, project: string | null): boolean {
+  if (!canBeHeld(session)) return false;
+  const page = pageOf(session, project);
+  return page !== null && workIsOpen(page);
 }
 
 async function readChat(agent: PluginHookAgent, paseo: PaseoApi) {
+  const project = await projectId(agent.cwd);
   const live = (await paseo.agents.ref(agent.id).refresh())?.agent;
   if (!live || live.archivedAt) return null;
-  const workspaceId = pageWorkspace({ ...live, background: agent.background });
-  return workspaceId ? { live, workspaceId } : null;
+  const session = { ...live, background: agent.background };
+  const page = pageOf(session, project);
+  return page ? { live, project, page, held: isHeld(session, project) } : null;
 }
-type Chat = NonNullable<Awaited<ReturnType<typeof readChat>>>;
+export type Chat = NonNullable<Awaited<ReturnType<typeof readChat>>>;
 
 /** An open session may still have the tool after its category or workspace has changed. */
 export async function pageCaller(agent: PluginHookAgent, paseo: PaseoApi): Promise<Chat> {
   const chat = await readChat(agent, paseo);
-  if (!chat || chat.workspaceId !== agent.workspaceId) throw new Error("only an active orche session in this workspace can use work_page");
+  if (!chat || chat.live.workspaceId !== agent.workspaceId) throw new Error("only an active orche session in this workspace can use work_page");
   return chat;
 }
 
 function canRestore({ live }: Chat): boolean {
   const asking = modeToHold(live.provider, null);
-  return !labeledReadOnly(live) && asking !== null && live.currentModeId === asking;
+  return canBeHeld(live) && !labeledReadOnly(live) && asking !== null && live.currentModeId === asking;
 }
 
 interface Turn {
   id: string;
-  endedWorkspace?: string;
+  endedPage?: string;
 }
 const turns = new Map<string, Turn>();
 
-/** Capture the turn before waiting. A late deletion must never authorize a different turn. */
-export async function endWork(agent: PluginHookAgent, paseo: PaseoApi, deletePage: (workspaceId: string) => Promise<void>): Promise<void> {
+/**
+ * Capture the turn before waiting. A late deletion must never authorize a different turn. `deletePage` answers which page it
+ * deleted: another than the chat's own never held it. Answers whether it was the one that did.
+ */
+export async function endWork(agent: PluginHookAgent, paseo: PaseoApi, deletePage: (chat: Chat) => Promise<string>): Promise<boolean> {
   const turn = turns.get(agent.id);
   const chat = await pageCaller(agent, paseo);
   const held = canRestore(chat);
-  await deletePage(chat.workspaceId);
-  if (turn && held) turn.endedWorkspace = chat.workspaceId;
+  const isOwn = (await deletePage(chat)) === chat.page;
+  if (turn && held && isOwn) turn.endedPage = chat.page;
+  return isOwn && canBeHeld(chat.live);
 }
 
 /** Null = the chat keeps its mode. The profiles are read for a raising alone: a chat is held whether they can be read or not. */
-function modeToSet(chat: Chat, endedWorkspace: string | undefined): string | null {
+function modeToSet(chat: Chat, endedPage: string | undefined): string | null {
   const { provider, model, currentModeId } = chat.live;
-  if (workIsOpen(chat.workspaceId)) return modeToHold(provider, currentModeId);
-  if (chat.workspaceId !== endedWorkspace || !canRestore(chat)) return null;
+  if (chat.held) return modeToHold(provider, currentModeId);
+  if (chat.page !== endedPage || !canRestore(chat)) return null;
   const config = readConfigFile();
   if (!config) throw new Error("the profiles cannot be read from Paseo's config.json");
   const modes = new Set(config.profiles.filter((profile) => profile.provider === provider && profile.model === (model ?? null)).map(({ modeId }) => modeId));
@@ -63,10 +71,10 @@ function modeToSet(chat: Chat, endedWorkspace: string | undefined): string | nul
 }
 
 /** The plugin API cannot change a mode, so the daemon is asked, which refuses when the chat has gone to another provider meanwhile. */
-async function setModeByRule(agent: PluginHookAgent, endedWorkspace: string | undefined, paseo: PaseoApi, connect: typeof withDaemon): Promise<void> {
+async function setModeByRule(agent: PluginHookAgent, endedPage: string | undefined, paseo: PaseoApi, connect: typeof withDaemon): Promise<void> {
   const decide = async () => {
     const chat = await readChat(agent, paseo);
-    const mode = chat && modeToSet(chat, endedWorkspace);
+    const mode = chat && modeToSet(chat, endedPage);
     return mode && { mode, provider: chat.live.provider };
   };
   // Reaching the daemon takes long, so it is done only when there seems to be something to change.
@@ -85,7 +93,7 @@ export function addOrchestratorHold(server: PluginServerContext, connect: typeof
         if (!response) return;
         const chat = await readChat(agent, paseo);
         // In another mode the user has raised it by hand, which frees the chat until the turn ends.
-        if (!chat || !workIsOpen(chat.workspaceId) || !isAsking(chat.live.provider, chat.live.currentModeId)) return;
+        if (!chat?.held || !isAsking(chat.live.provider, chat.live.currentModeId)) return;
         // A hold can deny edits but must not approve delegation on behalf of a read-only session.
         const { provider, currentModeId } = chat.live;
         if (response.behavior === "allow" && (labeledReadOnly(chat.live) || currentModeId === readOnlyModeForProvider(provider, null, false))) return;
@@ -106,7 +114,7 @@ export function addOrchestratorHold(server: PluginServerContext, connect: typeof
       const its = turn?.id === turnId ? turn : undefined;
       if (its) turns.delete(agent.id);
       try {
-        await setModeByRule(agent, its?.endedWorkspace, paseo, connect);
+        await setModeByRule(agent, its?.endedPage, paseo, connect);
       } catch (err) {
         console.error("[model-router] mode of an orchestrator not set at the end of its turn:", err);
       }

@@ -36,6 +36,10 @@ const TOOLS: Readonly<Record<Audience, readonly SessionTool[]>> = {
   none: [],
 };
 
+/** Of the queue's workers its orchestrators alone hand out work. */
+const toolsOf = (audience: Audience, category: Category): readonly SessionTool[] =>
+  audience === "queue" && category === "orche" ? ["pick_model"] : TOOLS[audience];
+
 export interface PartSources {
   policy(): Promise<RouterSettings | null>;
   roster(): Promise<Roster | null>;
@@ -52,7 +56,7 @@ const DEV_FILES = ["dev.md"];
 
 /** Whether a session is told how to give work to others: never without `pick_model`. Art and writing are done in the session itself (it may still ask). */
 const handsOutWork = (audience: Audience, category: Category): boolean =>
-  TOOLS[audience].includes("pick_model") && (category === "orche" || category === "dev");
+  toolsOf(audience, category).includes("pick_model") && (category === "orche" || category === "dev");
 
 /** Which of prompts/*.md a session is given. */
 export function promptFiles(audience: Exclude<Audience, "none">, category: Category): string[] {
@@ -73,9 +77,7 @@ interface Given {
 /** `models` = the model the session opens with, when it is known; a caller that asks for a kind of session names all it wants the rules of. */
 export async function sessionParts(session: SessionFacts & { cwd: string }, models: readonly string[], from: PartSources): Promise<Given> {
   const given = await partsOfKind(session, models, from);
-  const workspaceId = pageWorkspace(session);
-  if (!workspaceId) return given;
-  const text = await workPrompt(workspaceId);
+  const text = await workPrompt(session);
   // Last, as it changes the most.
   return text ? { ...given, parts: [...given.parts, { id: "work-page", title: "작업 개요", source: "work_page", text }] } : given;
 }
@@ -86,22 +88,24 @@ export async function partsOfKind(session: SessionFacts & { cwd: string }, model
   // To every session of the model, queue workers, background helpers and those Paseo runs for itself included.
   const rules = (await Promise.all(models.map((model) => modelRules(model, from.dir)))).flat();
   const audience = sessionAudience(session);
-  const tools: readonly SessionTool[] = pageWorkspace(session) ? [...TOOLS[audience], "work_page"] : TOOLS[audience];
-  if (audience === "none") return { parts: rules, tools };
   const category = sessionCategory(session);
+  const own = toolsOf(audience, category);
+  const tools: readonly SessionTool[] = pageWorkspace(session) ? [...own, "work_page"] : own;
+  if (audience === "none") return { parts: rules, tools };
   const prompts = await promptParts(promptFiles(audience, category), from.dir);
-  // Readers and queue workers receive the same instructions in every category.
-  if (audience === "queue" || audience === "reader") return { parts: [...rules, ...prompts], tools };
-  // Only what to inject is read here, so the defaults do.
-  const settings = (await from.policy()) ?? DEFAULT_ROUTER_SETTINGS;
   const handsOut = handsOutWork(audience, category);
+  // Only what to inject is read here, so the defaults do.
+  const isHinted = handsOut && ((await from.policy()) ?? DEFAULT_ROUTER_SETTINGS).injectSystemPromptHint;
+  const hint = isHinted ? [{ id: "hint", title: "pick_model 안내", source: "server/session-parts.ts", text: HINT }] : [];
+  // Readers and queue workers receive the same instructions in every category.
+  if (audience === "queue" || audience === "reader") return { parts: [...rules, ...hint, ...prompts], tools };
   // Only the user calls an employee by a nickname.
   const nicknames = audience === "root" && handsOut ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
   const memory = audience === "helper" ? [] : await memoryPrompt(from.memory, category, session.cwd);
   return {
     parts: [
       ...rules,
-      ...(settings.injectSystemPromptHint && handsOut ? [{ id: "hint", title: "pick_model 안내", source: "server/session-parts.ts", text: HINT }] : []),
+      ...hint,
       categoryPart(category, from.dir),
       ...prompts,
       ...(nicknames ? [{ id: "staff", title: "직원 별명", source: "직원 화면", text: nicknames }] : []),

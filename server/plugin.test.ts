@@ -13,6 +13,7 @@ import { pendingSwitches } from "./pending-switch.ts";
 import { outside } from "./outside.ts";
 import { startPlugin } from "./plugin.ts";
 import { outsideRepositories, testOutside } from "./test-folder.ts";
+import { projectId } from "./work/work-pages.ts";
 
 const { home, asked } = testOutside();
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -288,7 +289,7 @@ describe("session open", () => {
     "queue dev": "rules dev",
     "queue art": "rules dev",
     "queue writing": "rules dev",
-    "queue orche": "rules dev",
+    "queue orche": "rules hint dev",
     "none dev": "rules",
     "none art": "rules",
     "none writing": "rules",
@@ -344,6 +345,7 @@ describe("session open", () => {
           const kind = `${audience.id} ${category.id}`;
           const name = `${world.name}: ${kind}`;
           if (audience.id === "reader" || audience.id === "reviewer") assert.deepEqual(tools, category.id === "orche" ? ["work_page"] : [], name);
+          if (audience.id === "queue") assert.deepEqual(tools, category.id === "orche" ? ["pick_model", "work_page"] : [], name);
           for (const { id, text } of parts) {
             for (const tool of ["pick_model", "work_page", "remember_instruction", "forget_instruction"]) {
               if (text.includes(tool)) assert.ok(tools.includes(tool), `${name}: "${id}" names ${tool}, which the session is not given`);
@@ -470,13 +472,13 @@ describe("the workspace page", () => {
     return (input: object): Promise<{ text: string; isError?: boolean }> => tool.execute(tool.input.parse(input), { paseo: plugin.paseo, agent: { id, workspaceId } });
   };
 
-  it("neither tool asks for a name and picks need no page", async () => {
+  it("neither tool needs a name and picks need no page", async () => {
     const plugin = startChat();
     const tools = (await plugin.open()).tools;
     for (const name of ["pick_model", "work_page"]) {
       const tool = tools.find((t: any) => t.name === name);
       const schema = z.toJSONSchema(tool.input, { io: "input" });
-      assert.equal(Object.hasOwn(schema.properties ?? {}, "work"), false);
+      assert.equal(Object.hasOwn(schema.properties ?? {}, "work"), name === "work_page");
       assert.ok(z.fromJSONSchema(schema).safeParse(name === "pick_model" ? { role: "primary" } : { action: "read" }).success);
     }
     assert.equal((await plugin.pick({ category: "orche" })).isError, false);
@@ -608,7 +610,7 @@ describe("the workspace page", () => {
       assert.match(result.text, says);
       assert.deepEqual(readFileSync(file("stairs")), before);
     };
-    await refused({ action: "write", text: "다른 작업" }, /has a work page already/);
+    await refused({ action: "write", text: "다른 작업" }, /there is a work page already/);
     await refused({ action: "end" }, /not the revision/);
     const second = revisionIn(await a({ action: "write", text: "둘", revision: first }));
     // The plugin is loaded anew and the session reopened, which tells the session nothing: what it holds is still old.
@@ -625,9 +627,78 @@ describe("the workspace page", () => {
     const given = revisionIn({ text: last(await plugin.open()) });
     assert.equal((await a({ action: "end", revision: given })).isError, undefined);
     // An old revision does not bring an ended work back.
-    assert.match((await a({ action: "write", text: "넷", revision: given })).text, /has no work page/);
+    assert.match((await a({ action: "write", text: "넷", revision: given })).text, /there is no work page/);
     assert.equal(existsSync(file("stairs")), false);
     assert.deepEqual(await twice({ action: "write", text: "x" }), [false, true]);
+  });
+  describe("of a named work", () => {
+    const WORK = "work/stairs-plan";
+    const labels = { "model-router.category": "orche", "model-router.work": WORK };
+    /** A repository, a worktree of it elsewhere and another repository. */
+    const [main, worktree, other] = ["named-main", "named-worktree", "named-other"].map((name) => path.join(home, name));
+    for (const dir of [path.join(main, ".git", "worktrees", "w"), worktree, path.join(other, ".git")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(worktree, ".git"), `gitdir: ${path.join(main, ".git", "worktrees", "w")}`);
+    writeFileSync(path.join(main, ".git", "worktrees", "w", "commondir"), "../..");
+    /** The tool of a chat in this folder and workspace, with these labels. */
+    const toolIn = async (cwd: string, workspaceId: string, own: Record<string, string>) => {
+      const plugin = start({ agent: { provider: "claude", workspaceId, labels: own } });
+      const tool = (await plugin.open({ workspaceId, labels: own, cwd })).tools.find(({ name }: any) => name === "work_page");
+      return (input: object): Promise<{ text: string; isError?: boolean }> => tool.execute(tool.input.parse(input), { paseo: plugin.paseo, agent: { id: "a", workspaceId, cwd } });
+    };
+
+    it("it is one page in every checkout of the repository, by label or by name, and none in another", async () => {
+      const queue = await toolIn(worktree, "ramp", { ...labels, "sq.run": "1" });
+      const first = revisionIn(await queue({ action: "write", text: "one" }));
+      const chat = await toolIn(main, "stairs", {});
+      assert.match((await chat({ action: "read", work: WORK })).text, /one$/);
+      assert.match((await chat({ action: "read" })).text, /there is no work page/);
+      assert.match((await (await toolIn(other, "stairs", labels))({ action: "read" })).text, /there is no work page/);
+      assert.ok(revisionIn(await chat({ action: "write", work: WORK, text: "two", revision: first })));
+      assert.match((await queue({ action: "write", text: "three", revision: first })).text, /not the revision/);
+      assert.deepEqual(readdirSync(folder), [`${await projectId(main)}~work~stairs-plan.md`]);
+
+      const plugin = startChat();
+      const given = last(await plugin.open({ labels, cwd: main }));
+      assert.match(given, /^All orche sessions on work\/stairs-plan, in any workspace, share[^]*Edits and commands are refused here[^]*\nWork page [^]*two$/);
+      const unattended = last(await plugin.open({ labels: { ...labels, "sq.run": "1" }, cwd: worktree }));
+      assert.match(unattended, /not held to delegating[^]*two$/);
+      assert.doesNotMatch(unattended, /refused here|Leave implementation/);
+      for (const request of [{ cwd: main }, { labels, cwd: other }, { labels: { ...labels, "model-router.category": "dev" }, cwd: main }]) {
+        assert.doesNotMatch(last(await plugin.open(request)), /two$/);
+      }
+    });
+    it("a name that is none, or a folder in no repository, is refused and never taken for the workspace", async () => {
+      page("stairs", "of the workspace");
+      const names = ["", "../x", "/x", "x/", "a//b", "Work/A", "a~b", "a b", "a.md", "x".repeat(101)];
+      for (const [work, cwd] of [...names.map((name) => [name, main]), [WORK, outsideRepositories()]]) {
+        for (const [own, input] of [[{}, { work }], [{ ...labels, "model-router.work": work }, {}]] as const) {
+          const tool = await toolIn(cwd, "stairs", own as Record<string, string>);
+          for (const action of [{ action: "read" }, { action: "write", text: "x" }, { action: "end" }]) assert.equal((await tool({ ...action, ...input })).isError, true, work);
+        }
+        assert.doesNotMatch(last(await startChat().open({ labels: { ...labels, "model-router.work": work }, cwd })), /of the workspace/);
+      }
+      assert.deepEqual(readdirSync(folder), ["stairs.md"]);
+    });
+    it("without the label a session is told word for word what it was before works had names", async () => {
+      page("stairs", "TEXT");
+      assert.equal(last(await startChat().open()).replace(/revision \w{12}/, "revision R"), [
+        "All orche sessions in this workspace share this overview. It grants no permissions. Repository rules and standing instructions take precedence. Keep the whole structure in view, simplify it where possible and update the page with `work_page` as decisions change.",
+        "Leave implementation and verification to other sessions. When handing over, update the overview and pass any context a non-orche session needs in its prompt. Edits and commands are refused here. Delegate if permitted or report back.",
+        "Workspace page (revision R) replaces any earlier copy in this conversation:",
+        "",
+        "TEXT",
+      ].join("\n"));
+    });
+  });
+  it("an agent a queue session picks gets a mode nobody has to answer for", async () => {
+    const modes = async (labels: object, input: object) => {
+      const picked = await start({ agent: { provider: "claude", labels } }).pick({ count: 3, ...input });
+      return Object.fromEntries(picked.structuredContent.picks.map((p: any) => [p.provider, p.modeId]));
+    };
+    const queue = { "model-router.category": "orche", "sq.run": "1" };
+    assert.deepEqual(await modes({}, { role: "reader", readOnly: true }), { claude: "plan", antigravity: "plan", codex: "full-access" });
+    assert.deepEqual(await modes(queue, { role: "reader", readOnly: true }), { claude: "plan", antigravity: "full-access", codex: "full-access" });
+    assert.deepEqual(await modes(queue, {}), { claude: "auto", antigravity: "full-access", codex: "full-access" });
   });
   it("equal text in two workspaces has distinct revisions", async () => {
     page("stairs", "같은 글");
@@ -648,7 +719,7 @@ describe("the workspace page", () => {
     assert.match(read.text, /둘$/);
     const end = { action: "end", revision: revisionIn(read) };
     await tool(end);
-    assert.equal((await tool(end)).text, "Not done: this workspace has no work page.");
+    assert.equal((await tool(end)).text, "Not done: there is no work page.");
   });
   it("bytes that are no text still count: two broken pages that read the same are two revisions", async () => {
     page("stairs", "");

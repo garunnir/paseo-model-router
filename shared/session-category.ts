@@ -23,6 +23,8 @@ const READER_LABEL = "model-router.reader";
 
 /** Queue workers carry this label (session-queue runner). */
 export const QUEUE_WORKER_LABEL = "sq.run";
+/** Label: the work a session is on, named as the queue names its branches. Its page then takes the place of the workspace's. */
+export const WORK_LABEL = "model-router.work";
 /** Paseo puts it on every agent another agent created, unless that one was created `detached`. */
 const PARENT_LABEL = "paseo.parent-agent-id";
 
@@ -88,6 +90,9 @@ export function sessionOf(audience: Audience, category: Category): SessionFacts 
 export function pageWorkspace(session: SessionFacts): string | null {
   return session.purpose !== "history" && session.workspaceId && sessionCategory(session) === "orche" ? session.workspaceId : null;
 }
+
+/** The queue's sessions run unattended: nobody is there to raise a mode, and the runner denies whatever they ask. */
+export const canBeHeld = (session: SessionFacts): boolean => sessionAudience(session) !== "queue";
 
 export const labeledReadOnly = ({ labels }: SessionFacts): boolean => labels?.[READ_ONLY_LABEL] === "true";
 
