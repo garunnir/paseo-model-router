@@ -1,7 +1,7 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
@@ -25,6 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   mock.restoreAll();
+  rmSync(outside().usualPluginDir, { recursive: true, force: true });
   rmSync(pages, { recursive: true, force: true });
 });
 
@@ -160,7 +161,7 @@ describe("what a held chat may do", () => {
     ["a tool of another MCP server", { ...pick, mcp: { server: "unity-mcp", tool: "Unity_RunCommand" } }, "deny"],
     ["one that is said to read", { ...pick, mcp: { server: "unity-mcp", tool: "x" }, detail: { type: "read", filePath: "a" } }, "deny"],
     ["a tool that only has the name of one of Paseo's", { kind: "tool", name: "pick_model" }, "deny"],
-    ["a file read outside its folders", { kind: "tool", name: "Read", detail: { type: "read", filePath: "Z:/other/dev.md" } }, "allow"],
+    ["a file read outside its folders", { kind: "tool", name: "Read", detail: { type: "read", filePath: "/other/dev.md" } }, "allow"],
     ["a search", { kind: "tool", name: "Grep", detail: { type: "search", query: "x" } }, "allow"],
     ["a web page", { kind: "tool", name: "WebFetch", detail: { type: "fetch", url: "https://example.com" } }, "allow"],
     ["a subagent of the provider's own", { kind: "tool", name: "Agent", detail: { type: "sub_agent" } }, "deny"],
@@ -272,15 +273,17 @@ describe("the mode of a held chat", () => {
     assert.deepEqual(chat.modes, []);
   });
   it("it is lowered also while Paseo's config, and with it the profiles, cannot be read", async () => {
-    const chat = start({ labels: root, currentModeId: "bypassPermissions" });
-    writeFileSync(path.join(home, "config.json"), "{");
-    // The page is then looked for where the plugin usually is.
+    // The page is then looked for where the plugin usually is, and there alone.
     const usual = path.join(outside().usualPluginDir, "work-pages");
-    mkdirSync(usual, { recursive: true });
-    writeFileSync(path.join(usual, "stairs.md"), "계단");
+    writeFileSync(path.join(home, "config.json"), "{");
+    const elsewhere = start({ labels: root, currentModeId: "bypassPermissions" });
+    await elsewhere.turnEnds();
+    assert.deepEqual(elsewhere.modes, []);
+    mkdirSync(path.dirname(usual), { recursive: true });
+    renameSync(pages, usual);
+    const chat = start({ labels: root, currentModeId: "bypassPermissions" });
     await chat.turnEnds();
     assert.deepEqual(chat.modes, [["a", "default", "claude"]]);
-    rmSync(usual, { recursive: true });
   });
   it("the daemon is reached only for a chat whose mode is to change", async () => {
     let reached = 0;
