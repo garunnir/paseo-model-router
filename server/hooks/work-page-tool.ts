@@ -1,8 +1,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { canBeHeld } from "../../shared/session-category.ts";
-import { modelFamily } from "../routing/provider-traits.ts";
-import { checkPremises, lineProblem, readValues, reviewerProblem } from "../work/premises.ts";
+import { checkPremises } from "../work/premises.ts";
 import { endWorkPage, namedPage, PAGE_MAX_BYTES, readWorkPage, writeWorkPage } from "../work/work-pages.ts";
 import { REFUSED_HERE } from "../work/work-prompt.ts";
 import { latestTypedMessage } from "../memory/latest-typed.ts";
@@ -39,21 +38,10 @@ export function createWorkPageTool() {
           return { text: `Revision ${given.revision}:\n\n${given.text}` };
         }
         let premises = "";
-        const written = await writeWorkPage(page, text ?? "", revision, async (before) => {
-          premises = await checkPremises(before, text ?? "", {
-            values: readValues,
-            lineProblem: (file, line) => lineProblem(agent.cwd, file, line),
-            // A turn that cannot be told is not the user's.
-            typedByUser: async () => (await latestTypedMessage(paseo, agent.id).catch(() => null)) !== null,
-            async reviewer(id, measuredAt) {
-              if (id === agent.id) return { problem: "that is yourself" };
-              const its = (await paseo.agents.ref(id).refresh().catch(() => null))?.agent;
-              const problem = reviewerProblem(its, measuredAt);
-              if (problem || !its) return { problem: problem ?? undefined };
-              const family = modelFamily(its.provider, its.model ?? null);
-              return family && family === modelFamily(chat.live.provider, chat.live.model ?? null) ? { remark: `The reviewer ${id} is of your own model family, ${family}` } : {};
-            },
-          });
+        const written = await writeWorkPage(page, text ?? "", revision, (before) => {
+          // A turn that cannot be told is not the user's.
+          const check = checkPremises(before, text ?? "", agent.id, async () => (await latestTypedMessage(paseo, agent.id).catch(() => null)) !== null);
+          return check && (async () => void (premises = await check()));
         });
         if (page !== chat.page || !canBeHeld(chat.live)) return { text: `Written, revision ${written}. It does not hold this chat.${premises}` };
         return { text: `Written, revision ${written}. All orche sessions here share this page. From your next turn on: ${REFUSED_HERE}${premises}` };

@@ -2,6 +2,8 @@
 
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -42,11 +44,9 @@ interface World {
   /** The chat's record; "unreadable" = the daemon neither gives nor changes it. */
   agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
-  messages?: [string | undefined, string][] | "unreadable";
+  messages?: [string | undefined, string][] | "unreadable" | "never";
   /** Explicit timeline entries (including `tool_call` heartbeats/agent_finished and `turnId`), oldest first. */
   timeline?: Array<{ turnId?: string; item: Record<string, unknown> }>;
-  /** Records of agents other than the chat, by ID. */
-  others?: Record<string, object>;
   /** Paseo does not answer for its config. */
   daemon?: "down";
 }
@@ -99,6 +99,7 @@ function start(world: World) {
     agents: { ref: (agentId: string) => ({ timeline: {
       refetch: async (opts?: { direction?: string; limit?: number; wholeTurns?: boolean }) => {
         if (world.messages === "unreadable") throw new Error("no timeline");
+        if (world.messages === "never") return new Promise<never>(() => {});
         const all = world.timeline
           ? [...world.timeline]
           : [
@@ -123,7 +124,6 @@ function start(world: World) {
       append: async (item: any) => void rows.push({ agentId, ...item }),
     }, refresh: async () => {
       if (world.agent === "unreadable") throw new Error("no record");
-      if (world.others?.[agentId]) return { agent: world.others[agentId] };
       return { agent: { workspaceId: "stairs", status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } };
     }, setMetadata: async (patch: object) => {
       if (world.agent === "unreadable") throw new Error("no record");
@@ -698,33 +698,51 @@ describe("the workspace page", () => {
       ].join("\n"));
     });
   });
+  it("changes to a page are made in the order they were asked for, whatever they are", async () => {
+    const tool = await toolOf(startChat(), "a");
+    const PLAIN = "Written, revision R. All orche sessions here share this page. From your next turn on: Edits and commands are refused here. Delegate if permitted or report back.";
+    const STALE = "Not done: that is not the revision of the page as it now stands. Read it again before you change it.";
+    const NONE = "Not done: there is no work page.";
+    const THERE = "Not done: there is a work page already. To replace it, read it and pass its revision.";
+    const ENDED = "Workspace page deleted. Only this chat may return to its profile mode at turn end. Read-only sessions keep their restrictions.";
+    const replace = (revision?: string) => ({ action: "write", text: "new", revision });
+    const other = (revision?: string) => ({ action: "write", text: "other", revision });
+    const end = (revision?: string) => ({ action: "end", revision });
+    const create = () => ({ action: "write", text: "made" });
+    for (const [asked, says, left] of [
+      [[replace, end], [PLAIN, STALE], "new"], [[end, replace], [ENDED, NONE], null],
+      [[replace, other], [PLAIN, STALE], "new"], [[other, replace], [PLAIN, STALE], "other"],
+      [[replace, create], [PLAIN, THERE], "new"], [[create, replace], [THERE, PLAIN], "new"],
+      [[end, create], [ENDED, PLAIN], "made"], [[create, end], [THERE, ENDED], null],
+    ] as const) {
+      rmSync(folder, { recursive: true, force: true });
+      const revision = revisionIn(await tool({ action: "write", text: "hello" }));
+      const answers = await Promise.all(asked.map((input) => tool(input(revision))));
+      const name = asked.map((input) => input.name).join(", then ");
+      assert.deepEqual(answers.map(({ text }) => text.replace(/revision \w{12}/, "revision R")), says, name);
+      assert.equal(existsSync(file("stairs")) ? readFileSync(file("stairs"), "utf8") : null, left, name);
+    }
+  });
   describe("with a premise block", () => {
     /** What four mistakes of one work were made with (2026-12-28). */
     const checkout = path.join(home, "premise-checkout");
     const values = path.join(home, "premise-values");
-    const camera = "Assets/Dist/Scripts/Camera/GroundView/CameraGroundView.cs";
+    const camera = "Assets/Dist/Scripts/Camera/GroundView/CameraGroundView.cs:87";
     const FRAME = [
       `values ${values}`,
       "scope Assets/Dist/Scripts/Map/** Assets/Dist/Scripts/WorldGen/**",
       "goal install_frame | mean@3x2.5km | 58.8 -> 0.588 ms | frame.md",
     ];
     const RAY = "assume C.ray_max | max | 225 m ±10% | c-plan2.md:146";
-    const CAUSE = `cause C.ray_max | ${camera}:87`;
+    const CAUSE = `cause C.ray_max | ${camera}`;
     const block = (...rows: string[]) => ["# Hitch", "", "```premise", ...rows, "```", "", "Notes."].join("\n");
     const measured = (unit: string, ...rows: object[]) => writeFileSync(path.join(values, `${unit}.values.json`), JSON.stringify({ v: 1, unit, values: rows }));
     const ray = (value: number, more: object = {}) => ({ name: "C.ray_max", side: "new", stat: "max", value, unit: "m", from: "c0b/foot1.log", valid: true, ...more });
     const today = { name: "C.prep_max", side: "now", stat: "max", value: 46.0, unit: "ms" };
-    const REVIEWER = "11111111-2222-4333-8444-555555555555";
-    const review = `review C | ${REVIEWER}`;
-    const reviewer = (more: object = {}) => ({
-      id: REVIEWER, provider: "codex", model: "gpt-6.3-astra", status: "idle", createdAt: new Date(Date.now() + 60_000).toISOString(),
-      labels: { "model-router.origin": "delegated", "model-router.readOnly": "true" }, ...more,
-    });
     const typed: World = { messages: [["msg_1798000000000_a1b2c3", "바꿔"]] };
     const byAgent: World = { messages: [["agent-message-1", "change it"]] };
     beforeEach(() => {
-      for (const dir of [values, path.join(checkout, ".git"), path.dirname(path.join(checkout, camera))]) mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(checkout, camera), "line\n".repeat(120));
+      for (const dir of [values, path.join(checkout, ".git")]) mkdirSync(dir, { recursive: true });
     });
     afterEach(() => [values, checkout].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
@@ -761,43 +779,38 @@ describe("the workspace page", () => {
       passes(await write(moved, { world: typed }));
     });
     it("a kill line without today's value is refused, every missing field named at once", async () => {
-      refused(await write(block(...FRAME, "kill C.prep_max | max | stop > 10 ms", "kill C.flush | stop > 6")), /C\.prep_max.*today's value.*source/, /C\.flush.*statistic.*today's value.*unit.*source/);
+      refused(await write(block(...FRAME, "kill C.prep_max | max | stop > 10 ms", "kill C.flush")), /C\.prep_max.*today's value.*source/, /C\.flush.*statistic.*today's value.*unit.*source/);
       const line = "kill C.prep_max | max | now 46.0 ms | stop > 46.0 ms | c0c.values.json";
-      refused(await write(block(...FRAME, line)), /c0c\.values\.json/);
+      refused(await write(block(...FRAME, line.replace(" now 46.0 ms ", "  "))), /kill C\.prep_max: no today's value in field 2\. Form/);
+      refused(await write(block(...FRAME, line)), /now 46 ms, but c0c\.values\.json is not in the/);
       measured("c0c", today);
-      refused(await write(block(...FRAME, line.replace("now 46.0", "now 10"))), /46 ms/);
+      refused(await write(block(...FRAME, line.replace("now 46.0", "now 10"))), /now 10 ms, but c0c\.values\.json has 46 ms/);
       passes(await write(block(...FRAME, line)));
     });
-    it("667 m measured against 225 m assumed takes no verdict until its cause is named", async () => {
-      passes(await write(block(...FRAME, RAY)));
+    it("667 m measured against 225 m assumed is told at a write, which passes", async () => {
       measured("c0b", ray(667));
-      // To write down what is, passes; to decide on it does not.
       const noted = await write(block(...FRAME, RAY));
       passes(noted);
       assert.match(noted.text, /225 m ±10%.*667 m.*c0b\.values\.json/);
-      refused(await write(block(...FRAME, RAY, "try C | stopped")), /C\.ray_max.*667 m/);
-      refused(await write(block(...FRAME, RAY, "try C | stopped", "cause C.ray_max | open:c0d")), /C\.ray_max/);
-      refused(await write(block(...FRAME, RAY, "try C | stopped", "cause C.ray_max | Assets/Dist/Scripts/Map/None.cs:3")), /None\.cs/);
-      refused(await write(block(...FRAME, RAY, "try C | stopped", CAUSE.replace(":87", ":870"))), /:870/);
-      const inside = [FRAME[0], "scope Assets/Dist/Scripts/**", FRAME[2]];
-      passes(await write(block(...inside, RAY, "try C | stopped", CAUSE), { world: typed }));
     });
-    it("a cause outside the scope takes no verdict until a reviewer that qualifies is named", async () => {
+    it("667 m measured against 225 m assumed takes no verdict before a cause has its path and line", async () => {
+      measured("c0b", ray(667));
+      const inside = [FRAME[0], "scope Assets/Dist/Scripts", FRAME[2]];
+      // Marked by the user, so that the mismatch alone is in the way.
+      for (const verdict of ["stopped | user", "recommend"]) {
+        refused(await write(block(...inside, RAY, `try C | ${verdict}`), { world: typed }), /has 1 problem:/, /assumed 225 m.*measured 667 m/);
+        refused(await write(block(...inside, RAY, `try C | ${verdict}`, "cause C.ray_max | open:c0d"), { world: typed }), /assumed 225 m.*measured 667 m/);
+      }
+      passes(await write(block(...inside, RAY, "try C | stopped", CAUSE)));
+    });
+    it("a cause outside the scope takes no verdict until that cause was reviewed, by another agent", async () => {
       measured("c0b", ray(667));
       const page = (...rows: string[]) => block(...FRAME, RAY, CAUSE, "try C | recommend", ...rows);
-      refused(await write(page()), /CameraGroundView\.cs/, /[Rr]eview/, /Who owns this value/);
-      refused(await write(page("review C | a")), /yourself/);
-      for (const [more, says] of [
-        [{ labels: {} }, /read-only/],
-        [{ createdAt: "2026-12-01T00:00:00.000Z" }, /before/],
-        [{ status: "running" }, /still/],
-      ] as const) refused(await write(page(review), { world: { others: { [REVIEWER]: reviewer(more) } } }), says);
-      for (const [own, family] of [[{}, false], [{ provider: "claude", model: "claude-opus-5-6" }, true]] as const) {
-        rmSync(folder, { recursive: true, force: true });
-        const done = await write(page(review), { world: { others: { [REVIEWER]: reviewer(own) } } });
-        passes(done);
-        assert.equal(/family/.test(done.text), family);
-      }
+      refused(await write(page()), /CameraGroundView\.cs:87, is outside the scope/, /Who owns this value/, /`review Assets.*CameraGroundView\.cs:87 \| <its agent ID>`/);
+      refused(await write(page(`review ${camera} | a`)), /yourself/);
+      refused(await write(page("review Assets/Other.cs:1 | reviewer")), /Review due/);
+      passes(await write(page(`review ${camera} | reviewer`)));
+      passes(await (await chatOf()).pick({}));
     });
     it("picks for building wait for the cause, of a workspace's page and of a named work's alike; others do not", async () => {
       const labels = { "model-router.category": "orche", "model-router.work": "world-streaming-hitch" };
@@ -823,8 +836,48 @@ describe("the workspace page", () => {
         const second = await chat.page({ action: "write", text: block(...FRAME, RAY, "cause C.ray_max | open:c0d"), revision: revisionIn(first) });
         assert.deepEqual(await chat.pick({}), free);
         await chat.page({ action: "write", text: block(...FRAME, RAY, CAUSE), revision: revisionIn(second) });
-        refused(await chat.pick({}), /outside/, /review C/);
+        refused(await chat.pick({}), /outside the scope/);
         assert.match((await chat.pick({ readOnly: true })).text, /Who owns this value/);
+      }
+    });
+    it("a turn that a notice started is not the user's, nor one that nobody can tell in time", async () => {
+      passes(await write(block(...FRAME)));
+      const moved = block(...FRAME).replace("0.588", "27.5");
+      const said = { turnId: "t1", item: { type: "user_message", text: "바꿔", clientMessageId: "msg_1798000000000_a1b2c3" } };
+      const notice = { turnId: "t2", item: { type: "tool_call", name: "agent_finished" } };
+      refused(await write(moved, { world: { timeline: [said, notice] } }), /goal install_frame: changed or removed/);
+      // The deadline does not keep a process alive by itself.
+      const alive = setInterval(() => {}, 100);
+      refused(await write(moved, { world: { messages: "never" } }), /goal install_frame: changed or removed/);
+      clearInterval(alive);
+      passes(await write(moved, { world: { timeline: [notice, { ...said, turnId: "t3" }] } }));
+    });
+    it("a page that is changed while a check is under way is not written over", async () => {
+      const chat = await chatOf({ world: typed });
+      const first = revisionIn(await chat.page({ action: "write", text: block(...FRAME) }));
+      const [slow, plain] = await Promise.all([
+        chat.page({ action: "write", text: block(...FRAME).replace("0.588", "27.5"), revision: first }),
+        chat.page({ action: "write", text: block(...FRAME, "try C | partial"), revision: first }),
+      ]);
+      assert.equal([slow, plain].filter(({ isError }) => isError).length, 1);
+      assert.match([slow, plain].find(({ isError }) => isError)!.text, /not the revision/);
+    });
+    it("the project of a folder is looked for only for a chat on a named work", async () => {
+      const looked = mock.method(fsPromises, "stat").mock;
+      syncBuiltinESMExports();
+      try {
+        const count = async (own: Tools, input: object = {}) => {
+          const chat = await chatOf(own);
+          looked.resetCalls();
+          await chat.pick(input);
+          return looked.calls.filter(({ arguments: [file] }) => String(file).endsWith(".git")).length;
+        };
+        assert.equal(await count({}), 0);
+        assert.equal(await count({ labels: { ...forUnit, "model-router.work": "x" } }), 0);
+        assert.ok((await count({ labels: { "model-router.category": "orche", "model-router.work": "x" } })) > 0);
+      } finally {
+        mock.restoreAll();
+        syncBuiltinESMExports();
       }
     });
     it("a gate that is broken lets picks through and says so, but no verdict", async () => {
@@ -839,7 +892,7 @@ describe("the workspace page", () => {
       assert.match(picked.text, /c0b\.values\.json/);
       assert.match(picked.structuredContent.warnings.join(), /c0b\.values\.json/);
       passes(await write(`${text}\nMore.`));
-      refused(await write(block(...FRAME, RAY, "try C | stopped | user")), /c0b\.values\.json/);
+      refused(await write(block(...FRAME, RAY, "try C | stopped | user"), { world: typed }), /has 1 problem.*\n.*c0b\.values\.json/);
       for (const broken of [block(...FRAME, "kill C.x"), "```premise\nvalues x"]) {
         page("stairs", broken);
         const passed = await (await chatOf()).pick({});

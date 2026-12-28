@@ -3,7 +3,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
-import { delegationLabels, sessionAudience, type SessionFacts } from "../../shared/session-category.ts";
+import { delegationLabels, pageWorkspace, sessionAudience, type SessionFacts, WORK_LABEL } from "../../shared/session-category.ts";
 import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
@@ -28,8 +28,10 @@ function parseAuthor(reviewOf: string) {
 
 /** By the caller's own page, of its workspace or of the work its label names. Null = no page, no block in it, or a page that cannot be read: nobody is stopped for that. */
 async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boolean) {
+  if (pageWorkspace(caller) === null) return null;
   try {
-    const key = pageOf(caller, await projectId(cwd));
+    // A project is looked for on the disk, and only the page of a named work needs one.
+    const key = pageOf(caller, caller.labels?.[WORK_LABEL] === undefined ? null : await projectId(cwd));
     const page = key && (await usableWorkPage(key));
     return page ? await premisesAtPick(page.text, readsOnly) : null;
   } catch (err) {

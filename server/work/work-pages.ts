@@ -138,21 +138,28 @@ const dropMark = (key: string) => rm(fileOf(key, MARK), { force: true });
 
 /**
  * Makes the page when no revision is passed, else replaces all of it. Answers its new revision; throws, with the reason, when it is refused.
- * `check` is given the text to be replaced, null when there is none, and throws to refuse. It may wait for the network, so it
- * runs before the change has its turn: a page changed meanwhile has another revision, and the write is refused.
+ * `checkOf` is given the text to be replaced, null when there is none, and says at once whether there is anything to check. A check
+ * may wait for the network, so it runs outside the turn and the write asks for another: a page changed meanwhile has another revision.
  */
-export async function writeWorkPage(key: string, text: string, revision?: string, check?: (before: string | null) => Promise<void>): Promise<string> {
+export async function writeWorkPage(key: string, text: string, revision?: string, checkOf?: (before: string | null) => (() => Promise<void>) | null): Promise<string> {
   const file = fileOf(key, PAGE);
   if (text.trim() === "") throw new Error("the text is empty");
   const size = Buffer.byteLength(text, "utf8");
   if (size > PAGE_MAX_BYTES) throw new Error(`the text has ${size} bytes of UTF-8, at most ${PAGE_MAX_BYTES} are allowed`);
-  if (check) await check((await inTurn(() => replacedPage(key, revision)))?.text ?? null);
-  return inTurn(async () => {
-    // A mark left from a page before this one would count its time against the new one.
-    if ((await replacedPage(key, revision)) === null) await dropMark(key);
-    await replaceFile(file, text);
-    return revisionOf(key, text);
-  });
+  const write = (isChecked: boolean) =>
+    inTurn(async () => {
+      const page = await replacedPage(key, revision);
+      const check = isChecked ? null : checkOf?.(page?.text ?? null);
+      if (check) return { check };
+      // A mark left from a page before this one would count its time against the new one.
+      if (!page) await dropMark(key);
+      await replaceFile(file, text);
+      return { written: revisionOf(key, text) };
+    });
+  const first = await write(false);
+  if (first.written !== undefined) return first.written;
+  await first.check();
+  return (await write(true)).written!;
 }
 
 /** Deletes the page, and its mark, which ends the work. Throws, with the reason, when it is refused. */

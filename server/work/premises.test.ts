@@ -1,33 +1,29 @@
 // The rules on the rows of a premise block. The four mistakes they were made for are replayed in `plugin.test.ts`, through the tools.
 
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { testFolder } from "../test-folder.ts";
-import { type Asked, checkPremises, premisesAtPick, readValues } from "./premises.ts";
+import { checkPremises, LIMITS, premisesAtPick, readBlock } from "./premises.ts";
 
-const folder = testFolder();
-const file = (unit: string) => path.join(folder, `${unit}.values.json`);
-const units = new Set<string>();
-const measured = (unit: string, text: string | object[]) => {
-  units.add(unit);
-  writeFileSync(file(unit), typeof text === "string" ? text : JSON.stringify({ v: 1, unit, values: text }));
-};
-afterEach(() => {
-  for (const unit of units) rmSync(file(unit), { force: true });
-  units.clear();
-});
+const root = testFolder();
+const folder = path.join(root, "values");
+beforeEach(() => mkdirSync(folder));
+afterEach(() => rmSync(folder, { recursive: true, force: true }));
+const measured = (unit: string, text: string | object[]) => writeFileSync(path.join(folder, `${unit}.values.json`), typeof text === "string" ? text : JSON.stringify({ v: 1, unit, values: text }));
 
 const value = (name: string, of: number, more: object = {}) => ({ name, side: "new", stat: "max", value: of, unit: "m", ...more });
 const block = (...rows: string[]) => ["```premise", `values ${folder}`, "scope Assets/Map/**", ...rows, "```"].join("\n");
 const RAY = "assume C.ray | max | 225 m ±10% | plan.md:146";
+const KILL = "kill C.ray | max | now 700 m | stop > 300 m | t.values.json";
+const today = (of = 700) => measured("t", [value("C.ray", of, { side: "now" })]);
 const INSIDE = "cause C.ray | Assets/Map/Ray.cs:3";
-const asked: Asked = { values: readValues, lineProblem: async () => null, typedByUser: async () => false, reviewer: async () => ({}) };
-const byUser: Asked = { ...asked, typedByUser: async () => true };
-const write = (before: string | null, after: string, by = asked) => checkPremises(before, after, by);
-const passes = async (before: string | null, after: string, by = asked) => void (await write(before, after, by));
-const refuses = (before: string | null, after: string, says: RegExp, by = asked) => assert.rejects(write(before, after, by), says);
+const OUTSIDE = "cause C.ray | Assets/Camera/View.cs:87";
+const [byAgent, byUser] = [async () => false, async () => true];
+const write = async (before: string | null, after: string, typed = byAgent) => (await checkPremises(before, after, "me", typed)?.()) ?? "";
+const passes = async (before: string | null, after: string, typed = byAgent) => void (await write(before, after, typed));
+const refuses = (before: string | null, after: string, says: RegExp, typed = byAgent) => assert.rejects(write(before, after, typed), says);
 const picks = async (page: string) => (await premisesAtPick(page, false))!;
 
 describe("a measurement against its row", () => {
@@ -36,18 +32,15 @@ describe("a measurement against its row", () => {
     assert.equal(await write(null, block(RAY)), "");
     measured("u", [value("C.ray", 225), value("C.ray", 248)]);
     assert.match(await write(null, block(RAY)), /assumed 225 m ±10% max, measured 248 m max \(u\.values\.json\)/);
-    measured("u", [value("C.ray", 6)]);
-    for (const [of, fits] of [["±1 m", true], ["+-1", true], ["±0.5", false]] as const) assert.equal((await write(null, block(`assume C.ray | max | 5 m ${of}`))) === "", fits);
   });
-  it("in another unit or of another statistic it is a mismatch, never converted", async () => {
-    for (const other of [{ unit: "km", value: 0.225 }, { stat: "mean" }, { stat: "max@2x3040m" }]) {
-      measured("u", [value("C.ray", 225, other)]);
-      assert.ok((await picks(block(RAY))).refusal);
-      await refuses(null, block(RAY, "try C | stopped | user"), /C\.ray/);
+  it("in another unit or of another statistic it is a mismatch, also beside one that fits", async () => {
+    for (const other of [{ unit: "km", value: 0.225 }, { stat: "mean" }, { stat: "MAX", value: 667 }]) {
+      for (const beside of [[], [value("C.ray", 225)]]) {
+        measured("u", [...beside, value("C.ray", 225, other)]);
+        assert.ok((await picks(block(RAY))).refusal);
+        await refuses(null, block(RAY, "try C | partial"), /C\.ray: assumed/);
+      }
     }
-    // Another statistic beside the one asked for says nothing against it.
-    measured("u", [value("C.ray", 225), value("C.ray", 90, { stat: "mean" })]);
-    assert.equal((await picks(block(RAY))).refusal, undefined);
   });
   it("that is not valid, of today or of another name does not count as measured; the name in no row is shown", async () => {
     measured("u", [value("C.ray", 667, { valid: false }), value("C.ray", 667, { side: "now" }), value("C.width", 1)]);
@@ -58,30 +51,75 @@ describe("a measurement against its row", () => {
     for (const verdict of ["kept", "continue", "recommend"]) await refuses(null, block(RAY, `try C | ${verdict}`), /Not measured yet: C\.ray max in m\. Tell the unit/);
     for (const verdict of ["reverted", "partial"]) await passes(null, block(RAY, `try C | ${verdict}`));
   });
-  it("in a file that cannot be read blocks the verdicts with the reason; a mark at the start of a file is no fault", async () => {
+});
+
+describe("what is read of the folder a page names", () => {
+  const says = async (why: RegExp) => {
+    await refuses(null, block(RAY, "try C | partial"), why);
+    assert.match(await write(null, block(RAY)), why);
+    const { refusal, notes } = await picks(block(RAY));
+    assert.equal(refusal, undefined);
+    assert.match(notes.join(), why);
+  };
+  it("a file that cannot be read blocks the verdicts with the reason; a mark at the start of a file is no fault", async () => {
     measured("u", `\uFEFF${JSON.stringify({ v: 1, unit: "u", values: [value("C.ray", 225)] })}`);
     assert.equal(await write(null, block(RAY, "try C | kept")), "");
     for (const [text, why] of [["{", /u\.values\.json: .*JSON/], ['{"v":2,"unit":"u","values":[]}', /u\.values\.json: v\W/], ['{"v":1,"unit":"u","values":[{"name":"C.ray"}]}', /u\.values\.json: values\.0\./]] as const) {
       measured("u", text);
-      await refuses(null, block(RAY, "try C | partial"), why);
-      assert.match(await write(null, block(RAY)), why);
-      const { refusal, notes } = await picks(block(RAY));
-      assert.equal(refusal, undefined);
-      assert.match(notes.join(), why);
+      await says(why);
     }
+  });
+  it("no more than the limits, whatever is there", async () => {
+    measured("u", `[${" ".repeat(LIMITS.fileBytes)}]`);
+    await says(/u\.values\.json: more than 65536 bytes/);
+    measured("u", Array.from({ length: LIMITS.rows }, () => value("C.ray", 225)));
+    assert.equal(await write(null, block(RAY)), "");
+    measured("v", [value("C.ray", 225)]);
+    await says(/v\.values\.json: more than 500 rows/);
+    for (let at = 0; at < LIMITS.files; at += 1) measured(`w${at}`, []);
+    await says(/more than 50 values files/);
+    rmSync(folder, { recursive: true });
+    mkdirSync(folder);
+    for (let at = 0; at <= LIMITS.entries; at += 1) writeFileSync(path.join(folder, `${at}.log`), "");
+    await says(/more than 2000 entries/);
+  });
+  it("no link, and no folder of another machine", async () => {
+    symlinkSync(root, path.join(folder, "u.values.json"), "junction");
+    await says(/u\.values\.json is no regular file/);
+    for (const other of ["\\\\server\\share", "//server/share", "\\\\.\\C:", "relative/folder"]) {
+      const page = block(RAY).replace(`values ${folder}`, `values ${other}`);
+      assert.equal(readBlock(page)!.values, null);
+      await refuses(null, page, /values: no full path of a local folder/);
+      assert.match((await picks(page)).notes.join(), /not checked: values: no full path/);
+    }
+  });
+  it("a cause is never opened: a path that is not there, or not in the repository, is only outside the scope", async () => {
+    measured("u", [value("C.ray", 667)]);
+    const due = async (scope: string, cause: string) => Boolean((await picks(block(RAY, `cause C.ray | ${cause}:1`).replace("Assets/Map/**", scope))).refusal);
+    for (const [scope, cause, isDue] of [
+      ["Assets/Map/**", "Assets/Map/a/None.cs", false], ["Assets/Map", "assets\\map\\None.cs", false], ["Assets/Map/", "./Assets/Map/None.cs", false], ["Assets/Map/B.cs", "Assets/Map/B.cs", false],
+      ["Assets/Map/**", "Assets/Map/../Camera/None.cs", true], ["Assets/Map", "../Assets/Map/None.cs", true], ["Assets/Map", path.join(root, "Assets/Map/None.cs"), true], ["Assets/Map", "Assets/Mapping/None.cs", true],
+    ] as const) assert.equal(await due(scope, cause), isDue, `${scope} ${cause}`);
+    await refuses(null, block(RAY).replace("Map/**", "*/Map"), /scope: a star is only for the end/);
   });
 });
 
-describe("what a write may do to the rows that were there", () => {
-  const KILL = "kill C.ray | max | now 700 m | stop > 300 m | t.values.json";
-  const today = () => measured("t", [value("C.ray", 700, { side: "now" })]);
-  it("a goal changes or goes only by the user", async () => {
-    const goal = "goal frame | mean | 58.8 -> 0.588 ms | frame.md";
-    for (const after of [block("goal frame | mean | 58.8 -> 27.5 ms"), block("goal frame | p99 | 58.8 -> 0.588 ms"), block(), "no block"]) {
-      await refuses(block(goal), after, /goal frame: the goal was changed\. Only in a turn/);
+describe("the user's rows", () => {
+  const goal = "goal frame | mean | 58.8 -> 46.0 ms | frame.md";
+  it("a goal, the values and the scope are added freely and changed or removed only by the user", async () => {
+    await passes("```premise\ntry C | partial\n```", block(goal));
+    await passes(block(goal), block(goal, "goal second | max | 3 ms"));
+    // Written in another way it is the same.
+    await passes(block(goal), block("goal frame | mean | 58.80  →  46 ms | other.md").replace("Assets/Map/**", "assets\\map"));
+    for (const [after, says] of [
+      [block("goal frame | mean | 58.8 -> 27.5 ms"), /goal frame: changed or removed\. That takes a turn/], [block("goal frame | p99 | 58.8 -> 46 ms"), /goal frame/], [block(), /goal frame/],
+      [block(goal).replace("Assets/Map/**", "Assets"), /scope: changed/], [block(goal).replace(/^values .*\n/m, ""), /values: changed/], ["no block", /goal frame.*\n.*values.*\n.*scope/],
+    ] as const) {
+      await refuses(block(goal), after, says);
       await passes(block(goal), after, byUser);
     }
-    await passes(block(goal), block("goal frame | mean | 58.8  →  0.588 ms | other.md", "goal second | max | 3 ms"));
+    // White space is part of the name of a statistic.
+    await refuses(block("goal g | mean A | 3 ms"), block("goal g | meanA | 3 ms"), /goal g/);
   });
   it("an assumption and a kill line change freely until they are measured, then only by the user", async () => {
     today();
@@ -89,102 +127,127 @@ describe("what a write may do to the rows that were there", () => {
     for (const [from, to] of moves) await passes(block(from), block(to));
     measured("u", [value("C.ray", 230)]);
     for (const [from, to] of moves) {
-      await refuses(block(from), block(to), /changed after it was measured/);
+      await refuses(block(from), block(to), /C\.ray: changed or removed/);
       await passes(block(from), block(to), byUser);
     }
-    await passes(block(RAY), block(RAY.replace("plan.md:146", "other.md")));
-    await passes(block(RAY), block());
+    await passes(block(RAY), block(RAY.replace("225 m", "225.0 m").replace("plan.md:146", "other.md")));
   });
-  it("a row stays while it is unresolved, and so does the way to its measurements", async () => {
+  it("they are removed only by the user, measured or not, unless the attempt was closed on the page before", async () => {
     today();
-    measured("u", [value("C.ray", 667)]);
-    for (const by of [asked, byUser]) {
-      for (const after of [block(), "no block"]) await refuses(block(RAY), after, /assume C\.ray: the row was removed while it is unresolved/, by);
-      await refuses(block(RAY, "cause C.ray | open:u2"), block(), /assume C\.ray: the row was removed/, by);
-      await refuses(block(KILL), block(), /kill C\.ray: the row was removed.*was passed, 667 m/, by);
+    for (const [row, key] of [[RAY, /assume C\.ray: changed or removed/], [KILL, /kill C\.ray: changed or removed/]] as const) {
+      for (const isMeasured of [false, true]) {
+        if (isMeasured) measured("u", [value("C.ray", 667)]);
+        // The way past "recommend refused: not measured" that a hurried session takes.
+        await refuses(block(row), block("try C | recommend"), key);
+        await refuses(block(row, "try C | partial"), block("try C | partial"), key);
+        await refuses(block(row), block("try C | reverted"), key);
+        await passes(block(row), block(), byUser);
+        for (const verdict of ["kept", "reverted", "stopped"]) await passes(block(row, `try C | ${verdict}`), block());
+        await refuses(block(row, "try D | kept"), block("try D | kept"), key);
+      }
+      rmSync(path.join(folder, "u.values.json"));
     }
-    await passes(block(RAY, INSIDE), block());
-    await passes(block(KILL), block("try C | stopped", KILL));
-    await refuses(block(RAY), block(RAY).replace(`values ${folder}`, `values ${folder}-other`), /`values` or `scope` changed/);
-    const outside = "cause C.ray | Assets/Camera/View.cs:87";
-    await refuses(block(RAY, outside), block(RAY, outside).replace("Map/**", "**"), /`values` or `scope` changed/);
   });
-  it("a verdict that was there stays when a mismatch comes later; to change it is a new one", async () => {
-    measured("u", [value("C.ray", 667)]);
-    assert.match(await write(block(RAY, "try C | kept"), block(RAY, "try C | kept")), /measured 667 m/);
-    await refuses(block(RAY, "try C | kept"), block(RAY, "try C | partial"), /try C: no verdict "partial" yet/);
-    await passes(block(RAY), block(RAY, "try D | partial"));
+  it("their mark on a verdict is given only by the user, for that verdict, and taken away freely", async () => {
+    await refuses(null, block("try C | stopped | user"), /try C: `\| user` was added\. That takes a turn/);
+    await passes(null, block("try C | stopped | user"), byUser);
+    await passes(block("try C | stopped | user"), block("try C | stopped | user", "try D | partial"));
+    await refuses(block("try C | stopped | user"), block("try C | kept | user"), /`\| user` was added/);
+    await passes(block("try C | partial | user"), block("try C | partial"));
   });
 });
 
-describe("grounds and reviews", () => {
-  it("stopped needs a line that was passed, a cause with its place, or the user", async () => {
-    measured("t", [value("C.ray", 46, { side: "now" })]);
-    const KILL = "kill C.ray | max | now 46.0 m | stop > 46.0 m | t.values.json";
-    await refuses(null, block(KILL, "try C | stopped"), /no kill line was passed, no cause names a file and line/);
-    await passes(null, block(KILL, "try C | stopped | user"));
-    await passes(null, block(KILL, "try C | stopped", INSIDE));
-    measured("u", [value("C.ray", 46)]);
-    await refuses(null, block(KILL, "try C | stopped"), /no kill line was passed/);
-    measured("u", [value("C.ray", 46.1)]);
-    assert.match(await write(null, block(KILL, "try C | stopped")), /kill line > 46 m max was passed, 46\.1 m/);
-  });
-  it("two attempts given up in a row are written down, then nothing goes on before a review", async () => {
-    const two = ["try C | reverted", "try D | stopped | user"];
-    const page = block(...two);
-    assert.match(await write(block(two[0]), page), /Review due for D: C reverted and D stopped, one after the other/);
-    assert.match((await picks(page)).refusal ?? "", /Review due for D/);
-    await refuses(page, block(...two, "try E | kept"), /try E: no verdict "kept" yet\. Review due for D/);
-    await refuses(page, block(two[0]), /try D: the row was removed/);
-    await passes(page, block(...two, "review D | x", "try E | kept"));
-    assert.equal((await picks(block(...two, "review D | x"))).refusal, undefined);
-    // The count starts anew after the review, and at an attempt that was not given up.
-    assert.equal((await picks(block(...two, "review D | x", "try E | reverted"))).refusal, undefined);
-    assert.equal((await picks(block(two[0], "try X | partial", two[1]))).refusal, undefined);
-  });
-  it("a review is held against the values it is about, again when another cause calls for it", async () => {
-    measured("u", [value("C.ray", 667), value("C.b", 1)]);
-    const outside = "cause C.ray | Assets/Camera/View.cs:87";
-    let since: number[] = [];
-    const looks: Asked = { ...asked, reviewer: async (_agent, at) => (since.push(at), {}) };
-    const first = block(RAY, outside, "review C | x");
-    await passes(null, first, looks);
-    assert.ok(since[0] > 0);
-    await passes(first, `${first}\nMore.`, looks);
-    assert.equal(since.length, 1);
-    await passes(first, block(RAY, outside, "review C | x", "cause C.b | Assets/Camera/Other.cs:1"), looks);
-    assert.equal(since.length, 2);
-    const no: Asked = { ...asked, reviewer: async () => ({ problem: "that is yourself" }) };
-    await refuses(null, first, /review C: that is yourself/, no);
-  });
-  it("the scope takes folders, stars and either slash", async () => {
+describe("a verdict", () => {
+  it("that was there stays when a mismatch comes later; to change it is a new one", async () => {
     measured("u", [value("C.ray", 667)]);
-    const due = async (scope: string, cause: string) => Boolean((await picks(block(RAY, `cause C.ray | ${cause}:1`).replace("Assets/Map/**", scope))).refusal);
-    for (const [scope, cause, isDue] of [
-      ["Assets/Map/**", "Assets/Map/a/B.cs", false], ["Assets/Map", "assets\\map\\B.cs", false], ["Assets/*/B.cs", "Assets/Map/B.cs", false], ["**/B.cs", "B.cs", false],
-      ["Assets/Map/**", "Assets/Map/../Camera/B.cs", true], ["Assets/Map/*.cs", "Assets/Mapping/B.cs", true], ["Assets/Map X.cs", "Assets/Map2/B.cs", true],
-    ] as const) assert.equal(await due(scope, cause), isDue, `${scope} ${cause}`);
+    assert.match(await write(block(RAY, "try C | kept"), block(RAY, "try C | kept")), /measured 667 m/);
+    await refuses(block(RAY, "try C | kept"), block(RAY, "try C | partial"), /try C: no verdict "partial"/);
+    await passes(block(RAY), block(RAY, "try D | partial"));
+  });
+  it("to go on is refused past a kill line, unless the user decides it; the picks are not held for that", async () => {
+    today();
+    const LINE = KILL.replace("300", "700");
+    measured("u", [value("C.ray", 700)]);
+    await passes(null, block(LINE, "try C | kept"));
+    measured("u", [value("C.ray", 701)]);
+    for (const verdict of ["kept", "continue", "recommend"]) {
+      await refuses(null, block(LINE, `try C | ${verdict}`), /kill line > 700 m max was passed, 701 m max \(u\.values\.json\)\. Write stopped or reverted/);
+      await passes(null, block(LINE, `try C | ${verdict} | user`), byUser);
+    }
+    for (const verdict of ["stopped", "reverted", "partial"]) await passes(null, block(LINE, `try C | ${verdict}`));
+    await passes(null, block(LINE, "try D | kept"));
+    assert.equal((await picks(block(LINE))).refusal, undefined);
+    await refuses(null, block(LINE.replace("> 700", "< 800"), "try C | kept"), /kill line < 800 m/);
+  });
+  it("is refused when today's value is no longer in the source of the kill line, or not the only one", async () => {
+    today();
+    await passes(null, block(KILL));
+    today(10);
+    await passes(block(KILL), block(KILL, "try D | partial"));
+    await refuses(block(KILL), block(KILL, "try C | partial"), /kill C\.ray: now 700 m, but t\.values\.json has 10 m/);
+    measured("t", [value("C.ray", 700, { side: "now" }), value("C.ray", 10, { side: "now" })]);
+    await refuses(null, block(KILL), /t\.values\.json has 700 m, 10 m/);
+    measured("t", [value("C.other", 700, { side: "now" })]);
+    await refuses(null, block(KILL), /t\.values\.json has no such value/);
+    rmSync(path.join(folder, "t.values.json"));
+    await refuses(null, block(KILL), /t\.values\.json is not in the `values` folder/);
+  });
+  it("stopped needs a line that was passed, a cause with its place, or the user", async () => {
+    today();
+    await refuses(null, block(KILL, "try C | stopped"), /no kill line was passed, no cause names a path and line/);
+    await passes(null, block(KILL, "try C | stopped | user"), byUser);
+    await passes(null, block(KILL, "try C | stopped", INSIDE));
+    measured("u", [value("C.ray", 301)]);
+    await passes(null, block(KILL, "try C | stopped"));
+  });
+});
+
+describe("a review", () => {
+  it("is of one cause: another cause calls for another", async () => {
+    measured("u", [value("C.ray", 667)]);
+    const done = block(RAY, OUTSIDE, "review Assets/Camera/View.cs:87 | x", "try C | recommend");
+    await passes(null, done);
+    assert.equal((await picks(done)).refusal, undefined);
+    const other = done.replace("| Assets/Camera/View.cs:87", "| Assets/Camera/View.cs:12");
+    assert.match((await picks(other)).refusal ?? "", /View\.cs:12, is outside the scope/);
+    await refuses(done, other.replace("recommend", "kept"), /Review due/);
+    await refuses(null, block(RAY, OUTSIDE, "review Assets/Camera/View.cs:87 | me"), /that is yourself/);
+  });
+  it("is due after two attempts given up in a row, for the picks and not for the verdicts", async () => {
+    const two = ["try C | reverted", "try D | reverted"];
+    assert.match(await write(block(two[0]), block(...two)), /Review due: C reverted and D reverted, one after the other/);
+    assert.match((await picks(block(...two))).refusal ?? "", /`review C\+D \| <its agent ID>`/);
+    // In one write or in two.
+    await passes(null, block(...two, "try E | kept"));
+    await passes(block(...two), block(...two, "try E | kept"));
+    for (const rows of [[...two, "review C+D | x"], [...two, "review C+D | x", "try E | reverted"], [two[0], "try X | partial", two[1]]]) assert.equal((await picks(block(...rows))).refusal, undefined);
   });
 });
 
 describe("the form of the block", () => {
   it("all that is wrong is told at once, with the form of each row", async () => {
+    measured("u", [value("C.ray", 667)]);
+    await assert.rejects(write(null, block(RAY, "try C | stopped", "cause C.ray | open:u2", "kill C.y | max | now 1 m | stop > 2 s | u.values.json")), /has 2 problems[^]*kill C\.y: no one unit for both numbers[^]*try C: no verdict "stopped"/);
     const page = ["```premise", "values relative/folder", "technique C", "goal C", "assume ray | max | 3 m", "kill C.x", "try C | done", "review C", "try D | kept", "try D | partial", "```"].join("\n");
-    await assert.rejects(write(null, block(RAY, "try C | stopped", "cause C.ray | open:u2", "kill C.y | max | now 1 m | stop > 2 s | u.values.json")), /has 2 problems[^]*kill C\.y: no one unit for both numbers[^]*try C: stopped, but/);
     await assert.rejects(write(null, page), ({ message }: Error) => {
-      for (const says of [/has 8 problems/, /not a full path/, /"technique C" is no row/, /goal C: no statistic, no number/, /assume ray: no name.*tolerance/, /kill C\.x: no statistic, no today's value/, /try C: no verdict/, /review C: no agent ID/, /try D: there twice/]) assert.match(message, says);
+      for (const says of [/has 8 problems/, /no full path/, /"technique C" is no row/, /goal C: no statistic in field 1, no number/, /assume ray: no name.*±<n>%/, /kill C\.x: no statistic.*no today's value/, /try C: no verdict/, /review C: no name.*no agent ID/, /try D: there twice/]) assert.match(message, says);
       return true;
     });
   });
-  it("an empty block is answered with every row there is; one that is not closed or is there twice is refused", async () => {
-    await assert.rejects(write(null, "```premise\n```"), /the block is empty.*values.*scope.*goal.*assume.*kill.*cause.*try.*review/);
-    await refuses(null, "```premise\nscope a", /not closed/);
-    await refuses(null, `${block()}\n${block()}`, /second block/);
+  it("a field is what its place says, whatever it looks like", async () => {
+    await passes(null, block("goal G | 95th | 10 ms", "goal H | now 3 ms | 1 ms"));
+    await refuses(null, block("kill C.x | max |  | stop > 3 ms | u.values.json"), /no today's value in field 2\. Form/);
   });
-  it("text without the block asks for nothing", async () => {
-    const never = () => assert.fail("asked");
-    const nothing: Asked = { values: never, lineProblem: never, typedByUser: never, reviewer: never };
-    assert.equal(await write("a `premise` row", "```text\nkill x\n```\n    ```premise", nothing), "");
-    assert.equal(await premisesAtPick("```premises\n```", false), null);
+  it("an empty block is answered with every row there is; one that is not closed is refused; two count as one", async () => {
+    await refuses(null, "```premise\n```", /the block is empty.*values.*scope.*goal.*assume.*kill.*cause.*try.*review/);
+    await refuses(null, "```premise\nscope a", /not closed/);
+    await refuses(null, `${block("try C | partial")}\n\`\`\`premise\ntry C | kept\n\`\`\``, /try C: there twice/);
+  });
+  it("text without a block is left alone, a block shown inside another fence too", async () => {
+    for (const text of ["a `premise` row", "```text\nkill x\n```\n    ```premise", "````md\n```premise\nkill x\n```\n````", "~~~\n```premise\nkill x\n~~~", "```premises\n```"]) {
+      assert.equal(checkPremises(text, text, "me", async () => assert.fail("asked")), null, text);
+      assert.equal(await premisesAtPick(text, false), null);
+    }
+    assert.ok(readBlock("```text\nx\n```\n```premise\ntry C | kept\n````"));
   });
 });
