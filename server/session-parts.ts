@@ -25,6 +25,20 @@ export interface SessionPart {
 
 export type SessionTool = "pick_model" | "remember_instruction" | "forget_instruction" | "work_page";
 
+/**
+ * Which of the plugin's tools a session is given. Only the user's own chat holds words of the user's to record, and only
+ * there is the page of a work read and written: it is its orchestrator's alone.
+ */
+const TOOLS: Readonly<Record<Audience, readonly SessionTool[]>> = {
+  root: ["pick_model", "remember_instruction", "forget_instruction", "work_page"],
+  delegated: ["pick_model"],
+  helper: ["pick_model"],
+  reviewer: [],
+  reader: [],
+  queue: [],
+  none: [],
+};
+
 export interface PartSources {
   policy(): Promise<RouterSettings | null>;
   roster(): Promise<Roster | null>;
@@ -39,9 +53,9 @@ const HINT =
 /** Development alone has text of its own. What holds for another category is what the user had remembered for it (standing memory). */
 const DEV_FILES = ["dev.md"];
 
-/** Whether a session is told how to give work to others. Art and writing are done in the session itself (it may still ask `pick_model`); a reviewer only reads. */
+/** Whether a session is told how to give work to others: never without `pick_model`. Art and writing are done in the session itself (it may still ask). */
 const handsOutWork = (audience: Audience, category: Category): boolean =>
-  audience !== "queue" && audience !== "reviewer" && (category === "orche" || category === "dev");
+  TOOLS[audience].includes("pick_model") && (category === "orche" || category === "dev");
 
 /** Which of prompts/*.md a session is given. Those in prompts/on-demand/ are given to none: the ones given say when to read them. */
 export function promptFiles(audience: Exclude<Audience, "none">, category: Category): string[] {
@@ -56,7 +70,7 @@ export function promptFiles(audience: Exclude<Audience, "none">, category: Categ
 
 interface Given {
   parts: SessionPart[];
-  tools: SessionTool[];
+  tools: readonly SessionTool[];
 }
 
 /** `models` = the model the session opens with, when it is known; a caller that asks for a kind of session names all it wants the rules of. */
@@ -76,21 +90,18 @@ async function partsOfKind(session: SessionFacts & { cwd: string }, models: read
   // To every session of the model, queue workers, background helpers and those Paseo runs for itself included.
   const rules = (await Promise.all(models.map((model) => modelRules(model, from.dir)))).flat();
   const audience = sessionAudience(session);
-  if (audience === "none") return { parts: rules, tools: [] };
+  const tools = TOOLS[audience];
+  if (audience === "none") return { parts: rules, tools };
   const category = sessionCategory(session);
   const prompts = await promptParts(promptFiles(audience, category), from.dir);
   // Readers and queue workers receive the same instructions in every category.
-  if (audience === "queue" || audience === "reader") return { parts: [...rules, ...prompts], tools: [] };
+  if (audience === "queue" || audience === "reader") return { parts: [...rules, ...prompts], tools };
   // Only what to inject is read here, so the defaults do.
   const settings = (await from.policy()) ?? DEFAULT_ROUTER_SETTINGS;
   const handsOut = handsOutWork(audience, category);
   // Only the user calls an employee by a nickname.
-  const nicknames = settings.injectAgentTool && audience === "root" && handsOut ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
+  const nicknames = audience === "root" && handsOut ? staffPrompt((await from.roster()) ?? EMPTY_ROSTER) : null;
   const memory = audience === "helper" ? [] : await memoryPrompt(from.memory, category, session.cwd);
-  // Only the user's own chat holds words of the user's to record, and only there is the page of a work read and
-  // written: it is its orchestrator's alone.
-  const tools: SessionTool[] =
-    audience === "root" ? ["pick_model", "remember_instruction", "forget_instruction", "work_page"] : audience === "reviewer" ? [] : ["pick_model"];
   return {
     parts: [
       ...rules,
@@ -100,6 +111,6 @@ async function partsOfKind(session: SessionFacts & { cwd: string }, models: read
       ...(nicknames ? [{ id: "staff", title: "직원 별명", source: "직원 화면", text: nicknames }] : []),
       ...memory.map((text) => ({ id: "memory", title: "기억", source: "기억 화면", text })),
     ],
-    tools: settings.injectAgentTool ? tools : [],
+    tools,
   };
 }
