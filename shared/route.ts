@@ -90,8 +90,11 @@ export type Takeover = z.infer<typeof TakeoverSchema>;
 export const takeoverOf = (takeovers: readonly Takeover[], chat: ChatModel): Takeover | null =>
   takeovers.find(({ provider, model }) => isSameModel({ provider, model: model === undefined ? chat.model : model }, chat)) ?? null;
 
-export const takerOf = ({ takers }: Takeover, category: Category, model: string | null): string | null =>
-  takers[category].sameStaff[staffKey(model) ?? ""] ?? takers[category].anyone;
+export const takerOf = ({ takers }: Takeover, category: Category, model: string | null): string | null => {
+  const { sameStaff, anyone } = takers[category];
+  const employee = staffKey(model);
+  return employee && Object.hasOwn(sameStaff, employee) ? sameStaff[employee] : anyone;
+};
 
 export const PreviewSnapshotSchema = z.object({
   fetchedAt: z.string(),

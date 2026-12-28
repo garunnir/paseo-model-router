@@ -34,6 +34,8 @@ test("a provider that is disabled or blocked is left from any model, also one wh
       const who = asked({ agy_claude: ON, agy_neon: ON, opencode_neon: ON }, { profiles, ...how });
       assert.deepEqual(who("opencode", "google-ai-plan/gemini-4-neon"), [cause, "agy_neon"]);
       assert.deepEqual(who("opencode", "vendor/never-heard-of-1"), [cause, "agy_claude"]);
+      // Named like something every object has: still nobody's employee.
+      assert.deepEqual(who("opencode", "vendor/constructor"), [cause, "agy_claude"]);
       assert.deepEqual(who("opencode", null), [cause, "agy_claude"]);
       assert.equal(who("antigravity", "gemini-4-neon"), null);
     }

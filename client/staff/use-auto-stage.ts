@@ -32,8 +32,8 @@ export function useAutoStage(button: RefObject<unknown>, enabled: boolean): void
   const profileId = enabled ? autoStage.next(current, chat) : null;
 
   // The timer acts on what holds when it fires, not on what held when it was set.
-  const latest = useRef({ current, chat, composer });
-  latest.current = { current, chat, composer };
+  const latest = useRef({ current, chat, composer, roster });
+  latest.current = { current, chat, composer, roster };
   useEffect(() => autoStage.forgetUsable(current), [current]);
   useEffect(() => {
     if (!profileId) return;
@@ -53,8 +53,9 @@ export function useAutoStage(button: RefObject<unknown>, enabled: boolean): void
       try {
         await applyProfile(button.current, taker);
         const key = staffKey(now.current?.effectiveRows.find((row) => row.profile.id === taker)?.profile.model);
-        toast.show(`지금 모델은 쓸 수 없어 ${key ? staffCard(roster, key).name : "다른 직원"}에게 맡깁니다.`);
-        if (state.focused) await now.composer.focus();
+        toast.show(`지금 모델은 쓸 수 없어 ${key ? staffCard(latest.current.roster, key).name : "다른 직원"}에게 맡깁니다.`);
+        // The employee is on by now: a cursor that cannot go back is no failure to report.
+        if (state.focused) await now.composer.focus().catch(() => {});
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "직원을 바꾸지 못했습니다.");
       } finally {
