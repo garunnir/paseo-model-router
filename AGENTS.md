@@ -9,7 +9,7 @@ Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` a
 - `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, what a model has cost (`spend.ts`), every RPC (`contracts.ts`); `staff/` = who an employee is
 - `index.server.ts`: only starts `server/plugin.ts`, which is the plugin, and `server/background-jobs.ts`. `server/outside.ts`: the folders, programs, environment and the one way to start a process, with no default; `server/real.ts` alone names the real ones and only the plugin entry, `cli.ts` (its body: `cli-answer.ts`) and `try-mode.ts` import it. A test calls `testOutside` (`server/test-folder.ts`); `outside.test.ts` is the gate
 - `shared/session-category.ts`: what a session's work is and who it answers to, read from its metadata and labels; nothing else reads those keys. Also whether a chat is at rest, for a change of category
-- `prompts/`: the texts sessions are given, `{prompts}` in them = that folder's full path; `prompts/on-demand/`: texts given to no session, one of the others says when to read each; `server/session-parts.ts`: what a session is given, in order
+- `prompts/`: the texts sessions are given, `{prompts}` in them = that folder's full path; `server/session-parts.ts`: what a session is given, in order
 - `server/pending-switch.ts`: the models chats are being moved to, which Paseo tells the open hook nowhere
 - `server/routing/`: the core, pure functions, asked for a category (dev, art, writing, orche) and a role in it. `profile-rows.ts` judges the profiles, `select-models.ts` chooses, `reroute.ts` says whether a session must leave its model
 - `server/usage/`: Paseo's usage reports to "% left per pool"; `opencode-spend.ts` = what OpenCode has counted as the cost of its models, shown on the staff screens and read by nothing else
@@ -31,7 +31,7 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 ## Used from outside: do not move or rename
 
 - `server/cli.ts`, its options and its JSON output: the session queue in Project_Pictureless runs it from this folder, and `Tools/paseo-livecheck` there (`--injection`, shape: `server/injection.ts`)
-- `rules/<model id>.md` and `prompts/*.md`: named in the standing Paseo prompt and in `prompts/` itself; a session is told the full path of `prompts/dev.md` and of the files in `prompts/on-demand/`
+- `rules/<model id>.md` and `prompts/*.md`: named in the standing Paseo prompt and in `prompts/` itself; a session is told the full path of `prompts/dev.md`
 - the shape of `policy.json` (`entries.dev[]`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - `<PASEO_HOME>/plugin-data/model-router/memory.json`: the user's standing memory, `version` 1. It outlives the plugin; a new shape needs a migration, not a reset
 - `work-pages/<slug>.md` in this folder: the open works of every project, in no git; `git clean -x` here deletes them for good

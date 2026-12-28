@@ -1,12 +1,8 @@
 import type { Roster } from "../../shared/staff/roster.ts";
 import { staffCard } from "../../shared/staff/staff-card.ts";
 
-/** Nicknames for the system prompt; null while the user has named nobody. Names only, no persona. */
+/** That nicknames exist, for the system prompt; which ones, `pick_model` knows. Null while the user has named nobody. Names only, no persona. */
 export function staffPrompt(roster: Roster): string | null {
-  const named = Object.keys(roster.staff)
-    .map((key) => staffCard(roster, key))
-    .filter((card) => card.nickname);
-  if (named.length === 0) return null;
-  const list = named.map((card) => `${card.nickname} = ${card.modelLabel}`).join(", ");
-  return `Staff nicknames the user gave to models: ${list}. When the user assigns work to one of them, call \`pick_model\` with \`staff\` set to that nickname. Nicknames are labels only: do not adopt a persona.`;
+  if (!Object.keys(roster.staff).some((key) => staffCard(roster, key).nickname)) return null;
+  return "Staff nicknames the user gave to models: `pick_model` knows them. When the user assigns work to someone by a name, call it with `staff` set to that name. Nicknames are labels only: do not adopt a persona.";
 }

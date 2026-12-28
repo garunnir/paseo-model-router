@@ -57,7 +57,7 @@ const DEV_FILES = ["dev.md"];
 const handsOutWork = (audience: Audience, category: Category): boolean =>
   TOOLS[audience].includes("pick_model") && (category === "orche" || category === "dev");
 
-/** Which of prompts/*.md a session is given. Those in prompts/on-demand/ are given to none: the ones given say when to read them. */
+/** Which of prompts/*.md a session is given. */
 export function promptFiles(audience: Exclude<Audience, "none">, category: Category): string[] {
   // A queue worker's rules are the queue's own prompt; the engineering principles it always had come from here.
   if (audience === "queue") return DEV_FILES;

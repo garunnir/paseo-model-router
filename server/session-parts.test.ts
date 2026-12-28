@@ -18,7 +18,6 @@ describe("who is given which prompt files", () => {
       const full = path.join(ROOT, "prompts", file);
       assert.ok(existsSync(full) && readFileSync(full, "utf8").trim().length > 0, file);
     }
-    // Those in on-demand/ are given to none: `session-prompts.test.ts`.
     const there = readdirSync(path.join(ROOT, "prompts"), { withFileTypes: true }).filter((entry) => entry.isFile());
     assert.deepEqual([...named].sort(), there.map(({ name }) => name).sort());
   });
