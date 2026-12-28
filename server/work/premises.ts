@@ -64,12 +64,12 @@ const READ: Readonly<Record<Row["kind"], (name: string, fields: string[], lacks:
     return { kind: "goal", name, stat, today: today === undefined ? null : numberOf(today), limit };
   },
   assume(name, [stat, assumed = ""], lacks) {
-    const [amount, tolerance = ""] = assumed.split("±");
+    const [amount, tolerance = "", ...more] = assumed.split("±");
     const limit = amountOf(amount);
     const percent = tolerance.endsWith("%") ? numberOf(tolerance.slice(0, -1)) : NaN;
     if (!stat) lacks.push("statistic");
     lacks.push(...lacksOf("assumed number", limit));
-    if (!(percent >= 0)) lacks.push("tolerance as ±<n>%");
+    if (more.length > 0 || !Number.isFinite(percent) || percent < 0) lacks.push("tolerance as ±<n>%");
     return { kind: "assume", name, stat, limit, percent };
   },
   kill(name, [stat, today = "", line = "", source = ""], lacks) {
@@ -109,7 +109,7 @@ function blockLines(page: string | null): { lines: string[]; isClosed: boolean }
     const mark = /^ {0,3}(`{3,}(?![^]*`)|~{3,})/.exec(line)?.[1];
     if (fence === null && mark) {
       fence = mark;
-      isBlock = line.trimEnd() === "```premise";
+      isBlock = line === "```premise";
       if (isBlock) lines ??= [];
     } else if (fence !== null && mark?.startsWith(fence) && line.trim() === mark) {
       fence = null;
@@ -137,6 +137,7 @@ function readBlock(page: string | null): Block {
       else block.values = path.normalize(rest);
     } else if (kind === "scope") {
       const folders = rest.split(/\s+/).filter(Boolean).map((folder) => slashed(folder).replace(/\/+(\*\*)?$/, "").toLowerCase());
+      if (folders.length === 0) block.problems.push(`scope: no folder. Form: \`${FORM.scope}\``);
       if (folders.some((folder) => /[*?]/.test(folder))) block.problems.push(`scope: a star is only for the end, as in Assets/Map/**. Form: \`${FORM.scope}\``);
       block.scope = [...new Set([...block.scope, ...folders])].sort();
     } else if (Object.hasOwn(READ, kind)) {
@@ -161,11 +162,11 @@ type Measured = z.infer<typeof ValuesSchema>["values"][number] & { file: string 
 type Values = { files: string[]; measured: Measured[]; broken: string[] };
 const noValues = (...broken: string[]): Values => ({ files: [], measured: [], broken });
 
-/** What the work answers, or `late` when that takes too long; the signal then tells the work to stop. */
-async function inTime<T>(work: (signal: AbortSignal) => Promise<T>, late: T): Promise<T> {
+/** What the work answers. Throws when that takes too long, `what` being what was not done; the signal then tells the work to stop. */
+export async function inTime<T>(what: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
-  const tooLate = new Promise<T>((done) => (timer = setTimeout(() => (stop.abort(), done(late)), LIMITS.waitMs)));
+  const tooLate = new Promise<never>((_, fail) => (timer = setTimeout(() => (stop.abort(), fail(new Error(`${what} within ${LIMITS.waitMs / 1000} s`))), LIMITS.waitMs)));
   return Promise.race([work(stop.signal), tooLate]).finally(() => clearTimeout(timer));
 }
 
@@ -175,7 +176,9 @@ async function readFolder(folder: string, signal: AbortSignal): Promise<Values> 
   let entries = 0;
   let rows = 0;
   try {
-    if (!(await lstat(folder)).isDirectory()) throw new Error(`${folder} is no folder`);
+    const found = await lstat(folder);
+    if (signal.aborted) return values;
+    if (!found.isDirectory()) throw new Error(`${folder} is no folder`);
     for await (const entry of await opendir(folder)) {
       if (signal.aborted) return values;
       if (++entries > LIMITS.entries) throw new Error(`more than ${LIMITS.entries} entries in the folder`);
@@ -206,9 +209,9 @@ async function readFolder(folder: string, signal: AbortSignal): Promise<Values> 
   return values;
 }
 
-/** Never throws for what is in the folder: what cannot be read is in the answer. */
+/** Throws only when the folder does not answer in time, which says nothing of what is in it. What cannot be read is in the answer. */
 const readValues = async (folder: string | null): Promise<Values> =>
-  folder === null ? noValues() : inTime((signal) => readFolder(folder, signal), noValues(`${folder} was not read within ${LIMITS.waitMs / 1000} s`));
+  folder === null ? noValues() : inTime(`${folder} was not read`, (signal) => readFolder(folder, signal));
 
 /** A path out of the repository, or one that goes up on its way, is in no scope. */
 function isInScope(at: string, scope: string[]): boolean {
@@ -253,10 +256,9 @@ function askValues(folder: string | null, rows: Criterion[]): string {
 
 /** What a write changes of the rows that are the user's. */
 function usersChanges(before: Block, after: Block, { measured, broken }: Values): string[] {
-  const judged = (row: Row) => ({ ...row, source: null });
   const changes = rowsOf(before).filter((row) => {
     const next = after.named.get(keyOf(row));
-    if (row.kind === "cause" || row.kind === "review" || next === null || (next && same(judged(next), judged(row)))) return false;
+    if (row.kind === "cause" || row.kind === "review" || next === null || (next && same(next, row))) return false;
     // An assumption or a kill line may be changed until it is measured, which nobody can tell when values cannot be read.
     return row.kind === "goal" || !next || broken.length > 0 || measured.some(({ side, name }) => side === "new" && name === row.name);
   }).map(keyOf);
@@ -267,14 +269,17 @@ function usersChanges(before: Block, after: Block, { measured, broken }: Values)
 /** What a gate that fails says; the tool then goes on as if there were no block. */
 export const notChecked = (why: string) => `The premise block was not checked: ${why}`;
 
-/** The page held against the one it replaces: why it is refused, or what the writer is to know, "" for nothing. */
+/** The page held against the one it replaces: why it is refused, or what the writer is to know, "" for nothing. Throws when the check cannot be made. */
 export async function checkPremises(beforePage: string | null, page: string, agent: string, typedByUser: () => Promise<boolean>): Promise<{ refusal?: string; note: string }> {
   const [before, after] = [readBlock(beforePage), readBlock(page)];
   const values = await readValues(after.values);
   const { off, crossed, unmeasured, due } = survey(after, values);
   const users = usersChanges(before, after, values);
-  const refused = [...after.problems, ...(users.length > 0 && !(await inTime(typedByUser, false)) ? users : [])];
+  const refused = [...after.problems, ...(users.length > 0 && !(await inTime("who started this turn was not told", typedByUser)) ? users : [])];
   const rows = rowsOf(after);
+  // Only here: a page saved without a scope is no broken one, and what else it says still counts at a pick.
+  const placed = rows.filter((row) => row.kind === "cause" && row.at !== null);
+  if (after.scope.length === 0 && placed.length > 0) refused.push(`${list(placed.map(keyOf))}: a cause with its place needs a \`scope\` row. Form: \`${FORM.scope}\``);
   for (const row of rows.filter((row) => !same(before.named.get(keyOf(row)), row))) {
     if (row.kind === "review" && row.agent === agent) refused.push(`${keyOf(row)}: that is yourself`);
     if (row.kind !== "kill") continue;
@@ -285,8 +290,9 @@ export async function checkPremises(beforePage: string | null, page: string, age
   if (refused.length > 0) return { refusal: `nothing was written, the premise block has ${refused.length} problem${refused.length > 1 ? "s" : ""}:\n- ${refused.join("\n- ")}`, note: "" };
 
   const unlisted = [...new Set(values.measured.map(({ name }) => name))].filter((name) => !rows.some((row) => row.name === name));
+  const held = values.broken.length === 0 ? ". Until then: no dev pick that builds" : "";
   const notes = [
-    ...[...off, ...due].map((what) => `${what}. Until then: no dev pick that builds`),
+    ...[...off, ...due].map((what) => `${what}${held}`),
     ...crossed,
     ...(values.broken.length > 0 ? [`Values not read: ${list(values.broken)}`] : []),
     ...(unmeasured.length > 0 ? [`Not measured yet: ${list(unmeasured.map(({ name }) => name))}`] : []),

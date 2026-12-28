@@ -14,7 +14,7 @@ import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
 import { modeToCreate } from "../work/hold.ts";
-import { notChecked, premisesAtPick } from "../work/premises.ts";
+import { inTime, notChecked, premisesAtPick } from "../work/premises.ts";
 import { pageOf, projectId, usableWorkPage, workIsOpen } from "../work/work-pages.ts";
 
 /** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
@@ -26,13 +26,15 @@ function parseAuthor(reviewOf: string) {
   return modelFamily(provider, model) ? { provider, model } : null;
 }
 
-/** By the caller's own page, of its workspace or of the work its label names. Null = no page, no block in it, or a page that cannot be read: nobody is stopped for that. */
+/** By the caller's own page, of its workspace or of the work its label names. Null = no page, no block in it, or a page that cannot be read, or not in time: nobody is stopped for that. */
 async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boolean) {
   if (pageWorkspace(caller) === null) return null;
   try {
-    // A project is looked for on the disk, and only the page of a named work needs one.
-    const key = pageOf(caller, caller.labels?.[WORK_LABEL] === undefined ? null : await projectId(cwd));
-    const page = key && (await usableWorkPage(key));
+    const page = await inTime("the page was not read", async () => {
+      // A project is looked for on the disk, and only the page of a named work needs one.
+      const key = pageOf(caller, caller.labels?.[WORK_LABEL] === undefined ? null : await projectId(cwd));
+      return key && usableWorkPage(key);
+    });
     return page ? await premisesAtPick(page.text, readsOnly).catch((err) => ({ refusal: undefined, notes: [notChecked(String(err?.message))] })) : null;
   } catch (err) {
     console.error("[model-router] premises not checked at a pick:", err);

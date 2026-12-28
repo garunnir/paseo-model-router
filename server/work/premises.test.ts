@@ -128,7 +128,41 @@ describe("what is read of the folder a page names", () => {
     rmSync(link);
     await refuses(null, block(RAY).replace(folder, "/values"), /values: no full path/);
   });
-  it("a folder that does not answer is given up, reads nothing after that, and lets no measured number be moved", { timeout: 20_000 }, async () => {
+  it("while something cannot be read nobody can tell what is measured, so only the user moves a number", async () => {
+    measured("u", "{");
+    await refuses(block(RAY), block(RAY.replace("225", "667")), /assume C\.ray: changed or removed/);
+    await passes(block(RAY), block(RAY.replace("225", "667")), byUser);
+  });
+  it("no build is said to be held while the picks pass for want of something to read", async () => {
+    measured("u", [value("C.ray", 667)]);
+    measured("bad", "{");
+    for (const page of [block(RAY), block(RAY, OUTSIDE)]) {
+      const note = await write(null, page);
+      assert.match(note, /measured 667 m|Review due/);
+      assert.match(note, /Values not read: bad\.values\.json/);
+      assert.doesNotMatch(note, /no dev pick/);
+      assert.equal((await picks(page)).refusal, undefined);
+    }
+  });
+  it("a folder that is late in saying what it is is not opened any more", { timeout: 20_000 }, async () => {
+    const alive = setInterval(() => {}, 100);
+    let answer = () => {};
+    const { lstat } = fsPromises;
+    mock.method(fsPromises, "lstat", async (dir: string) => (await new Promise<void>((done) => (answer = done)), lstat(dir)));
+    const opened = mock.method(fsPromises, "opendir").mock;
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(premisesAtPick(block(RAY), false), /was not read within 2 s/);
+      answer();
+      await new Promise((done) => setTimeout(done, 100));
+      assert.equal(opened.callCount(), 0);
+    } finally {
+      clearInterval(alive);
+      mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+  it("a folder that does not answer is no evidence at all: the check says so instead of refusing, and reads nothing after that", { timeout: 20_000 }, async () => {
     for (const unit of ["u", "v", "w"]) measured(unit, [value("C.ray", 667)]);
     const alive = setInterval(() => {}, 100);
     let answer = () => {};
@@ -143,7 +177,7 @@ describe("what is read of the folder a page names", () => {
     });
     syncBuiltinESMExports();
     try {
-      await refuses(block(RAY), block(RAY.replace("225", "667")), /assume C\.ray: changed or removed/);
+      await assert.rejects(checkPremises(block(RAY), block(RAY.replace("225", "667")), "me", byAgent), /was not read within 2 s$/);
       answer();
       await new Promise((done) => setTimeout(done, 100));
       assert.ok(opened.length <= 1, String(opened));
@@ -152,9 +186,6 @@ describe("what is read of the folder a page names", () => {
       mock.restoreAll();
       syncBuiltinESMExports();
     }
-    measured("u", "{");
-    await refuses(block(RAY), block(RAY.replace("225", "667")), /assume C\.ray: changed or removed/);
-    await passes(block(RAY), block(RAY.replace("225", "667")), byUser);
   });
   it("a file that does not answer is given up with the folder, and none is opened after it", { timeout: 20_000 }, async () => {
     for (const unit of ["u", "v", "w"]) measured(unit, [value("C.ray", 667)]);
@@ -163,7 +194,7 @@ describe("what is read of the folder a page names", () => {
     mock.method(fs, "createReadStream", (file: string, { signal }: { signal: AbortSignal }) => (opened.push(path.basename(file)), addAbortSignal(signal, new Readable({ read() {} }))));
     syncBuiltinESMExports();
     try {
-      assert.match((await picks(block(RAY))).notes.join(), /was not read within 2 s/);
+      await assert.rejects(premisesAtPick(block(RAY), false), /was not read within 2 s$/);
       await new Promise((done) => setTimeout(done, 100));
       assert.deepEqual(opened, ["u.values.json"]);
     } finally {
@@ -181,6 +212,20 @@ describe("what is read of the folder a page names", () => {
       ["Assets/Map/**", "Assets/Map/a/../None.cs", true], [folder, path.join(folder, "None.cs"), true],
     ] as const) assert.equal(await due(scope, cause), isDue, `${scope} ${cause}`);
     await refuses(null, block(RAY).replace("Map/**", "*/Map"), /scope: a star is only for the end/);
+    await refuses(null, block(RAY).replace(" Assets/Map/**", ""), /scope: no folder\. Form/);
+  });
+  it("a cause with its place is written only beside a scope, wherever that stands; a page saved without one still counts at a pick", async () => {
+    measured("u", [value("C.ray", 667)]);
+    const bare = (...rows: string[]) => block(...rows).replace("scope Assets/Map/**\n", "");
+    await refuses(null, bare(RAY, INSIDE), /cause C\.ray: a cause with its place needs a `scope` row\. Form: `scope /);
+    await refuses(bare(RAY, INSIDE), `${bare(RAY, INSIDE)}\nMore.`, /needs a `scope` row/);
+    await passes(bare(RAY, INSIDE), bare(RAY, INSIDE, "scope Assets/Map"));
+    await passes(null, bare(RAY, "cause C.ray | open:u2"));
+    await passes(null, bare(RAY));
+    const page = bare(RAY, "assume C.width | max | 1 m ±1%", INSIDE);
+    assert.deepEqual((await picks(page)).notes.filter((note) => note.includes("not checked")), []);
+    measured("v", [value("C.width", 9)]);
+    assert.match((await picks(page)).refusal ?? "", /C\.width/);
   });
 });
 
@@ -203,7 +248,8 @@ describe("the user's rows", () => {
   });
   it("an assumption and a kill line change freely until they are measured, then only by the user", async () => {
     today();
-    const moves = [[RAY, RAY.replace("225", "700")], [RAY, RAY.replace("max", "p99")], [RAY, RAY.replace("10%", "300%")], [KILL, KILL.replace("> 300", "> 900")]];
+    measured("s", [value("C.ray", 700, { side: "now" })]);
+    const moves = [[KILL, KILL.replace("t.values", "s.values")], [RAY, RAY.replace("225", "700")], [RAY, RAY.replace("max", "p99")], [RAY, RAY.replace("10%", "300%")], [KILL, KILL.replace("> 300", "> 900")]];
     for (const [from, to] of moves) await passes(block(from), block(to));
     measured("u", [value("C.ray", 230)]);
     for (const [from, to] of moves) {
@@ -253,7 +299,11 @@ describe("a review", () => {
     const other = done.replace("| Assets/Camera/View.cs:87", "| Assets/Camera/View.cs:12");
     assert.match((await picks(other)).refusal ?? "", /View\.cs:12, is outside the scope/);
     assert.match(await write(done, other), /Review due/);
-    await refuses(null, block(RAY, OUTSIDE, "review Assets/Camera/View.cs:87 | me"), /that is yourself/);
+    const own = block(RAY, OUTSIDE, "review Assets/Camera/View.cs:87 | me");
+    await refuses(null, own, /that is yourself/);
+    await refuses(done, own, /that is yourself/);
+    // Written by the session before this one, which had it from this one.
+    await passes(own, `${own}\nMore.`);
   });
 });
 
@@ -271,7 +321,7 @@ describe("the form of the block", () => {
     today();
     for (const row of ["goal G | max | 10 -> 0.588", "goal G | max | 0.588", "assume C.x | max | 225.0 ±10%", KILL.replace("now 700 m", "now 700.0"), KILL.replace("> 300 m", "> 300.5")]) await refuses(null, block(row), /no unit of/);
     for (const row of ["goal G | max | 10 -> 0.588 ms", "goal G | max | -0.5 m per s", "assume C.x | max | 225.0 m ± 10 %", KILL.replace("now 700 m", "now 700.0 m")]) await passes(null, block(row));
-    for (const row of ["goal G | max | ten ms", "goal G | max | x -> 5 ms", "goal G | max |", "assume C.x | max | 5 m", "assume C.x | max | 5 m ±x%", KILL.replace("stop > 300", "stop 300")]) await refuses(null, block(row), /: no /);
+    for (const row of ["goal G | max | ten ms", "goal G | max | x -> 5 ms", "goal G | max |", "assume C.x | max | 5 m", "assume C.x | max | 5 m ±x%", "assume C.x | max | 5 m ±1e999%", "assume C.x | max | 5 m ±10%±50%", "assume C.x | max | 5 m ±-1%", KILL.replace("stop > 300", "stop 300")]) await refuses(null, block(row), /: no /);
   });
   it("no character breaks the reading of a row", async () => {
     for (const odd of ["\u2028", "\u2029", "\u0085", "\u000b", "\r", "\0"]) {
@@ -293,7 +343,7 @@ describe("the form of the block", () => {
     await refuses(null, `${block(INSIDE)}\n\`\`\`premise\n${INSIDE}\n\`\`\``, /cause C\.ray: there twice/);
   });
   it("text without a block is left alone, a block shown inside another fence too", async () => {
-    for (const text of ["a `premise` row", "```text\nkill x\n```\n    ```premise", "````md\n```premise\nkill x\n```\n````", "~~~\n```premise\nkill x\n~~~", "~~~~text\n~~~md `example`\n```premise\nkill x\n```\n~~~\n~~~~", "~~~md `example`\n```premise\nkill x\n```\n~~~", "```premises\n```"]) {
+    for (const text of ["a `premise` row", "```text\nkill x\n```\n    ```premise", "````md\n```premise\nkill x\n```\n````", "~~~\n```premise\nkill x\n~~~", "~~~~text\n~~~md `example`\n```premise\nkill x\n```\n~~~\n~~~~", "~~~md `example`\n```premise\nkill x\n```\n~~~", "```premises\n```", "```premise \nkill x\n```", " ```premise\nkill x\n```"]) {
       assert.equal(havePremises(text, null), false, text);
       assert.equal(await premisesAtPick(text, false), null);
     }

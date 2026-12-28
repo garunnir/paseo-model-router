@@ -839,7 +839,7 @@ describe("the workspace page", () => {
         assert.match((await chat.pick({ readOnly: true })).text, /Who owns this value/);
       }
     });
-    it("a turn that a notice started is not the user's, nor one that nobody can tell in time", { timeout: 20_000 }, async () => {
+    it("a turn that a notice started is not the user's; when that is not told in time the write goes on, and says that nothing was checked", { timeout: 20_000 }, async () => {
       passes(await write(block(...FRAME)));
       const moved = block(...FRAME).replace("0.588", "27.5");
       const said = { turnId: "t1", item: { type: "user_message", text: "바꿔", clientMessageId: "msg_1798000000000_a1b2c3" } };
@@ -848,11 +848,13 @@ describe("the workspace page", () => {
       // The deadline does not keep a process alive by itself.
       const alive = setInterval(() => {}, 100);
       try {
-        refused(await write(moved, { world: { messages: "never" } }), /goal install_frame: changed or removed/);
+        const late = await write(moved, { world: { messages: "never" } });
+        passes(late);
+        assert.match(late.text, /^Written, revision \w{12}\..*\nThe premise block was not checked: who started this turn was not told within 2 s$/);
       } finally {
         clearInterval(alive);
       }
-      passes(await write(moved, { world: { timeline: [notice, { ...said, turnId: "t3" }] } }));
+      passes(await write(block(...FRAME), { world: { timeline: [notice, { ...said, turnId: "t3" }] } }));
     });
     it("a page that is changed while a check is under way is not written over", async () => {
       let answer = () => {};
@@ -879,6 +881,35 @@ describe("the workspace page", () => {
       const picked = await chat.pick({});
       passes(picked);
       assert.match(picked.structuredContent.warnings.join(), /The premise block was not checked: out of order/);
+    });
+    it("a disk that does not answer holds up no write and no pick for long", { timeout: 20_000 }, async () => {
+      measured("c0b", ray(667));
+      const labels = { "model-router.category": "orche", "model-router.work": "world-streaming-hitch" };
+      const named = await chatOf({ labels });
+      const free = await (await chatOf({ workspaceId: "elsewhere" })).pick({});
+      const first = await named.page({ action: "write", text: block(...FRAME, RAY) });
+      refused(await named.pick({}), /assumed 225 m/);
+      const alive = setInterval(() => {}, 100);
+      const never = (name: "stat" | "lstat", which: (file: string) => boolean) => {
+        const real = fsPromises[name] as (...args: any[]) => Promise<any>;
+        mock.method(fsPromises, name, (file: string, ...more: any[]) => (which(String(file)) ? new Promise(() => {}) : real(file, ...more)));
+        syncBuiltinESMExports();
+      };
+      try {
+        never("lstat", (file) => file === values);
+        const [written, picked] = await Promise.all([
+          named.page({ action: "write", text: block(...FRAME, RAY.replace("225", "667")), revision: revisionIn(first) }),
+          named.pick({}),
+        ]);
+        for (const result of [written, picked]) (passes(result), assert.match(result.text, /The premise block was not checked: .*premise-values was not read within 2 s/));
+        // Nobody knows yet whether there is a block, so the answer is that of a chat without one.
+        never("stat", (file) => file.endsWith(".git"));
+        assert.deepEqual(await named.pick({}), free);
+      } finally {
+        clearInterval(alive);
+        mock.restoreAll();
+        syncBuiltinESMExports();
+      }
     });
     it("the project of a folder is looked for only for a chat on a named work", async () => {
       const looked = mock.method(fsPromises, "stat").mock;
