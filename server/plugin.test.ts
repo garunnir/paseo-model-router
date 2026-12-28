@@ -734,9 +734,9 @@ describe("the workspace page", () => {
     const FRAME = [
       `values ${values}`,
       "scope Assets/Dist/Scripts/Map/** Assets/Dist/Scripts/WorldGen/**",
-      "goal install_frame | mean@3x2.5km | 58.8 -> 0.588 ms | frame.md",
+      "goal install_frame | mean@3x2.5km | 58.8 -> 0.588 ms",
     ];
-    const RAY = "assume C.ray_max | max | 225 m ±10% | c-plan2.md:146";
+    const RAY = "assume C.ray_max | max | 225 m ±10%";
     const CAUSE = `cause C.ray_max | ${camera}`;
     const block = (...rows: string[]) => ["# Hitch", "", "```premise", ...rows, "```", "", "Notes."].join("\n");
     const measured = (unit: string, ...rows: object[]) => writeFileSync(path.join(values, `${unit}.values.json`), JSON.stringify({ v: 1, unit, values: rows }));
@@ -778,7 +778,7 @@ describe("the workspace page", () => {
       passes(await write(block(...FRAME)));
       const moved = block(...FRAME).replace("0.588", "27.5");
       refused(await write(moved, { world: byAgent }), /goal install_frame/, /user/);
-      passes(await write(block(...FRAME).replace("frame.md", "frame.md:12"), { world: byAgent }));
+      passes(await write(block(...FRAME).replace("58.8 ->", "58.80 ->"), { world: byAgent }));
       passes(await write(moved, { world: typed }));
     });
     it("a kill line without today's value is refused, every missing field named at once", async () => {
@@ -790,28 +790,24 @@ describe("the workspace page", () => {
       refused(await write(block(...FRAME, line.replace("now 46.0", "now 10"))), /now 10 ms, but c0c\.values\.json has 46 ms/);
       passes(await write(block(...FRAME, line)));
     });
-    it("667 m measured against 225 m assumed is told at a write, which passes", async () => {
+    it("667 m measured against 225 m assumed is told at a write, and nobody is picked to build until a cause is named", async () => {
       measured("c0b", ray(667));
       const noted = await write(block(...FRAME, RAY));
       passes(noted);
-      assert.match(noted.text, /225 m ±10%.*667 m.*c0b\.values\.json/);
+      assert.match(noted.text, /225 m ±10%.*667 m.*c0b\.values\.json.*no dev pick that builds/);
+      refused(await (await chatOf()).pick({}), /assumed 225 m.*measured 667 m/, /cause C\.ray_max \| <path>:<line>/);
+      passes(await write(block(...FRAME, RAY, "cause C.ray_max | Assets/Dist/Scripts/Map/Ray.cs:12")));
+      passes(await (await chatOf()).pick({}));
     });
-    it("667 m measured against 225 m assumed takes no verdict before a cause has its path and line", async () => {
+    it("a cause outside the scope holds the picks for building until that cause was reviewed, by another agent", async () => {
       measured("c0b", ray(667));
-      const inside = [FRAME[0], "scope Assets/Dist/Scripts", FRAME[2]];
-      // Marked by the user, so that the mismatch alone is in the way.
-      for (const verdict of ["stopped | user", "recommend"]) {
-        refused(await write(block(...inside, RAY, `try C | ${verdict}`), { world: typed }), /has 1 problem:/, /assumed 225 m.*measured 667 m/);
-        refused(await write(block(...inside, RAY, `try C | ${verdict}`, "cause C.ray_max | open:c0d"), { world: typed }), /assumed 225 m.*measured 667 m/);
-      }
-      passes(await write(block(...inside, RAY, "try C | stopped", CAUSE)));
-    });
-    it("a cause outside the scope takes no verdict until that cause was reviewed, by another agent", async () => {
-      measured("c0b", ray(667));
-      const page = (...rows: string[]) => block(...FRAME, RAY, CAUSE, "try C | recommend", ...rows);
-      refused(await write(page()), /CameraGroundView\.cs:87, is outside the scope/, /Who owns this value/, /`review Assets.*CameraGroundView\.cs:87 \| <its agent ID>`/);
+      const page = (...rows: string[]) => block(...FRAME, RAY, CAUSE, ...rows);
+      const noted = await write(page());
+      passes(noted);
+      assert.match(noted.text, /CameraGroundView\.cs:87, is outside the scope/);
       refused(await write(page(`review ${camera} | a`)), /yourself/);
-      refused(await write(page("review Assets/Other.cs:1 | reviewer")), /Review due/);
+      passes(await write(page("review Assets/Other.cs:1 | reviewer")));
+      refused(await (await chatOf()).pick({}), /CameraGroundView\.cs:87, is outside the scope/, /Who owns this value/, /`review Assets.*CameraGroundView\.cs:87 \| <its agent ID>`/);
       passes(await write(page(`review ${camera} | reviewer`)));
       passes(await (await chatOf()).pick({}));
     });
@@ -877,7 +873,7 @@ describe("the workspace page", () => {
       const first = await chat.page({ action: "write", text: block(...FRAME) });
       const { normalize } = path;
       mock.method(path, "normalize", (file: string) => { if (file === values) throw new Error("out of order"); return normalize(file); });
-      const second = await chat.page({ action: "write", text: block(...FRAME, "try C | kept").replace("0.588", "27.5"), revision: revisionIn(first) });
+      const second = await chat.page({ action: "write", text: block(...FRAME).replace("0.588", "27.5"), revision: revisionIn(first) });
       passes(second);
       assert.match(second.text, /^Written, revision \w{12}\..*\nThe premise block was not checked: out of order$/);
       const picked = await chat.pick({});
@@ -902,7 +898,7 @@ describe("the workspace page", () => {
         syncBuiltinESMExports();
       }
     });
-    it("a gate that is broken lets picks through and says so, but no verdict", async () => {
+    it("a gate that is broken lets picks through and says so", async () => {
       const text = block(...FRAME, RAY);
       passes(await write(text));
       const good = await (await chatOf()).pick({});
@@ -913,8 +909,9 @@ describe("the workspace page", () => {
       passes(picked);
       assert.match(picked.text, /c0b\.values\.json/);
       assert.match(picked.structuredContent.warnings.join(), /c0b\.values\.json/);
-      passes(await write(`${text}\nMore.`));
-      refused(await write(block(...FRAME, RAY, "try C | stopped | user"), { world: typed }), /has 1 problem.*\n.*c0b\.values\.json/);
+      const written = await write(`${text}\nMore.`);
+      passes(written);
+      assert.match(written.text, /Values not read: c0b\.values\.json/);
       for (const broken of [block(...FRAME, "kill C.x"), "```premise\nvalues x"]) {
         page("stairs", broken);
         const passed = await (await chatOf()).pick({});

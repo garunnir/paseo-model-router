@@ -1,7 +1,8 @@
-// The premises of a work: the goal, the assumptions and the kill lines it is judged by, as rows of one optional block in its
-// page, held against what the measuring units wrote (`<unit>.values.json`). Nothing of a comparison is kept: it is made from
-// the files at each write and each `dev` pick. The block helps an orchestrator that wants to keep to it; whoever does not
-// leaves it out, so nothing here guards against that. The form of a row is told only when one is refused or missing.
+// The premises of a work: its goal, assumptions and kill lines, as rows of one optional block in its page, held against what the
+// measuring units wrote (`<unit>.values.json`). What it holds is the act, a `dev` pick that builds; of what is written it
+// refuses only what cannot be compared, and what is the user's to change. Nothing of a comparison is kept: it is made from the
+// files at each write and each pick. The block helps an orchestrator that wants to keep to it; whoever does not leaves it out,
+// so nothing here guards against that. The form of a row is told only when one is refused or missing.
 
 import { createReadStream } from "node:fs";
 import { lstat, opendir } from "node:fs/promises";
@@ -12,22 +13,14 @@ import { z } from "zod";
 /** The gate runs in the process that serves every chat, on a folder that a page names. */
 export const LIMITS = { entries: 2_000, files: 50, fileBytes: 65_536, rows: 500, waitMs: 2_000 } as const;
 
-/** Verdicts by which the work goes on with the attempt, so what it assumes has to be measured and no kill line passed. */
-const GOES_ON: readonly string[] = ["kept", "continue", "recommend"];
-const GIVEN_UP: readonly string[] = ["reverted", "stopped"];
-/** Verdicts after which the rows of an attempt may go. */
-const CLOSED: readonly string[] = ["kept", ...GIVEN_UP];
-const VERDICTS = [...GOES_ON, ...GIVEN_UP, "partial"];
-
 const FORM = {
   values: "values <full path of a local folder>",
   scope: "scope <folders from the repository's root, spaces between>",
   goal: "goal <name> | <statistic> | <today> -> <target> <unit>",
-  assume: "assume <attempt>.<name> | <statistic> | <number> <unit> ±<n>%",
-  kill: "kill <attempt>.<name> | <statistic> | now <number> <unit> | stop > <number> <unit> | <unit>.values.json",
-  cause: "cause <attempt>.<name> | <path>:<line>, or open:<unit that measures it>",
-  try: `try <attempt> | <${VERDICTS.join(", ")}> [| user]`,
-  review: "review <path>:<line>, or <attempt>+<attempt> | <agent ID>",
+  assume: "assume <name> | <statistic> | <number> <unit> ±<n>%",
+  kill: "kill <name> | <statistic> | now <number> <unit> | stop > <number> <unit> | <unit>.values.json",
+  cause: "cause <name of its row> | <path>:<line>, or open:<unit that measures it>",
+  review: "review <path>:<line> | <agent ID>",
 } as const;
 const QUESTIONS = "Who owns this value? Would removing the dependency be simpler than correcting the value? What other way leads to the goal?";
 const USERS = "That takes a turn started by a message the user typed; an answer in a dialog is none";
@@ -38,14 +31,12 @@ type Assume = { kind: "assume"; name: string; stat: string; limit: Amount; perce
 type Kill = { kind: "kill"; name: string; stat: string; now: Amount; op: string; limit: Amount; source: string };
 /** `at` = path and line; null while a unit still measures the cause. */
 type Cause = { kind: "cause"; name: string; at: string | null };
-type Try = { kind: "try"; name: string; verdict: string; byUser: boolean };
 /** Named by what was reviewed, so a cause that changes is not reviewed yet. */
 type Review = { kind: "review"; name: string; agent: string };
-type Row = Goal | Assume | Kill | Cause | Try | Review;
+type Row = Goal | Assume | Kill | Cause | Review;
 type Criterion = Assume | Kill;
 
 const slashed = (file: string) => file.replaceAll("\\", "/").replace(/^(\.\/)+/, "");
-const attemptOf = ({ name }: { name: string }) => name.split(".", 1)[0];
 const keyOf = ({ kind, name }: { kind: string; name: string }) => `${kind} ${name}`;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const show = ({ value, unit }: Amount) => `${value} ${unit}`;
@@ -60,9 +51,6 @@ function amountOf(text: string): Amount {
 }
 const lacksOf = (what: string, { value, unit }: Amount) => (!Number.isFinite(value) ? [what] : unit === "" ? [`unit of ${what}`] : []);
 
-/** The name of an attempt has no dot, that of a value starts with its attempt: a kill line can close that one alone, never the goal. */
-const isAttempt = (name: string) => /^[^\s.+]+$/.test(name);
-const isValue = (name: string) => /^[^\s.+]+\.\S+$/.test(name);
 const hasLine = (place: string) => /.:\d+$/.test(place);
 
 /** Reads the fields of a row by their places, those after the last one it knows are free. Puts what the row lacks in `lacks`. */
@@ -70,7 +58,6 @@ const READ: Readonly<Record<Row["kind"], (name: string, fields: string[], lacks:
   goal(name, [stat, amounts = ""], lacks) {
     const [target, today, ...more] = amounts.split(/->|→/).reverse();
     const limit = amountOf(target);
-    if (!name || /\s/.test(name)) lacks.push("name in one word");
     if (!stat) lacks.push("statistic");
     lacks.push(...lacksOf("target number", limit));
     if (more.length > 0 || (today !== undefined && !Number.isFinite(numberOf(today)))) lacks.push("single number before the arrow");
@@ -80,7 +67,6 @@ const READ: Readonly<Record<Row["kind"], (name: string, fields: string[], lacks:
     const [amount, tolerance = ""] = assumed.split("±");
     const limit = amountOf(amount);
     const percent = tolerance.endsWith("%") ? numberOf(tolerance.slice(0, -1)) : NaN;
-    if (!isValue(name)) lacks.push("name as in the form");
     if (!stat) lacks.push("statistic");
     lacks.push(...lacksOf("assumed number", limit));
     if (!(percent >= 0)) lacks.push("tolerance as ±<n>%");
@@ -90,7 +76,6 @@ const READ: Readonly<Record<Row["kind"], (name: string, fields: string[], lacks:
     const now = amountOf(today.startsWith("now ") ? today.slice(4) : "");
     const beyond = line.startsWith("stop") ? line.slice(4).trim() : "";
     const limit = amountOf(beyond.slice(1));
-    if (!isValue(name)) lacks.push("name as in the form");
     if (!stat) lacks.push("statistic");
     lacks.push(...lacksOf("today's value", now), ...lacksOf("number to stop at", limit));
     if (beyond && !"<>".includes(beyond[0])) lacks.push("< or > after stop");
@@ -100,18 +85,11 @@ const READ: Readonly<Record<Row["kind"], (name: string, fields: string[], lacks:
   },
   cause(name, [place = ""], lacks) {
     const isOpen = place.startsWith("open:") && place.length > 5;
-    if (!isValue(name)) lacks.push("name as in the form");
     if (!isOpen && !hasLine(place)) lacks.push("path and line");
     return { kind: "cause", name, at: isOpen ? null : slashed(place) };
   },
-  try(name, [verdict = "", ...more], lacks) {
-    if (!isAttempt(name)) lacks.push("name as in the form");
-    if (!VERDICTS.includes(verdict)) lacks.push("verdict");
-    return { kind: "try", name, verdict, byUser: more.includes("user") };
-  },
   review(name, [agent = ""], lacks) {
-    const attempts = name.split("+");
-    if (!hasLine(name) && !(attempts.length === 2 && attempts.every(isAttempt))) lacks.push("path and line, or two attempts");
+    if (!hasLine(name)) lacks.push("path and line");
     if (!agent) lacks.push("agent ID");
     return { kind: "review", name: slashed(name), agent };
   },
@@ -163,7 +141,7 @@ function readBlock(page: string | null): Block {
       block.scope = [...new Set([...block.scope, ...folders])].sort();
     } else if (Object.hasOwn(READ, kind)) {
       const [name, ...fields] = rest.split("|").map((field) => field.trim());
-      const lacks: string[] = [];
+      const lacks = kind !== "review" && !/^\S+$/.test(name) ? ["name in one word"] : [];
       const row = READ[kind as Row["kind"]](name, fields, lacks);
       if (block.named.has(keyOf(row))) block.problems.push(`${keyOf(row)}: there twice`);
       else if (lacks.length > 0) block.problems.push(`${keyOf(row)}: no ${lacks.join(", no ")}. Form: \`${FORM[row.kind]}\``);
@@ -184,7 +162,7 @@ type Values = { files: string[]; measured: Measured[]; broken: string[] };
 const noValues = (...broken: string[]): Values => ({ files: [], measured: [], broken });
 
 /** What the work answers, or `late` when that takes too long; the signal then tells the work to stop. */
-export async function inTime<T>(work: (signal: AbortSignal) => Promise<T>, late: T): Promise<T> {
+async function inTime<T>(work: (signal: AbortSignal) => Promise<T>, late: T): Promise<T> {
   const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const tooLate = new Promise<T>((done) => (timer = setTimeout(() => (stop.abort(), done(late)), LIMITS.waitMs)));
@@ -239,14 +217,14 @@ function isInScope(at: string, scope: string[]): boolean {
   return scope.some((folder) => file === folder || file.startsWith(`${folder}/`));
 }
 
+/** What the rows and the measurements say of each other, in words for whoever has to act on it. */
 function survey(block: Block, { measured }: Values) {
-  /** Rows a measurement does not fit and no path and line explains. `isOpen` = a unit measures the cause. */
-  const off: { row: Criterion; says: string; isOpen: boolean }[] = [];
-  const crossed: { row: Criterion; says: string }[] = [];
+  /** Rows that a measurement does not fit and that no cause explains. */
+  const off: string[] = [];
+  const crossed: string[] = [];
   const unmeasured: Criterion[] = [];
-  /** Reviews that are needed. `attempt` = whose verdict waits for it; two attempts given up hold picks alone. */
-  const due: { attempt: string | null; subject: string; why: string }[] = [];
-  let lost: Try | null = null;
+  /** Causes outside the scope that nobody reviewed. */
+  const due: string[] = [];
   for (const row of rowsOf(block)) {
     if (row.kind === "assume" || row.kind === "kill") {
       const { value: line, unit } = row.limit;
@@ -257,48 +235,33 @@ function survey(block: Block, { measured }: Values) {
       const past = its.filter((of) => row.kind === "kill" && fits(of) && (row.op === ">" ? of.value > line : of.value < line));
       const told = (which: Measured[]) => list([...new Set(which.map((of) => `${show(of)} ${of.stat} (${of.file})`))]);
       const says = `${row.name}: ${row.kind === "assume" ? `assumed ${line} ${unit} ±${row.percent}%` : `kill line ${row.op} ${line} ${unit}`} ${row.stat}`;
-      const cause = block.named.get(`cause ${row.name}`) as Cause | null | undefined;
       if (its.length === 0) unmeasured.push(row);
-      if (misfits.length > 0 && !cause?.at) off.push({ row, says: `${says}, measured ${told(misfits)}`, isOpen: Boolean(cause) });
-      if (row.kind === "kill" && past.length > 0) crossed.push({ row, says: `${says} was passed, ${told(past)}` });
-    } else if (row.kind === "cause" && row.at !== null && block.scope.length > 0) {
-      if (!isInScope(row.at, block.scope)) due.push({ attempt: attemptOf(row), subject: row.at, why: `the cause of ${row.name}, ${row.at}, is outside the scope` });
-    } else if (row.kind === "try") {
-      const isLost = GIVEN_UP.includes(row.verdict);
-      if (lost && isLost) due.push({ attempt: null, subject: `${lost.name}+${row.name}`, why: `${lost.name} ${lost.verdict} and ${row.name} ${row.verdict}, one after the other` });
-      // The next pair starts anew.
-      lost = isLost && !lost ? row : null;
+      if (misfits.length > 0 && !block.named.has(`cause ${row.name}`)) off.push(`${says}, measured ${told(misfits)}. Add \`cause ${row.name} | <path>:<line>\`, or \`open:<unit>\` for the line while a unit measures it`);
+      if (past.length > 0) crossed.push(`${says} was passed, ${told(past)}`);
+    } else if (row.kind === "cause" && row.at !== null && block.scope.length > 0 && !isInScope(row.at, block.scope) && !block.named.has(`review ${row.at}`)) {
+      due.push(`Review due: the cause of ${row.name}, ${row.at}, is outside the scope. Hand it to a readOnly pick and ask: ${QUESTIONS} Then add \`review ${row.at} | <its agent ID>\``);
     }
   }
-  return { off, crossed, unmeasured, due: due.filter(({ subject }) => !block.named.get(`review ${subject}`)) };
+  return { off, crossed, unmeasured, due };
 }
-type Survey = ReturnType<typeof survey>;
 
-const askReview = ({ why, subject }: Survey["due"][number]) => `Review due: ${why}. Hand it to a readOnly pick and ask: ${QUESTIONS} Then add \`review ${subject} | <its agent ID>\``;
-const askCause = ({ row, says }: Survey["off"][number]) => `${says}. Add \`cause ${row.name} | <path>:<line>\`, or \`open:<unit>\` for the line while a unit measures it`;
 function askValues(folder: string | null, rows: Criterion[]): string {
   const example = { v: 1, unit: "<unit>", values: [{ name: rows[0].name, side: "new", stat: rows[0].stat, value: 0, unit: rows[0].limit.unit, valid: true }] };
   return `Not measured yet: ${list(rows.map(({ name, stat, limit }) => `${name} ${stat} in ${limit.unit}`))}. Tell the unit that measures to write ${folder ?? "<folder of a values row>"}${path.sep}<unit>.values.json: ` +
     `${JSON.stringify(example)}, one name for each statistic, side "now" for today's value`;
 }
 
-/**
- * What a write changes of the rows that are the user's. An assumption or a kill line may be changed until it is measured, which
- * nobody can tell when values cannot be read, and goes with an attempt that is closed. The user's mark stands for the verdict
- * it was given to.
- */
+/** What a write changes of the rows that are the user's. */
 function usersChanges(before: Block, after: Block, { measured, broken }: Values): string[] {
   const judged = (row: Row) => ({ ...row, source: null });
-  const isClosed = (attempt: string) => rowsOf(before).some((row) => row.kind === "try" && row.name === attempt && CLOSED.includes(row.verdict));
   const changes = rowsOf(before).filter((row) => {
     const next = after.named.get(keyOf(row));
-    if (next === null || (next && same(judged(next), judged(row)))) return false;
-    if (row.kind !== "assume" && row.kind !== "kill") return row.kind === "goal";
-    return next ? broken.length > 0 || measured.some(({ side, name }) => side === "new" && name === row.name) : !isClosed(attemptOf(row));
-  }).map((row) => `${keyOf(row)}: changed or removed`);
-  for (const key of ["values", "scope"] as const) if (before[key]?.length && !same(before[key], after[key])) changes.push(`${key}: changed or removed`);
-  changes.push(...rowsOf(after).filter((row) => row.kind === "try" && row.byUser && !same(before.named.get(keyOf(row)), row)).map((row) => `${keyOf(row)}: \`| user\` was added`));
-  return changes.map((what) => `${what}. ${USERS}`);
+    if (row.kind === "cause" || row.kind === "review" || next === null || (next && same(judged(next), judged(row)))) return false;
+    // An assumption or a kill line may be changed until it is measured, which nobody can tell when values cannot be read.
+    return row.kind === "goal" || !next || broken.length > 0 || measured.some(({ side, name }) => side === "new" && name === row.name);
+  }).map(keyOf);
+  for (const key of ["values", "scope"] as const) if (before[key]?.length && !same(before[key], after[key])) changes.push(key);
+  return changes.map((what) => `${what}: changed or removed. ${USERS}`);
 }
 
 /** What a gate that fails says; the tool then goes on as if there were no block. */
@@ -309,46 +272,25 @@ export async function checkPremises(beforePage: string | null, page: string, age
   const [before, after] = [readBlock(beforePage), readBlock(page)];
   const values = await readValues(after.values);
   const { off, crossed, unmeasured, due } = survey(after, values);
-  const rows = rowsOf(after);
-  const isNew = (row: Row) => !same(before.named.get(keyOf(row)), row);
   const users = usersChanges(before, after, values);
   const refused = [...after.problems, ...(users.length > 0 && !(await inTime(typedByUser, false)) ? users : [])];
-
-  for (const row of rows) {
-    const refuse = (what: string) => void refused.push(`${keyOf(row)}: ${what}`);
-    if (row.kind === "review" && isNew(row) && row.agent === agent) refuse("that is yourself");
-    const verdict = after.named.get(`try ${attemptOf(row)}`);
-    if (row.kind === "kill" && (isNew(row) || (verdict && isNew(verdict)))) {
-      const its = values.measured.filter((of) => of.side === "now" && of.file === row.source && of.name === row.name && of.stat === row.stat);
-      const lacks = values.broken.length > 0 ? `values cannot be read: ${list(values.broken)}` : `${row.source} ${values.files.includes(row.source) ? `has no such value with side "now"` : "is not in the `values` folder"}`;
-      if (its.length === 0 || its.some((of) => !same(show(of), show(row.now)))) refuse(`now ${show(row.now)}, but ${its.length > 0 ? `${row.source} has ${list(its.map(show))}` : lacks}`);
-    }
-    if (row.kind !== "try" || !isNew(row)) continue;
-    const ofIt = (of: { row: Row }) => attemptOf(of.row) === row.name;
-    const no = `no verdict "${row.verdict}"`;
-    if (values.broken.length > 0) refuse(`${no}, as values cannot be read: ${list(values.broken)}`);
-    const waits = [...off.filter(ofIt).map(askCause), ...due.filter(({ attempt }) => attempt === row.name).map(askReview)];
-    if (GOES_ON.includes(row.verdict)) {
-      const missing = unmeasured.filter((of) => of.kind === "assume" && ofIt({ row: of }));
-      if (missing.length > 0) waits.push(askValues(after.values, missing));
-      if (!row.byUser) waits.push(...crossed.filter(ofIt).map(({ says }) => `${says}. Write stopped or reverted, or \`| user\` when the user decides`));
-    }
-    for (const what of waits) refuse(`${no}. ${what}`);
-    const hasGround = row.byUser || crossed.some(ofIt) || rows.some((of) => of.kind === "cause" && of.at !== null && ofIt({ row: of }));
-    // The cause of a mismatch is a ground too, and unread values may hold one.
-    if (row.verdict === "stopped" && !hasGround && waits.length === 0 && values.broken.length === 0) refuse("stopped, but no kill line was passed, no cause names a path and line, and it is not marked `| user`");
+  const rows = rowsOf(after);
+  for (const row of rows.filter((row) => !same(before.named.get(keyOf(row)), row))) {
+    if (row.kind === "review" && row.agent === agent) refused.push(`${keyOf(row)}: that is yourself`);
+    if (row.kind !== "kill") continue;
+    const its = values.measured.filter((of) => of.side === "now" && of.file === row.source && of.name === row.name && of.stat === row.stat);
+    const lacks = values.broken.length > 0 ? `values cannot be read: ${list(values.broken)}` : `${row.source} ${values.files.includes(row.source) ? `has no such value with side "now"` : "is not in the `values` folder"}`;
+    if (its.length === 0 || its.some((of) => show(of) !== show(row.now))) refused.push(`${keyOf(row)}: now ${show(row.now)}, but ${its.length > 0 ? `${row.source} has ${list(its.map(show))}` : lacks}`);
   }
   if (refused.length > 0) return { refusal: `nothing was written, the premise block has ${refused.length} problem${refused.length > 1 ? "s" : ""}:\n- ${refused.join("\n- ")}`, note: "" };
 
   const unlisted = [...new Set(values.measured.map(({ name }) => name))].filter((name) => !rows.some((row) => row.name === name));
-  const notes = after.named.size === 0 ? [] : [
-    ...off.map((each) => (each.isOpen ? `${each.says}. Cause still open: no verdict on ${attemptOf(each.row)}` : `${askCause(each)}. Until then: no verdict on ${attemptOf(each.row)}, no dev pick that builds`)),
-    ...crossed.map(({ says }) => says),
-    ...due.map((each) => `${askReview(each)}. Until then: no dev pick that builds`),
-    ...(values.broken.length > 0 ? [`Values not read, so no verdict passes: ${list(values.broken)}`] : []),
+  const notes = [
+    ...[...off, ...due].map((what) => `${what}. Until then: no dev pick that builds`),
+    ...crossed,
+    ...(values.broken.length > 0 ? [`Values not read: ${list(values.broken)}`] : []),
     ...(unmeasured.length > 0 ? [`Not measured yet: ${list(unmeasured.map(({ name }) => name))}`] : []),
     ...(unlisted.length > 0 ? [`Measured, but in no row: ${list(unlisted)}`] : []),
-    ...(after.scope.length === 0 && rows.some((row) => row.kind === "cause" && row.at !== null) ? ["No `scope` row, so no cause can call for a review"] : []),
   ];
   return { note: notes.length > 0 ? `\nPremise block:\n- ${notes.join("\n- ")}` : "" };
 }
@@ -357,13 +299,11 @@ export async function checkPremises(beforePage: string | null, page: string, age
 export async function premisesAtPick(page: string, readsOnly: boolean): Promise<{ refusal?: string; notes: string[] } | null> {
   if (!havePremises(page)) return null;
   const block = readBlock(page);
-  // Whoever hands out work must not be stopped by a gate that does not work.
-  if (block.problems.length > 0) return { notes: [notChecked(list(block.problems))] };
   const values = await readValues(block.values);
-  if (values.broken.length > 0) return { notes: [notChecked(list(values.broken))] };
+  // Whoever hands out work must not be stopped by a gate that does not work.
+  const broken = [...block.problems, ...values.broken];
+  if (broken.length > 0) return { notes: [notChecked(list(broken))] };
   const { off, due, unmeasured } = survey(block, values);
-  const reviews = due.map(askReview);
-  const holds = [...off.filter(({ isOpen }) => !isOpen).map(askCause), ...reviews];
-  if (holds.length > 0 && !readsOnly) return { refusal: `Nobody was picked: the premise block of your work page is unresolved, so no dev pick that builds. Read-only and orche picks pass.\n- ${holds.join("\n- ")}`, notes: [] };
-  return { notes: [...reviews, ...(unmeasured.length > 0 ? [askValues(block.values, unmeasured)] : [])] };
+  if (off.length + due.length > 0 && !readsOnly) return { refusal: `Nobody was picked: the premise block of your work page is unresolved, so no dev pick that builds. Read-only and orche picks pass.\n- ${[...off, ...due].join("\n- ")}`, notes: [] };
+  return { notes: [...due, ...(unmeasured.length > 0 ? [askValues(block.values, unmeasured)] : [])] };
 }
