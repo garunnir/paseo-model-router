@@ -7,6 +7,7 @@ Paseo plugin that decides which agent profile gets work. What it does for the us
 Paseo bundles `index.client.tsx` + `client/` and `index.server.ts` + `server/` apart; both may import `shared/`, never each other.
 
 - `shared/`: settings schema (`policy.ts`), quota windows and pools, the verdict on a profile, what a model has cost (`spend.ts`), every RPC (`contracts.ts`); `staff/` = who an employee is
+- `index.server.ts`: only starts `server/plugin.ts`, which is the plugin, and `server/background-jobs.ts`. `server/outside.ts`: the folders, programs, environment and the one way to start a process, with no default; `server/real.ts` alone names the real ones and only the plugin entry, `cli.ts` (its body: `cli-answer.ts`) and `try-mode.ts` import it. A test calls `testOutside` (`server/test-folder.ts`); `outside.test.ts` is the gate
 - `shared/session-category.ts`: what a session's work is and who it answers to, read from its metadata and labels; nothing else reads those keys. Also whether a chat is at rest, for a change of category
 - `prompts/`: the texts sessions are given, `{prompts}` in them = that folder's full path; `prompts/on-demand/`: texts given to no session, one of the others says when to read each; `server/session-parts.ts`: what a session is given, in order
 - `server/pending-switch.ts`: the models chats are being moved to, which Paseo tells the open hook nowhere

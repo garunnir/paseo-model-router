@@ -1,23 +1,22 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { testFolder } from "../test-folder.ts";
+import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
+import { outside } from "../outside.ts";
+import { testOutside } from "../test-folder.ts";
+import { endWorkPage } from "../work/work-pages.ts";
+import { addOrchestratorHold, endWork } from "./hold-orchestrator.ts";
+import { addChatMove } from "./move-chat.ts";
+import { createWorkPageTool } from "./work-page-tool.ts";
 
-const home = testFolder();
-process.env.PASEO_HOME = home;
+const { home } = testOutside();
 /** Paseo's config file; the user's profiles are read from it. */
 const saveProfiles = (agentProfiles: object[]) =>
   writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } }, daemon: { agentProfiles } }));
 saveProfiles([]);
-const { addOrchestratorHold, endWork } = await import("./hold-orchestrator.ts");
-const { endWorkPage } = await import("../work/work-pages.ts");
-const { addChatMove } = await import("./move-chat.ts");
-const { createWorkPageTool } = await import("./work-page-tool.ts");
-const { DEFAULT_ROUTER_SETTINGS } = await import("../../shared/policy.ts");
 const pages = path.join(home, "work-pages");
 beforeEach(() => {
   mkdirSync(pages, { recursive: true });
@@ -26,6 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   mock.restoreAll();
+  rmSync(outside().usualPluginDir, { recursive: true, force: true });
   rmSync(pages, { recursive: true, force: true });
 });
 
@@ -161,7 +161,7 @@ describe("what a held chat may do", () => {
     ["a tool of another MCP server", { ...pick, mcp: { server: "unity-mcp", tool: "Unity_RunCommand" } }, "deny"],
     ["one that is said to read", { ...pick, mcp: { server: "unity-mcp", tool: "x" }, detail: { type: "read", filePath: "a" } }, "deny"],
     ["a tool that only has the name of one of Paseo's", { kind: "tool", name: "pick_model" }, "deny"],
-    ["a file read outside its folders", { kind: "tool", name: "Read", detail: { type: "read", filePath: "Z:/other/dev.md" } }, "allow"],
+    ["a file read outside its folders", { kind: "tool", name: "Read", detail: { type: "read", filePath: "/other/dev.md" } }, "allow"],
     ["a search", { kind: "tool", name: "Grep", detail: { type: "search", query: "x" } }, "allow"],
     ["a web page", { kind: "tool", name: "WebFetch", detail: { type: "fetch", url: "https://example.com" } }, "allow"],
     ["a subagent of the provider's own", { kind: "tool", name: "Agent", detail: { type: "sub_agent" } }, "deny"],
@@ -273,23 +273,17 @@ describe("the mode of a held chat", () => {
     assert.deepEqual(chat.modes, []);
   });
   it("it is lowered also while Paseo's config, and with it the profiles, cannot be read", async () => {
-    const chat = start({ labels: root, currentModeId: "bypassPermissions" });
+    // The page is then looked for where the plugin usually is, and there alone.
+    const usual = path.join(outside().usualPluginDir, "work-pages");
     writeFileSync(path.join(home, "config.json"), "{");
-    // The page is then looked for where the plugin usually is. That is the live folder, so the test's own answers for it.
-    const { statSync } = fs;
-    const asked = new Set<string>();
-    mock.method(fs, "statSync", (page: string, options: object) => {
-      asked.add(page);
-      return statSync(path.join(pages, path.basename(page)), options);
-    });
-    syncBuiltinESMExports();
-    try {
-      await chat.turnEnds();
-    } finally {
-      mock.restoreAll();
-      syncBuiltinESMExports();
-    }
-    assert.deepEqual([chat.modes, [...asked]], [[["a", "default", "claude"]], ["Z:\\Work\\Project\\paseo-model-router\\work-pages\\stairs.md"]]);
+    const elsewhere = start({ labels: root, currentModeId: "bypassPermissions" });
+    await elsewhere.turnEnds();
+    assert.deepEqual(elsewhere.modes, []);
+    mkdirSync(path.dirname(usual), { recursive: true });
+    renameSync(pages, usual);
+    const chat = start({ labels: root, currentModeId: "bypassPermissions" });
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, [["a", "default", "claude"]]);
   });
   it("the daemon is reached only for a chat whose mode is to change", async () => {
     let reached = 0;
@@ -616,7 +610,6 @@ describe("a chat that is moved off a quota at its floor", () => {
       providers: { listAvailable: async () => null, listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }) },
       agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", provider: "claude", model: "claude-opus-5-6", currentModeId: "default", metadata: {}, labels } }) }) },
     };
-    process.env.PASEO_BIN = "no-paseo-here";
     await turnAfter({ agent: { id: "a", provider: "claude", workspaceId: "w" }, outcome: { kind: "completed" } }, { paseo });
     return sent.map(({ profile }) => [profile.provider, profile.modeId]);
   };

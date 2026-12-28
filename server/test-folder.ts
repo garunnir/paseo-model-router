@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { setOutside } from "./outside.ts";
 
 const BASE = fileURLToPath(new URL("../.tmp", import.meta.url));
 
@@ -13,6 +14,26 @@ export function testFolder(): string {
   const dir = mkdtempSync(path.join(BASE, "test-"));
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+/** Tells the code under test that all there is outside it is in a folder of the test's own. A process it asks for is refused and noted in `asked`. */
+export function testOutside(): { home: string; asked: string[] } {
+  const home = testFolder();
+  const asked: string[] = [];
+  setOutside({
+    paseoHome: home,
+    usualPluginDir: path.join(home, "usual-plugin-dir"),
+    gameRepo: path.join(home, "game"),
+    usageRecorder: "recorder",
+    paseoBin: "paseo",
+    opencodeBin: "opencode",
+    env: { OF: "the test" },
+    run: async (command, args) => {
+      asked.push([command, ...args].join(" "));
+      throw new Error(`a test starts no process: ${command}`);
+    },
+  });
+  return { home, asked };
 }
 
 /** The nearest folder above this checkout that is in no repository. Nothing is to be written there. */

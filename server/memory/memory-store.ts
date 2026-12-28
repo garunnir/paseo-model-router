@@ -5,12 +5,12 @@ import { randomUUID } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { MEMORY_VERSION, type MemoryEntry, MemoryFileSchema } from "../../shared/memory.ts";
-import { PASEO_HOME } from "../paseo/config-file.ts";
+import { outside } from "../outside.ts";
 import { replaceFile } from "../replace-file.ts";
 import { applyChange, type ChangeResult, type MemoryChange } from "./apply-change.ts";
 
 /** The folder Paseo's plugin reference names for a plugin's data (`server.dataDir`, not in the SDK used here yet). */
-export const memoryFile = (paseoHome: string = PASEO_HOME) => path.join(paseoHome, "plugin-data", "model-router", "memory.json");
+export const memoryFile = (paseoHome: string = outside().paseoHome) => path.join(paseoHome, "plugin-data", "model-router", "memory.json");
 
 /** Throws when a file is there but cannot be read, or is of another version. Nobody may take that for an empty one. */
 async function readEntries(file: string): Promise<MemoryEntry[]> {

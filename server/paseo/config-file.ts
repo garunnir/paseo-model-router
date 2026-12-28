@@ -1,11 +1,10 @@
 // Paseo's own config.json as saved on disk, for code without a daemon connection or ahead of it.
 
 import { readFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { RouterProfile } from "../../shared/route.ts";
+import { outside } from "../outside.ts";
 
-export const PASEO_HOME = process.env.PASEO_HOME?.trim() || path.join(os.homedir(), ".paseo");
 export const CONFIG_NAME = "config.json";
 
 export interface PaseoConfig {
@@ -36,7 +35,7 @@ function toProfile(raw: unknown): RouterProfile[] {
 }
 
 /** Null while the file is being written, broken or missing. */
-export function readConfigFile(paseoHome: string = PASEO_HOME): PaseoConfig | null {
+export function readConfigFile(paseoHome: string = outside().paseoHome): PaseoConfig | null {
   let config: Record<string, unknown>;
   try {
     config = asRecord(JSON.parse(readFileSync(path.join(paseoHome, CONFIG_NAME), "utf8")));

@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { CATEGORIES } from "../shared/policy.ts";
 import { pluginDir } from "./paseo/plugin-dir.ts";
 import { categoryPart, promptParts } from "./session-prompts.ts";
-import { testFolder } from "./test-folder.ts";
+import { outside } from "./outside.ts";
+import { testOutside } from "./test-folder.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -71,9 +72,9 @@ describe("the text a session is given", () => {
 });
 
 it("the plugin's folder is the one Paseo's config names, else the usual one", () => {
-  const home = testFolder();
-  assert.match(pluginDir(home), /paseo-model-router$/);
-  for (const [config, expected] of [[{ plugins: { "model-router": { path: ROOT } } }, ROOT], [{ plugins: {} }, pluginDir(path.join(home, "none"))]] as const) {
+  const { home } = testOutside();
+  assert.equal(pluginDir(home), outside().usualPluginDir);
+  for (const [config, expected] of [[{ plugins: { "model-router": { path: ROOT } } }, ROOT], [{ plugins: {} }, outside().usualPluginDir]] as const) {
     writeFileSync(path.join(home, "config.json"), JSON.stringify(config));
     assert.equal(pluginDir(home), expected);
   }
