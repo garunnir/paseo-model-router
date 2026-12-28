@@ -8,7 +8,7 @@ import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
 import { testOutside } from "../test-folder.ts";
 import { endWorkPage, namedPage, projectId } from "../work/work-pages.ts";
 import { addOrchestratorHold, endWork } from "./hold-orchestrator.ts";
-import { addChatMove } from "./move-chat.ts";
+import { addChatMove, createChatMove } from "./move-chat.ts";
 import { createWorkPageTool } from "./work-page-tool.ts";
 
 const { home } = testOutside();
@@ -653,7 +653,8 @@ describe("a chat that is moved off a quota at its floor", () => {
     let turnAfter: any;
     const sent: any[] = [];
     const settings = { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [] };
-    addChatMove({ addHook: (_: string, hook: any) => ((turnAfter = hook), () => {}), notifications: { send: async () => {} } } as any, { read: async () => settings } as any, async (input) => (sent.push(input), { status: "sent" }));
+    const server = { addHook: (_: string, hook: any) => ((turnAfter = hook), () => {}), notifications: { send: async () => {} } } as any;
+    addChatMove(server, createChatMove(server, { read: async () => settings } as any, async (input) => (sent.push(input), { status: "sent" })));
     const paseo = {
       config: { get: async () => ({ config: { agentProfiles: PROFILES.filter(({ provider }) => provider === "claude" || others.includes(provider)) } }) },
       providers: { listAvailable: async () => null, listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }) },

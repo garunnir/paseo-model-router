@@ -4,7 +4,7 @@ import { defaultRule } from "../../shared/default-rules.ts";
 import { CATEGORIES, type Category, type ProfileRule, type RouterSettings } from "../../shared/policy.ts";
 import type { EffectiveProfileRow, RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
-import { isUsable, type Verdict } from "../../shared/verdict.ts";
+import { type ChatModel, isUsable, type Unusable, unusable, type Verdict } from "../../shared/verdict.ts";
 import { matchQuotaWindows, type QuotaEvaluation } from "../usage/remaining.ts";
 import { evaluateQuotaThreshold, resolveQuotaThresholds } from "./quota-floors.ts";
 
@@ -46,6 +46,13 @@ export interface EvaluatedProfile extends EffectiveProfileRow {
   floorReason: string | null;
 }
 
+/** Why nothing may run on a provider, whatever the profile and the category. */
+function providerVerdict(provider: string, disabledProviders: ReadonlySet<string>, settings: RouterSettings): Unusable | null {
+  const id = provider.toLowerCase();
+  if (settings.blockedProviders.some((blocked) => blocked.toLowerCase() === id)) return "provider-blocked";
+  return disabledProviders.has(id) ? "provider-disabled" : null;
+}
+
 /** Every profile once, in the category's order, with the one verdict there that the router and the screens go by. */
 export function evaluateProfiles(
   category: Category,
@@ -55,14 +62,13 @@ export function evaluateProfiles(
   settings: RouterSettings,
   nowMs?: number,
 ): EvaluatedProfile[] {
-  const blocked = new Set(settings.blockedProviders.map((p) => p.toLowerCase()));
   return resolveEffectiveRules(category, profiles, settings).map(({ profile, rule }) => {
     const provider = profile.provider.toLowerCase();
     const quota = matchQuotaWindows(provider, profile.model, usage, nowMs);
     const violation = evaluateQuotaThreshold(quota, provider, profile.model, settings);
     const verdict = (): Verdict => {
-      if (blocked.has(provider)) return "provider-blocked";
-      if (disabledProviders.has(provider)) return "provider-disabled";
+      const ofProvider = providerVerdict(provider, disabledProviders, settings);
+      if (ofProvider) return ofProvider;
       if (!rule.enabled) return "off";
       if (quota.status !== "available") return "usage-unknown";
       return violation ? "at-floor" : "ok";
@@ -85,6 +91,16 @@ export type RowsByCategory = Record<Category, EvaluatedProfile[]>;
 export const evaluateAllCategories = (...args: DropFirst<Parameters<typeof evaluateProfiles>>): RowsByCategory =>
   Object.fromEntries(CATEGORIES.map((category) => [category, evaluateProfiles(category, ...args)])) as RowsByCategory;
 type DropFirst<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
+
+/** Why a chat may not go on with its model, one that no profile runs included. The usage has no say in it. */
+export const unusableModel = (
+  model: ChatModel,
+  profiles: readonly RouterProfile[],
+  disabledProviders: ReadonlySet<string>,
+  settings: RouterSettings,
+): Unusable | null =>
+  providerVerdict(model.provider, disabledProviders, settings) ??
+  unusable(Object.values(evaluateAllCategories(profiles, disabledProviders, [], settings)).flat(), model);
 
 /** Each profile once, in development order, for work the user hands out in person: a switch that is on anywhere counts. */
 export const rowsForAnyWork = (rows: RowsByCategory): EvaluatedProfile[] =>

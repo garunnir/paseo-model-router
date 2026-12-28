@@ -3,7 +3,7 @@
 // the toolbar this is a button of its own, as narrow as it can say the category: Paseo's `Select` there writes the title and
 // the value, and that took the staff button out of the toolbar with it.
 
-import { type PluginComposerItemProps, useAgent, useComposer, useRpc } from "@getpaseo/plugin/client";
+import { type PluginComposerItemProps, useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, Select, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, type View } from "react-native";
@@ -12,25 +12,20 @@ import { CATEGORIES, type Category } from "../../shared/policy.ts";
 import { atRest, CATEGORY_KEY, CATEGORY_LABEL, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
 import { Choice } from "../memory/buttons.tsx";
 import { isInToolbar } from "../web/staff-button.ts";
-import { AGENT_ID_KEY } from "./staff-panel.tsx";
 import { showsStaffButton } from "./staff-picker.tsx";
+import { useComposerSession } from "./use-composer-session.ts";
 
 const OPTIONS = CATEGORIES.map((value) => ({ key: value, value, label: CATEGORY_LABEL[value] }));
 /** On the toolbar button, where the longest name alone is as wide as the staff button. */
 const SHORT_LABEL: Record<Category, string> = { ...CATEGORY_LABEL, orche: "오케" };
 
 export function CategorySelect({ theme, layout }: PluginComposerItemProps) {
-  const composer = useComposer();
+  const { composer, running, agentId, agent, session } = useComposerSession();
   const setCategory = useRpc(setCategoryRpc);
   const toast = useToast();
   const button = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const [inSheet, setInSheet] = useState(false);
-  const { metadata } = composer.agent;
-  const running = composer.context === "agent";
-  const agentId = running && typeof metadata[AGENT_ID_KEY] === "string" ? metadata[AGENT_ID_KEY] : "";
-  const agent = useAgent(agentId);
-  const session = running ? { labels: agent?.labels, background: agent?.background, metadata } : { metadata };
   const offered = sessionAudience(session) !== "queue";
   const ownButton = offered && showsStaffButton(layout);
   useEffect(() => {

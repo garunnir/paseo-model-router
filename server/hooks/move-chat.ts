@@ -1,29 +1,49 @@
-// Mid-session move: after a turn, a chat of the user's whose quota pool is at or below its floor goes on in another
-// pool, in the same chat. Paseo gives the new provider the chat's history.
+// Moves a chat of the user's to another model, in the same chat: Paseo gives the new provider the chat's history. After a
+// turn when the quota pool is at or below its floor or nobody may work with the model any more; for the latter also while
+// the chat only waits for agents it handed work to (`move-waiting.ts`), whose reports would wake it on that model.
 
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PaseoApi } from "@getpaseo/client";
+import type { PluginHookAgent, PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
-import { labeledReadOnly, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
+import { hasBackgroundWork, isWorking, labeledReadOnly, sessionAudience, sessionCategory, waitsForAgents } from "../../shared/session-category.ts";
 import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
-import { planReroute } from "../routing/reroute.ts";
+import { planReroute, type RerouteCause } from "../routing/reroute.ts";
 import { projectId } from "../work/work-pages.ts";
 import { isHeld } from "./hold-orchestrator.ts";
 
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
 
-export function addChatMove(
-  server: PluginServerContext,
+type ChatRecord = NonNullable<Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>>>["agent"];
+/** What is known of the chat beforehand; everything else is read from its live record. */
+export type ChatToMove = Pick<PluginHookAgent, "id" | "provider" | "workspaceId" | "cwd" | "background">;
+/** `turn-end`: a floor counts too. `waiting`: only a model nobody may work with, and only while the chat waits for its agents. */
+export type MoveChat = (paseo: PaseoApi, agent: ChatToMove, when: "turn-end" | "waiting") => Promise<void>;
+
+/** Whether a chat only waits for agents it handed work to. Work of its own would end with the session it is moved from. */
+export const onlyWaits = (chat: ChatRecord): boolean =>
+  !isWorking(chat) && chat.pendingPermissions.length === 0 && waitsForAgents(chat) && !hasBackgroundWork(chat);
+
+/** What the user reads for a cause; a floor says itself. */
+const CAUSE_TEXT: Partial<Record<RerouteCause["kind"], string>> = {
+  off: "라우터에서 꺼짐",
+  "provider-disabled": "Paseo에서 꺼진 제공자",
+  "provider-blocked": "차단된 제공자",
+};
+const textOf = ({ kind, summary }: RerouteCause) => CAUSE_TEXT[kind] ?? summary;
+
+/** The one mover of chats: its callers share which chats are being moved, so none is moved twice. */
+export function createChatMove(
+  server: Pick<PluginServerContext, "notifications">,
   policy: SettingsCache<RouterSettings>,
   send: typeof sendWithProfile = sendWithProfile,
-): () => void {
+): MoveChat {
   const handingOver = new Set<string>();
   const noTargetNotified = new Set<string>();
   let lastUsageRefreshMs = 0;
 
-  return server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
-    if (outcome.kind === "canceled") return;
+  return async (paseo, agent, when) => {
     // The notice of a move opens the chat in its workspace.
     if (!agent.workspaceId) return;
     if (handingOver.has(agent.id)) return;
@@ -39,13 +59,16 @@ export function addChatMove(
       if (!(await moving())) return;
 
       const ref = paseo.agents.ref(agent.id);
-      const readIdle = async () => {
+      /** Null when the chat may not be moved as it is now, or has gone to another provider. */
+      const readMovable = async () => {
         const live = (await ref.refresh().catch(() => null))?.agent;
-        return live && live.status !== "running" && !live.activeTurn && !live.archivedAt ? live : null;
+        if (!live || live.status === "running" || live.activeTurn || live.archivedAt || live.provider !== agent.provider) return null;
+        if (sessionAudience({ background: agent.background, labels: live.labels }) !== "root") return null;
+        return when === "waiting" && !onlyWaits(live) ? null : live;
       };
       const project = await projectId(agent.cwd);
-      const live = await readIdle();
-      if (!live || sessionAudience({ background: agent.background, labels: live.labels }) !== "root") return;
+      const live = await readMovable();
+      if (!live) return;
       const model = live.model ?? null;
 
       // Refresh manual usage sources (Antigravity) at most every 5 min when the current agent is
@@ -56,7 +79,7 @@ export function addChatMove(
       if (refreshed) lastUsageRefreshMs = Date.now();
       // The chat goes to a profile of its own category. The policy is read here, after the wait for the usage, not when
       // the turn ended: the user may have switched a profile, or the moving, off meanwhile.
-      const planFrom = async (state: DaemonState, chat: typeof live) => {
+      const planFrom = async (state: DaemonState, chat: ChatRecord) => {
         const settings = await moving();
         return (
           settings &&
@@ -67,6 +90,7 @@ export function addChatMove(
             settings,
             provider: agent.provider,
             model,
+            floor: when === "turn-end",
             requireOtherPool: true,
             requireModel: true,
             readOnly: chat.currentModeId === "plan" || labeledReadOnly(chat),
@@ -86,19 +110,20 @@ export function addChatMove(
       if (!plan) return;
 
       if (plan.kind === "ok") {
-        noTargetNotified.delete(agent.id);
+        // While it waits nobody asked about the floor, which may be what the user was told of.
+        if (when === "turn-end") noTargetNotified.delete(agent.id);
         return;
       }
 
       const fromLabel = `${agent.provider}/${model ?? "default"}`;
 
       if (plan.kind === "no-target") {
-        const reason = plan.violation.summary;
         if (!noTargetNotified.has(agent.id)) {
           noTargetNotified.add(agent.id);
+          const nobody = plan.cause.kind === "at-floor" ? "다른 할당량 풀에 여유 있는 모델이 없어" : "넘겨받을 수 있는 모델이 없어";
           await server.notifications.send({
             title: "Model Router: 넘겨줄 모델 없음",
-            body: `${fromLabel} (${reason}). 다른 할당량 풀에 여유 있는 모델이 없어 그대로 둡니다.`,
+            body: `${fromLabel} (${textOf(plan.cause)}). ${nobody} 그대로 둡니다.`,
             key: `handover-none-${agent.id}`,
             open: { type: "agent", agentId: agent.id },
           });
@@ -107,20 +132,23 @@ export function addChatMove(
       }
 
       // Reading the usage can take seconds: the user may have gone on or picked another model by now.
-      const still = await readIdle();
+      const still = await readMovable();
       if (!still || (still.model ?? null) !== model) return;
       // Or saved the policy while that was asked. Planned again from the usage at hand: nothing waits between this
       // read of the policy and the send.
       const move = await planFrom(state, still);
       if (move?.kind !== "move") return;
 
-      const { target } = move;
-      const reason = move.violation.summary;
+      const { target, cause } = move;
       const toLabel = `${target.name} (${target.provider}/${target.model})`;
+      const why = cause.kind === "at-floor" ? "of its quota floor" : "that model may not be used any more";
+      const waiting = waitsForAgents(still)
+        ? " Agents this chat handed work to are still running and will report back here: do not redo or restart their work, and if nothing else is left to do, say so in one line and wait for them."
+        : "";
       const moved = await send({
         agentId: agent.id,
         profile: target,
-        text: `Model Router: this chat moved from ${fromLabel} to you because of its quota floor (${reason}). Continue where it left off, and check the working tree before redoing anything. If the last turn already finished the work, say so in one line and wait for the user. Reply in the user's language.`,
+        text: `Model Router: this chat moved from ${fromLabel} to you because ${why} (${cause.summary}). Continue where it left off, and check the working tree before redoing anything.${waiting} If the last turn already finished the work, say so in one line and wait for the user. Reply in the user's language.`,
         messageId: `model-router-move-${agent.id}-${Date.now()}`,
       });
       if (moved.status === "refused") throw new Error(moved.error);
@@ -128,7 +156,7 @@ export function addChatMove(
 
       await server.notifications.send({
         title: "Model Router: 모델 전환",
-        body: `${fromLabel} (${reason}) → ${toLabel}, 같은 대화에서 이어갑니다.`,
+        body: `${fromLabel} (${textOf(cause)}) → ${toLabel}, 같은 대화에서 이어갑니다.`,
         key: `handover-${agent.id}`,
         open: { type: "agent", agentId: agent.id },
       });
@@ -137,5 +165,10 @@ export function addChatMove(
     } finally {
       handingOver.delete(agent.id);
     }
-  });
+  };
 }
+
+export const addChatMove = (server: PluginServerContext, moveChat: MoveChat): (() => void) =>
+  server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
+    if (outcome.kind !== "canceled") await moveChat(paseo, agent, "turn-end");
+  });

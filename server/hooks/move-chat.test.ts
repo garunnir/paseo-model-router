@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../shared/policy.ts";
 import { testOutside } from "../test-folder.ts";
-import { addChatMove } from "./move-chat.ts";
+import { addChatMove, createChatMove } from "./move-chat.ts";
 
 testOutside();
 
@@ -33,10 +33,10 @@ function start(send: (input: any) => Promise<any>, reads: object[] = []) {
       listUsage: async () => (during.usage?.(), { providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }),
     },
     agents: {
-      ref: () => ({ refresh: async () => (during.chatState?.(), { agent: { status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }),
+      ref: () => ({ refresh: async () => (during.chatState?.(), { agent: { provider: "claude", status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }),
     },
   };
-  addChatMove(server as any, { read: async () => saved } as any, send);
+  addChatMove(server as any, createChatMove(server as any, { read: async () => saved } as any, send));
   const agent = { id: "a", provider: "claude", workspaceId: "w" };
   const saves = (change: Partial<RouterSettings>) => void (saved = { ...saved, ...change });
   return { notes, during, saves, turnEnds: () => turnAfter({ agent, outcome: { kind: "completed" } }, { paseo }) as Promise<void> };
@@ -116,6 +116,26 @@ describe("moving a chat", () => {
     await chat.turnEnds();
     assert.deepEqual([asked, sends, chat.notes], [2, 0, []]);
     assert.deepEqual(error.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("move failed")), []);
+  });
+  it("leaves a model switched off, says so, and tells of agents still at work only when there are any", async () => {
+    const off = [{ profileId: "opus", enabled: false, roles: ["primary" as const] }];
+    for (const [record, told] of [[{}, false], [{ waitingOn: 1 }, true], [{ waitingOn: 1, backgroundWork: { count: 1 } }, false]] as const) {
+      const sent: any[] = [];
+      const chat = start(async (input) => (sent.push(input), { status: "sent" }), [record, record]);
+      // Not for its floor, which is off here.
+      chat.saves({ quotaThresholds: { fiveHour: 0, weekly: 0 }, entries: ruleLists({ dev: off, orche: off }) });
+      await chat.turnEnds();
+      assert.equal(sent[0].profile.provider, "antigravity");
+      assert.match(sent[0].text, /switched off in Model Router/);
+      assert.equal(/still running/.test(sent[0].text), told);
+      assert.match(chat.notes[0].body, /라우터에서 꺼짐/);
+    }
+  });
+  it("leaves the chat alone when it went to another provider with a model of the same name", async () => {
+    let sends = 0;
+    const chat = start(async () => ((sends += 1), { status: "sent" }), [{}, { provider: "antigravity" }]);
+    await chat.turnEnds();
+    assert.equal(sends, 0);
   });
   it("a refused move is not reported as done", async (t) => {
     const error = t.mock.method(console, "error", () => {});

@@ -16,7 +16,8 @@ import {
 import { isUsable } from "../shared/verdict.ts";
 import { addCreateGuard } from "./hooks/create-guard.ts";
 import { withDisallowedTools } from "./hooks/disallowed-tools.ts";
-import { addChatMove } from "./hooks/move-chat.ts";
+import { addChatMove, createChatMove } from "./hooks/move-chat.ts";
+import { addWaitingMove } from "./hooks/move-waiting.ts";
 import { addOrchestratorHold } from "./hooks/hold-orchestrator.ts";
 import { addSessionOpening } from "./hooks/open-session.ts";
 import { setCategory } from "./hooks/set-category.ts";
@@ -80,6 +81,7 @@ export function startPlugin(server: PluginServerContext) {
     signal.addEventListener("abort", pickerSync.subscribe((models) => void push({ models }).catch(() => {})), { once: true });
   });
 
+  const moveChat = createChatMove(server, policy);
   const stops = [
     addSessionOpening(server, policy, roster, memory),
     // The order of these four counts: a reroute may have changed the model, the provider, its mode and its options.
@@ -92,7 +94,8 @@ export function startPlugin(server: PluginServerContext) {
     server.addHook("agent.create.before", async ({ request }) => withSilentTools(request)),
     // Before the move of a chat, which can wait long for the usage: hooks of one event run one after the other.
     addOrchestratorHold(server),
-    addChatMove(server, policy),
+    addChatMove(server, moveChat),
+    addWaitingMove(policyStore, policy, moveChat),
     policyStore.subscribe(() => pickerSync.changed()),
     stopConfigWatch,
     pickerSync.stop,

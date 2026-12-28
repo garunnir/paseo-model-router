@@ -30,6 +30,10 @@ export interface DomNode {
   click(): void;
   closest(selector: string): DomNode | null;
   querySelector(selector: string): DomNode | null;
+  querySelectorAll(selector: string): ArrayLike<DomNode>;
+  readonly parentElement: DomNode | null;
+  getClientRects(): ArrayLike<unknown>;
+  matches(selector: string): boolean;
   toggleAttribute(name: string, force: boolean): void;
 }
 /** Declared again as `document` where it is used: an exported `declare const` would be imported at run time. */
@@ -43,6 +47,7 @@ export interface DomDocument {
   addEventListener?(type: string, listener: (event: { target?: unknown }) => void, capture?: boolean): void;
   removeEventListener?(type: string, listener: (event: { target?: unknown }) => void, capture?: boolean): void;
   head: { appendChild(node: unknown): void };
+  readonly activeElement: DomNode | null;
   body: { appendChild(node: unknown): void };
   documentElement: DomNode;
 }

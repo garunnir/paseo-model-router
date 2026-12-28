@@ -3,7 +3,7 @@
 
 import { Platform } from "react-native";
 import type { DomDocument, DomNode } from "./dom.ts";
-import { MODE_BUTTON, MODEL_BUTTON, testId, TOOLBAR } from "./paseo-page.ts";
+import { COMPOSER, MODE_BUTTON, MODEL_BUTTON, OPEN_LIST, STAGED_SWITCH, testId, TOOLBAR } from "./paseo-page.ts";
 
 declare const document: DomDocument;
 declare class MutationObserver {
@@ -30,7 +30,7 @@ export function installStaffButtonStyle(): () => void {
 ${TOOLBAR}:has(${SHOWN_SLOT} ${testId(STAFF_BUTTON_ID)}) ${MODEL_BUTTON} { position: absolute; opacity: 0; pointer-events: none; }
 ${TOOLBAR}:has(${SHOWN_SLOT} ${testId(STAFF_BUTTON_ID)}) ${MODE_BUTTON} { display: none; }
 ${TOOLBAR} ${SHOWN_SLOT}:has(${testId(STAFF_BUTTON_ID)}) { order: -1; }
-:root[${APPLYING}] ${testId("combobox-desktop-container")} { opacity: 0; }`;
+:root[${APPLYING}] ${OPEN_LIST} { opacity: 0; }`;
   document.head.appendChild(style);
   return () => style.remove();
 }
@@ -60,6 +60,26 @@ export function watchModelLabel(staffButton: unknown, onLabel: (label: string) =
   observer.observe(toolbar, { subtree: true, childList: true, characterData: true });
   report();
   return () => observer.disconnect();
+}
+
+const EDITABLE = 'input, textarea, select, [contenteditable="true"]';
+
+/**
+ * Whether the plugin may press a profile's row in this composer unasked. staged = a pick already waits for the next message.
+ * busy = not now: it is hidden (Paseo keeps other tabs, and a copy it measures by), a list is open, or the user types elsewhere.
+ */
+export function composerState(staffButton: unknown): { kind: "free"; focused: boolean } | { kind: "staged" } | { kind: "busy" } {
+  const button = staffButton as DomNode | null;
+  const composer = button?.closest(COMPOSER);
+  if (!button || !composer || button.closest('[aria-hidden="true"]') || button.getClientRects().length === 0) return { kind: "busy" };
+  // The banner is beside the text box, not in it: look in the largest part of the page that holds no other composer.
+  let own = composer;
+  while (own.parentElement && own.parentElement.querySelectorAll(COMPOSER).length === 1) own = own.parentElement;
+  if (own.querySelector(STAGED_SWITCH)) return { kind: "staged" };
+  const active = document.activeElement;
+  const focused = active?.closest(COMPOSER) === composer;
+  if (document.querySelector(OPEN_LIST) || (!focused && active?.matches(EDITABLE))) return { kind: "busy" };
+  return { kind: "free", focused };
 }
 
 /** Applies an agent profile (provider, model, mode, thinking, options) the way Paseo's own list does. */

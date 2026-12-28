@@ -8,6 +8,7 @@ import type { SettingsCache } from "./paseo/settings-cache.ts";
 import { evaluateAllCategories, type EvaluatedProfile, rowsForAnyWork } from "./routing/profile-rows.ts";
 import { computePoolRemaining } from "./routing/quota-floors.ts";
 import { selectModels } from "./routing/select-models.ts";
+import { listTakeovers } from "./routing/takeovers.ts";
 
 export async function previewRoute(
   policy: SettingsCache<RouterSettings>,
@@ -42,5 +43,6 @@ export async function previewRoute(
     effectiveRows: rowsForAnyWork(rows).map(toShow),
     poolRemaining: computePoolRemaining(state.knownProviders, state.usage, settings, nowMs),
     decisions: Object.fromEntries(CATEGORIES.map((category) => [category, byRole(category)])) as PreviewSnapshot["decisions"],
+    takeovers: settings.midSessionSwitch === "handover" ? listTakeovers(common) : [],
   };
 }

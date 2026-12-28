@@ -7,6 +7,7 @@ import { afterEach, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
+import { PreviewSnapshotSchema } from "../shared/route.ts";
 import { startBackgroundJobs } from "./background-jobs.ts";
 import { cliAnswer } from "./cli-answer.ts";
 import { pendingSwitches } from "./pending-switch.ts";
@@ -152,6 +153,8 @@ function start(world: World) {
     open: (request: object = {}) => chain("agent.open.before", { purpose: "interactive", reason: "create", provider: "claude", agentId: "a", workspaceId: "stairs", cwd: home, tools: [], ...request }),
     create: (config: object, rest: object = {}) => chain("agent.create.before", { config: { provider: "claude", ...config }, ...rest }),
     turnEnds: async (agent: object = {}, outcome = "completed") => {
+      // The move reads from the record whether the chat is still on the provider its turn ran on.
+      if (world.agent !== "unreadable") world.agent = { provider: "claude", ...world.agent };
       const event = { agent: { id: "a", provider: "claude", workspaceId: "stairs", ...agent }, outcome: { kind: outcome } };
       for (const hook of hooks["agent.turn.after"]) await hook(event, { paseo });
     },
@@ -322,6 +325,8 @@ describe("session open", () => {
     ];
     try {
       for (const world of worlds) {
+        // The plugin of the world before still watches the config, and would log that the one written below is broken.
+        for (const stop of stops.splice(0)) stop();
         installedFrom(world.dir ?? INSTALLED, elsewhere);
         writeFileSync(memoryThere, world.memory);
         rmSync(path.join(saved, "policy.json"), { force: true });
@@ -1284,6 +1289,17 @@ describe("screens", () => {
     assert.equal(preview.poolRemaining.claude.weekly, 80);
     // Which saved policy it was computed from: the screen cannot tell from when it asked.
     assert.equal(preview.policyRevision, "1");
+  });
+  it("the preview says who takes a chat over from a model switched off, and nobody while running chats are left alone", async () => {
+    const policy = { blockedProviders: ["codex"], entries: ruleLists({ dev: [{ profileId: "neon", enabled: false, roles: ["primary"] }] }) };
+    const takeovers = async (change: Partial<RouterSettings>) =>
+      PreviewSnapshotSchema.parse(JSON.parse(JSON.stringify(await start({ policy: { ...policy, ...change } }).call("router.preview", {})))).takeovers;
+    const seen = await takeovers({});
+    assert.deepEqual(seen.map(({ provider, model, cause, takers }) => [provider, model, cause, takers.orche.anyone, takers.art.anyone]), [
+      ["codex", undefined, "provider-blocked", "opus", null],
+      ["antigravity", "gemini-4-neon", "off", "opus", null],
+    ]);
+    assert.deepEqual(await takeovers({ midSessionSwitch: "off" }), []);
   });
   it("a send to a profile switched off is refused before the daemon is asked", async () => {
     const plugin = start({ policy: { entries: ruleLists({ dev: [{ profileId: "neon", enabled: false, roles: ["primary"] }] }) } });

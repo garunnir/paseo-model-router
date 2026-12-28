@@ -1,10 +1,12 @@
-// Refuses an agent on a blocked provider and, when the user wants it, replaces a model that is at its quota floor.
+// Refuses an agent on a blocked provider, and replaces a model nobody may work with: one switched off in every category, or on
+// a provider switched off in Paseo. One at its quota floor is replaced when the user wants it.
 
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
 import { chosenCategory } from "../../shared/session-category.ts";
-import { fetchDaemonState } from "../paseo/daemon-state.ts";
+import { fetchDaemonConfig, fetchUsage } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
+import { unusableModel } from "../routing/profile-rows.ts";
 import { planReroute } from "../routing/reroute.ts";
 import { isAsking } from "../work/hold.ts";
 
@@ -14,7 +16,7 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
     if (request.metadata?.["model-router.bypass"] === true) return;
 
     const reqProvider = request.config.provider.toLowerCase();
-    // The policy as saved now, while it has the guard look for another profile; refuses a blocked provider.
+    // The policy as saved now; refuses a blocked provider.
     const guarding = async () => {
       const settings = await policy.read();
       if (!settings) {
@@ -27,22 +29,34 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
           `[model-router] Provider '${request.config.provider}' is blocked in Settings → Plugins → Model Router.`,
         );
       }
-      return settings.createGuardMode === "auto-fallback" ? settings : null;
+      return settings;
     };
     if (!(await guarding())) return;
 
-    const state = await fetchDaemonState(paseo, false);
+    const config = await fetchDaemonConfig(paseo).catch((err) => {
+      // A throw here would stop every new agent, also one there is nothing to say against.
+      console.error("[model-router] Paseo's config unreadable: this agent is created as asked.", err);
+      return null;
+    });
+    const known = await guarding();
+    if (!known || !config) return;
+    const { profiles, disabledProviders } = config;
+    // The usage can take long, so it is waited for only when there is something to replace, or there may be.
+    const own = { provider: request.config.provider, model: request.config.model ?? null };
+    if (known.createGuardMode !== "auto-fallback" && !unusableModel(own, profiles, disabledProviders, known)) return;
+    const usage = await fetchUsage(paseo, false);
     // Asked again after the wait: the user may have saved meanwhile, and nothing waits between this read and the answer.
     const settings = await guarding();
     if (!settings) return;
     const readOnly = request.config.modeId === "plan";
     const plan = planReroute({
-      profiles: state.profiles,
-      disabledProviders: state.disabledProviders,
-      usage: state.usage,
+      profiles,
+      disabledProviders,
+      usage,
       settings,
       provider: request.config.provider,
       model: request.config.model,
+      floor: settings.createGuardMode === "auto-fallback",
       requireOtherPool: false,
       requireModel: false,
       readOnly,
@@ -54,9 +68,13 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
       // Only the user's choice: this hook is not shown the labels.
       category: chosenCategory(request.metadata) ?? undefined,
     });
+    if (plan.kind === "no-target" && plan.cause.kind !== "at-floor") {
+      // As at the floor: refusing would leave the user without a new chat.
+      console.error(`[model-router] nobody can take over from ${own.provider}/${own.model ?? "default"} (${plan.cause.summary}): this agent is created as asked.`);
+    }
     if (plan.kind !== "move") return;
 
-    const { target, violation } = plan;
+    const { target, cause } = plan;
     const sameProvider = target.provider.toLowerCase() === reqProvider;
     const {
       featureValues: _oldFeatures,
@@ -83,7 +101,7 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
       metadata: {
         ...(request.metadata ?? {}),
         "model-router.reroutedFrom": `${request.config.provider}/${request.config.model ?? "default"}`,
-        "model-router.rerouteReason": violation.summary,
+        "model-router.rerouteReason": cause.summary,
       },
     };
   });

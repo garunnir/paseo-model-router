@@ -7,9 +7,31 @@ import type { EffectiveProfileRow } from "./route.ts";
 export const VerdictSchema = z.enum(["provider-blocked", "provider-disabled", "off", "usage-unknown", "at-floor", "ok"]);
 export type Verdict = z.infer<typeof VerdictSchema>;
 
+/** The verdicts that keep a profile from any work, however much quota is left. */
+export const UnusableSchema = VerdictSchema.extract(["provider-blocked", "provider-disabled", "off"]);
+export type Unusable = z.infer<typeof UnusableSchema>;
+
+/** What a chat runs on. Paseo names no profile for it, so this is all there is to find the profile by. */
+export interface ChatModel {
+  provider: string;
+  model: string | null;
+}
+
+export const isSameModel = (a: ChatModel, b: ChatModel): boolean =>
+  a.provider.toLowerCase() === b.provider.toLowerCase() && a.model === b.model;
+
 /** What the user switched off stays off, picked by hand or not. Quota does not matter here: by hand the user may still use it up. */
 export const isUsable = ({ verdict }: EffectiveProfileRow) =>
   verdict !== "provider-blocked" && verdict !== "provider-disabled" && verdict !== "off";
+
+/**
+ * Why a chat may not go on with its model; `rows` are those of every category. Null while one profile that runs the model is
+ * usable anywhere, and for a model no profile runs: nobody switched that off.
+ */
+export function unusable(rows: readonly EffectiveProfileRow[], model: ChatModel): Unusable | null {
+  const own = rows.filter((row) => isSameModel(row.profile, model));
+  return own.some(isUsable) ? null : (UnusableSchema.safeParse(own[0]?.verdict).data ?? null);
+}
 
 /**
  * The profile an employee works with when the user picks them by hand; `rows` are theirs, in priority order.

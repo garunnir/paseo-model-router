@@ -3,8 +3,8 @@ import test from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import { normalizeUsageReports } from "../usage/normalize.ts";
-import { planReroute } from "./reroute.ts";
-import { listsOf, type RolesByCategory } from "./test-fixtures.ts";
+import { planReroute, type PlanRerouteInput } from "./reroute.ts";
+import { listsOf, makeCliUsage, NOW, PROFILES as STAFF, type RolesByCategory } from "./test-fixtures.ts";
 
 const PROFILES: RouterProfile[] = [
   {
@@ -71,13 +71,13 @@ test("planReroute moves across Antigravity pools when 3p hits weekly floor", () 
     settings,
     provider: "antigravity",
     model: "claude-sonnet-5-5",
-    requireOtherPool: true,
+    floor: true, requireOtherPool: true,
     requireModel: true,
   });
   assert.equal(plan.kind, "move");
   if (plan.kind === "move") {
     assert.equal(plan.target.model, "gemini-4-neon");
-    assert.equal(plan.violation.summary, "weekly quota <= 20%");
+    assert.equal(plan.cause.summary, "weekly quota <= 20%");
   }
 });
 
@@ -93,7 +93,7 @@ test("planReroute skips null-model targets when requireModel is true", () => {
     settings,
     provider: "antigravity",
     model: "claude-opus-5-5",
-    requireOtherPool: true,
+    floor: true, requireOtherPool: true,
     requireModel: true,
   });
   assert.equal(plan.kind, "no-target");
@@ -104,7 +104,7 @@ test("planReroute skips null-model targets when requireModel is true", () => {
     settings,
     provider: "antigravity",
     model: "claude-opus-5-5",
-    requireOtherPool: true,
+    floor: true, requireOtherPool: true,
     requireModel: false,
   });
   assert.equal(allowNull.kind, "move");
@@ -117,7 +117,7 @@ test("planReroute returns ok when quota is healthy and no-target when only emerg
     settings: DEFAULT_ROUTER_SETTINGS,
     provider: "antigravity",
     model: "gemini-4-neon",
-    requireOtherPool: true,
+    floor: true, requireOtherPool: true,
     requireModel: true,
   });
   assert.equal(okPlan.kind, "ok");
@@ -132,7 +132,7 @@ test("planReroute returns ok when quota is healthy and no-target when only emerg
     settings: allExhausted,
     provider: "antigravity",
     model: "claude-opus-5-5",
-    requireOtherPool: true,
+    floor: true, requireOtherPool: true,
     requireModel: true,
   });
   assert.equal(noTarget.kind, "no-target");
@@ -148,7 +148,7 @@ test("planReroute never escalates a readOnly (plan) session into a non-plan targ
   const codex: RouterProfile = { id: "codex", name: "Codex", provider: "codex", model: "gpt-6-luna", modeId: "full-access", thinkingOptionId: null };
   const targetMode = (profile: RouterProfile, readOnly: boolean) => {
     const plan = planReroute({
-      profiles: [profile], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5", requireOtherPool: true, requireModel: true, readOnly,
+      profiles: [profile], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5", floor: true, requireOtherPool: true, requireModel: true, readOnly,
     });
     return plan.kind === "move" ? plan.target.modeId : plan.kind;
   };
@@ -171,7 +171,7 @@ test("planReroute for the user's chat moves to an orche profile first, else as a
   const move = (chat: string, category?: "orche") => {
     const plan = planReroute({
       profiles, usage: USAGE, settings: settings(chat), provider: "antigravity", model: "claude-opus-5-5",
-      requireOtherPool: true, requireModel: true, category,
+      floor: true, requireOtherPool: true, requireModel: true, category,
     });
     return plan.kind === "move" ? plan.target.profileId : plan.kind;
   };
@@ -181,7 +181,7 @@ test("planReroute for the user's chat moves to an orche profile first, else as a
   // A reroute that is not the user's chat never lands on an orche-only profile, even when no other is left.
   const plan = planReroute({
     profiles: [profiles[1], profiles[2]], usage: USAGE, settings: settings("claude_opus"), provider: "antigravity", model: "claude-opus-5-5",
-    requireOtherPool: true, requireModel: true,
+    floor: true, requireOtherPool: true, requireModel: true,
   });
   assert.equal(plan.kind, "no-target");
 });
@@ -200,7 +200,7 @@ test("planReroute looks past any number of candidates that cannot take the sessi
   };
   const plan = planReroute({
     profiles: [...codex, planCapable], usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5",
-    requireOtherPool: true, requireModel: true, readOnly: true, category: "orche",
+    floor: true, requireOtherPool: true, requireModel: true, readOnly: true, category: "orche",
   });
   assert.equal(plan.kind === "move" ? plan.target.profileId : plan.kind, "oc_plan");
 });
@@ -213,7 +213,7 @@ test("planReroute keeps a new agent in the category its model is there for", () 
   });
   const target = (roles: Parameters<typeof settings>[0]) => {
     const plan = planReroute({
-      profiles: PROFILES, usage: USAGE, settings: settings(roles), provider: "antigravity", model: "claude-opus-5-5", requireOtherPool: false,
+      profiles: PROFILES, usage: USAGE, settings: settings(roles), provider: "antigravity", model: "claude-opus-5-5", floor: true, requireOtherPool: false,
     });
     return plan.kind === "move" ? plan.target.profileId : plan.kind;
   };
@@ -233,11 +233,69 @@ test("planReroute gives a session that asks before it writes the mode that asks,
       quotaThresholdsByPool: { claude: { weekly: 99 } },
       entries: listsOf(Object.fromEntries(profiles.map(({ id }) => [id, { orche: ["primary"] }]))),
     };
-    const plan = planReroute({ profiles, usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5", requireOtherPool: true, requireModel: true, asks, category: "orche" });
+    const plan = planReroute({ profiles, usage: USAGE, settings, provider: "claude", model: "claude-opus-5-5", floor: true, requireOtherPool: true, requireModel: true, asks, category: "orche" });
     return plan.kind === "move" ? [plan.target.profileId, plan.target.modeId] : plan.kind;
   };
   assert.deepEqual(target(["oc"], false), ["oc", "build"]);
   assert.equal(target(["oc"], true), "no-target");
   assert.deepEqual(target(["agy_neon"], false), ["agy_neon", "full-access"]);
   assert.deepEqual(target(["oc", "agy_neon"], true), ["agy_neon", "default"]);
+});
+
+// Neon on two providers and Carbon beside it on one, as `test-fixtures.ts` has them.
+const plentiful = makeCliUsage({ agy3p5h: 90, agy3pWk: 90, agyGem5h: 90, agyGemWk: 90, claude5h: 90, claudeWk: 90 });
+const everywhereOn = (ids: string[]) => listsOf(Object.fromEntries(STAFF.map(({ id }) => [id, ids.includes(id) ? { dev: ["primary"], orche: ["primary"] } : {}])));
+const leave = (on: string[], from: { provider: string; model: string | null }, rest: Partial<PlanRerouteInput> = {}) => {
+  const { settings, ...others } = rest;
+  const plan = planReroute({
+    profiles: STAFF, usage: plentiful, floor: false, requireOtherPool: true, requireModel: true, nowMs: NOW, ...from, ...others,
+    settings: { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [], unknownUsagePolicy: "allow", entries: everywhereOn(on), ...settings },
+  });
+  return plan.kind === "ok" ? "ok" : [plan.cause.kind, plan.kind === "move" ? plan.target.profileId : null];
+};
+const agy = (model: string) => ({ provider: "antigravity", model });
+const OPENCODE_NEON = { provider: "opencode", model: "google-ai-plan/gemini-4-neon" };
+
+test("planReroute leaves a model that is off everywhere, also when nobody knows its usage", () => {
+  // OpenCode reports no usage, and the floor is not asked about.
+  assert.deepEqual(leave(["agy_neon"], OPENCODE_NEON), ["off", "agy_neon"]);
+  assert.deepEqual(leave(["agy_neon"], OPENCODE_NEON, { floor: true }), ["off", "agy_neon"]);
+  assert.equal(leave(["opencode_neon"], OPENCODE_NEON), "ok");
+});
+
+test("planReroute leaves a model alone that is on in one category, and one no profile runs unless its provider is off", () => {
+  const artOnly = { ...DEFAULT_ROUTER_SETTINGS, entries: listsOf({ agy_neon: { art: ["primary"] }, agy_carbon: { dev: ["primary"] } }) };
+  assert.equal(leave([], agy("gemini-4-neon"), { settings: artOnly, category: "dev" }), "ok");
+  assert.equal(leave(["agy_carbon"], agy("gemini-9-unlisted")), "ok");
+  assert.deepEqual(leave(["direct_claude"], agy("gemini-9-unlisted"), { disabledProviders: ["Antigravity"] }), ["provider-disabled", "direct_claude"]);
+  assert.deepEqual(
+    leave(["direct_claude"], agy("gemini-9-unlisted"), { settings: { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: ["Antigravity"], entries: everywhereOn(["direct_claude"]) } }),
+    ["provider-blocked", "direct_claude"],
+  );
+});
+
+test("planReroute takes the same employee on another provider before the order of the category, at the floor too", () => {
+  // The order of the fixture: agy_claude, direct_claude, agy_neon, agy_carbon, codex_luna, opencode_neon.
+  assert.deepEqual(leave(["agy_claude", "agy_carbon", "agy_neon"], OPENCODE_NEON), ["off", "agy_neon"]);
+  assert.deepEqual(leave(["agy_claude", "agy_carbon"], OPENCODE_NEON), ["off", "agy_claude"]);
+  const gemini = { usage: makeCliUsage({ agy3p5h: 90, agy3pWk: 90, agyGem5h: 1, agyGemWk: 90, claude5h: 90, claudeWk: 90 }), floor: true };
+  assert.deepEqual(leave(["agy_claude", "agy_neon", "opencode_neon"], agy("gemini-4-neon"), gemini), ["at-floor", "opencode_neon"]);
+  assert.deepEqual(leave(["agy_claude", "agy_neon"], agy("gemini-4-neon"), gemini), ["at-floor", "agy_claude"]);
+});
+
+test("planReroute may stay in the pool of a model that is off, and never does at a floor", () => {
+  assert.deepEqual(leave(["agy_carbon"], agy("gemini-4-neon")), ["off", "agy_carbon"]);
+  const gemini = makeCliUsage({ agy3p5h: 90, agy3pWk: 90, agyGem5h: 1, agyGemWk: 90, claude5h: 90, claudeWk: 90 });
+  assert.deepEqual(leave(["agy_neon", "agy_carbon"], agy("gemini-4-neon"), { usage: gemini, floor: true }), ["at-floor", null]);
+  // Without the floor the same chat stays, and one that is off finds nobody but models at theirs.
+  assert.equal(leave(["agy_neon", "agy_carbon"], agy("gemini-4-neon"), { usage: gemini }), "ok");
+  assert.deepEqual(leave(["agy_carbon"], agy("gemini-4-neon"), { usage: gemini }), ["off", null]);
+});
+
+test("planReroute off a model that is off gives a reader or a held chat no more than it had, not even for the same employee", () => {
+  assert.deepEqual(leave(["agy_neon"], OPENCODE_NEON, { readOnly: true }), ["off", "agy_neon"]);
+  assert.deepEqual(leave(["opencode_neon", "direct_claude"], agy("gemini-4-neon"), { readOnly: true }), ["off", "direct_claude"]);
+  assert.deepEqual(leave(["opencode_neon"], agy("gemini-4-neon"), { readOnly: true }), ["off", null]);
+  assert.deepEqual(leave(["opencode_neon", "direct_claude"], agy("gemini-4-neon"), { asks: true }), ["off", "direct_claude"]);
+  assert.deepEqual(leave(["opencode_neon"], agy("gemini-4-neon"), { asks: true }), ["off", null]);
 });
