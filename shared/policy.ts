@@ -74,7 +74,6 @@ export const SavedRouterSettingsSchema = z.strictObject({
   midSessionSwitch: MidSessionSwitchSchema,
   /** Model pickers show only the models of the agent profiles (server/picker/). */
   profileModelsOnly: z.boolean(),
-  injectAgentTool: z.boolean(),
   injectSystemPromptHint: z.boolean(),
 });
 export type RouterSettings = z.infer<typeof SavedRouterSettingsSchema>;
@@ -88,7 +87,6 @@ export const DEFAULT_ROUTER_SETTINGS: RouterSettings = {
   createGuardMode: "block-only",
   midSessionSwitch: "handover",
   profileModelsOnly: true,
-  injectAgentTool: true,
   injectSystemPromptHint: true,
 };
 

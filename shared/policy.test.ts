@@ -42,8 +42,8 @@ function* damaged(value: unknown, path: string[] = []): Generator<[string, unkno
 
 test("a saved document is whole: a key left out, or one the plugin does not know, makes it unreadable at every level", () => {
   const cases = [...damaged(FULL)];
-  // 8 objects that take no other key; 10 settings, 4 lists, 3 keys of 4 rules, 2 floors.
-  assert.equal(cases.length, 8 + 10 + 4 + 12 + 2);
+  // 8 objects that take no other key; 9 settings, 4 lists, 3 keys of 4 rules, 2 floors.
+  assert.equal(cases.length, 8 + 9 + 4 + 12 + 2);
   for (const [where, policy] of cases) assert.equal(reads(policy), false, where);
 });
 

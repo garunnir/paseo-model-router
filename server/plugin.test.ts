@@ -311,11 +311,11 @@ describe("session open", () => {
     cpSync(path.join(ROOT, "prompts"), path.join(damaged, "prompts"), { recursive: true });
     writeFileSync(path.join(damaged, "rules"), "a file where the folder should be");
     const document = (policy: object) => JSON.stringify({ version: ROUTER_SETTINGS_VERSION, values: { ...DEFAULT_ROUTER_SETTINGS, ...policy } });
-    const off = { injectAgentTool: false, injectSystemPromptHint: false };
+    const off = { injectSystemPromptHint: false };
     const worlds: { name: string; policy: World["policy"]; file: string | null; memory: string; dir?: string; without: string[]; log?: RegExp }[] = [
       { name: "saved", policy: {}, file: document({}), memory, without: [] },
       { name: "no policy file: the defaults", policy: {}, file: null, memory, without: [] },
-      { name: "hint and tools off", policy: off, file: document(off), memory: JSON.stringify({ version: 1, entries: [] }), without: ["hint", "staff"] },
+      { name: "hint off", policy: off, file: document(off), memory: JSON.stringify({ version: 1, entries: [] }), without: ["hint"] },
       { name: "unreadable", policy: "unreadable", file: "{", memory: "{ broken", without: ["memory"], log: /cannot be read[^]*standing memory skipped/ },
       { name: "damaged rules folder", policy: {}, file: document({}), memory, dir: damaged, without: ["rules"], log: /\[model-router\] model rules skipped: / },
     ];
@@ -344,6 +344,11 @@ describe("session open", () => {
           const kind = `${audience.id} ${category.id}`;
           const name = `${world.name}: ${kind}`;
           if (audience.id === "reader" || audience.id === "reviewer") assert.deepEqual(tools, [], name);
+          for (const { id, text } of parts) {
+            for (const tool of ["pick_model", "work_page", "remember_instruction", "forget_instruction"]) {
+              if (text.includes(tool)) assert.ok(tools.includes(tool), `${name}: "${id}" names ${tool}, which the session is not given`);
+            }
+          }
           const pieces = parts.map(({ id, when }: any) => (when ? "rules" : /^prompts\/(.+)\.md$/.exec(id)?.[1] ?? id));
           assert.deepEqual([...new Set(pieces)], PIECES[kind].split(" ").filter((piece) => !world.without.includes(piece)), name);
           assert.equal(new Set(parts.map((part: any) => part.id)).size, parts.length, name);
@@ -362,9 +367,9 @@ describe("session open", () => {
       rmSync(elsewhere, { recursive: true, force: true });
     }
   });
-  it("the tool and the hint can be switched off", async () => {
-    const request = await start({ policy: { injectAgentTool: false, injectSystemPromptHint: false } }).open();
-    assert.deepEqual(request.tools, []);
+  it("the hint can be switched off, and the tools stay", async () => {
+    const request = await start({ policy: { injectSystemPromptHint: false } }).open();
+    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction", "work_page"]);
     assert.equal(told(request)[0], "Session category");
   });
 });
@@ -582,16 +587,15 @@ describe("the page of a work", () => {
     page("stairs", "계단");
     const part = 'You were handed one unit of the work "stairs": end with a few lines, the result first.';
     const readOnly = { ...forUnit, "model-router.readOnly": "true" };
-    const cases: [string, object, boolean, Partial<RouterSettings>?][] = [
+    const cases: [string, object, boolean][] = [
       ["a unit", { labels: forUnit }, true],
       ["a helper", { background: true, labels: forUnit }, true],
       ["a reviewer", { labels: readOnly }, false],
       ["a reader", { labels: { ...readOnly, "model-router.reader": "true" } }, false],
       ["a queue worker", { labels: { ...forUnit, "sq.run": "1" } }, false],
-      ["a unit while the user has the tools switched off", { labels: forUnit }, false, { injectAgentTool: false }],
     ];
-    for (const [name, request, hasTool, policy] of cases) {
-      const { appendSystemPrompt, tools } = await start({ policy }).open(request);
+    for (const [name, request, hasTool] of cases) {
+      const { appendSystemPrompt, tools } = await start({}).open(request);
       assert.equal(tools.some((tool: any) => tool.name === "pick_model"), hasTool, name);
       assert.equal(appendSystemPrompt.at(-1), hasTool ? `${part} If you hand out part of it, pass \`work: "stairs"\` to \`pick_model\`.` : part, name);
     }
