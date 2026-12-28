@@ -4,15 +4,15 @@
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { type MonthRecord, MonthRecordSchema } from "../../shared/staff/award.ts";
+import { outside } from "../outside.ts";
 import { pluginDir } from "../paseo/plugin-dir.ts";
 
-export const GAME_REPO = "Z:\\Work\\Project\\Project_Pictureless";
-const MONTHS_DIR = path.join(GAME_REPO, "Logs", "model-eval", "months");
+const monthsDir = () => path.join(outside().gameRepo, "Logs", "model-eval", "months");
 
 export type Exec = (command: string, args: string[], options: { cwd?: string; timeout: number; env: NodeJS.ProcessEnv }) => Promise<unknown>;
 
 /** Unpacks the tool under `base`, by default in the plugin's own folder: the system's temporary one is on C. */
-export async function countMonths(exec: Exec, repo: string = GAME_REPO, base: string = path.join(pluginDir(), ".tmp")): Promise<void> {
+export async function countMonths(exec: Exec, repo: string = outside().gameRepo, base: string = path.join(pluginDir(), ".tmp")): Promise<void> {
   await mkdir(base, { recursive: true });
   const dir = await mkdtemp(path.join(base, "eval-"));
   // What a child puts in "temp" goes with the folder: the tool itself writes a file there while a month is open.
@@ -21,7 +21,7 @@ export async function countMonths(exec: Exec, repo: string = GAME_REPO, base: st
     const archive = path.join(dir, "tool.tar");
     await mkdir(path.join(dir, "tool"));
     await exec("git", ["-C", repo, "archive", "--format=tar", "-o", archive, "main:Tools/model-eval"], { timeout: 60_000, env });
-    // Relative path: GNU tar reads "C:\..." as a remote host.
+    // Relative path: GNU tar takes a drive letter for a remote host.
     await exec("tar", ["-xf", "../tool.tar"], { cwd: path.join(dir, "tool"), timeout: 60_000, env });
     await exec("node", [path.join(dir, "tool", "model-eval.mjs"), "months", "--repo", repo], { timeout: 10 * 60_000, env });
   } finally {
@@ -30,7 +30,7 @@ export async function countMonths(exec: Exec, repo: string = GAME_REPO, base: st
 }
 
 /** Oldest first. A month that cannot be read is named in `unreadable`; the others still show. */
-export async function readMonths(dir: string = MONTHS_DIR): Promise<{ months: MonthRecord[]; unreadable: string[] }> {
+export async function readMonths(dir: string = monthsDir()): Promise<{ months: MonthRecord[]; unreadable: string[] }> {
   const names = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return [];
     throw err;

@@ -3,13 +3,12 @@
 // user's: the mode after a work is that profile's. All that a run makes carries its ID and is deleted at the end, also when
 // it fails or is stopped with Ctrl+C; one that is killed leaves its workspace, chats and pages, all named `try-mode`.
 
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
 import { ORIGIN_LABEL, WORK_KEY } from "../shared/session-category.ts";
+import "./real.ts";
+import { outside } from "./outside.ts";
 import { readConfigFile } from "./paseo/config-file.ts";
-import { resolvePaseoBin } from "./paseo/paseo-bin.ts";
 import { pluginDir } from "./paseo/plugin-dir.ts";
 import { endWorkPage, readWorkPage, workIsOpen } from "./work/work-pages.ts";
 
@@ -32,9 +31,7 @@ process.on("SIGINT", () => stop.abort());
 /** As from a terminal of the user's: run by an agent, the chats would otherwise be its subagents. */
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PASEO_/i.test(key)));
 async function paseo(args: string[], signal?: AbortSignal) {
-  const bin = resolvePaseoBin();
-  const [file, first] = /\.(cmd|bat)$/i.test(bin) ? ["cmd.exe", ["/d", "/s", "/c", bin]] : [bin, []];
-  const { stdout } = await promisify(execFile)(file, [...first, ...args, "--json"], { env, signal, timeout: 300_000, windowsHide: true });
+  const { stdout } = await outside().run(outside().paseoBin, [...args, "--json"], { env, signal, timeout: 300_000 });
   return JSON.parse(stdout);
 }
 

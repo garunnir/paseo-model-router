@@ -1,10 +1,9 @@
 import type { PaseoApi } from "@getpaseo/client";
-import { execCommand } from "@getpaseo/plugin/server";
 import { BUILTIN_PROVIDERS } from "../../shared/quota-pools.ts";
 import type { RouterProfile } from "../../shared/route.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { normalizeUsageReports } from "../usage/normalize.ts";
-import { resolvePaseoBin } from "./paseo-bin.ts";
+import { outside } from "../outside.ts";
 
 export interface DaemonState {
   profiles: RouterProfile[];
@@ -54,7 +53,7 @@ export async function fetchDaemonState(
   let usage: NormalizedUsageProvider[] = [];
   if (refreshUsage) {
     try {
-      const res = await execCommand(resolvePaseoBin(), ["usage", "--json", "--refresh"], {
+      const res = await outside().run(outside().paseoBin, ["usage", "--json", "--refresh"], {
         timeout: 15_000,
       });
       if (res.stdout.trim().startsWith("[")) {

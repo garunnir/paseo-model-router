@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../shared/policy.ts";
+import { testOutside } from "../test-folder.ts";
 import { addChatMove } from "./move-chat.ts";
+
+testOutside();
 
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto" },
@@ -33,8 +36,6 @@ function start(send: (input: any) => Promise<any>, reads: object[] = []) {
       ref: () => ({ refresh: async () => (during.chatState?.(), { agent: { status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }),
     },
   };
-  // No refresh through the paseo binary in a test.
-  process.env.PASEO_BIN = "no-paseo-here";
   addChatMove(server as any, { read: async () => saved } as any, send);
   const agent = { id: "a", provider: "claude", workspaceId: "w" };
   const saves = (change: Partial<RouterSettings>) => void (saved = { ...saved, ...change });

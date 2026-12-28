@@ -2,22 +2,21 @@
 
 import assert from "node:assert/strict";
 import fs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { testFolder } from "../test-folder.ts";
+import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
+import { outside } from "../outside.ts";
+import { testOutside } from "../test-folder.ts";
+import { endWorkPage } from "../work/work-pages.ts";
+import { addOrchestratorHold, endWork } from "./hold-orchestrator.ts";
+import { addChatMove } from "./move-chat.ts";
+import { createWorkPageTool } from "./work-page-tool.ts";
 
-const home = testFolder();
-process.env.PASEO_HOME = home;
+const { home } = testOutside();
 /** Paseo's config file; the user's profiles are read from it. */
 const saveProfiles = (agentProfiles: object[]) =>
   writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } }, daemon: { agentProfiles } }));
 saveProfiles([]);
-const { addOrchestratorHold, endWork } = await import("./hold-orchestrator.ts");
-const { endWorkPage } = await import("../work/work-pages.ts");
-const { addChatMove } = await import("./move-chat.ts");
-const { createWorkPageTool } = await import("./work-page-tool.ts");
-const { DEFAULT_ROUTER_SETTINGS } = await import("../../shared/policy.ts");
 const pages = path.join(home, "work-pages");
 beforeEach(() => {
   mkdirSync(pages, { recursive: true });
@@ -275,21 +274,13 @@ describe("the mode of a held chat", () => {
   it("it is lowered also while Paseo's config, and with it the profiles, cannot be read", async () => {
     const chat = start({ labels: root, currentModeId: "bypassPermissions" });
     writeFileSync(path.join(home, "config.json"), "{");
-    // The page is then looked for where the plugin usually is. That is the live folder, so the test's own answers for it.
-    const { statSync } = fs;
-    const asked = new Set<string>();
-    mock.method(fs, "statSync", (page: string, options: object) => {
-      asked.add(page);
-      return statSync(path.join(pages, path.basename(page)), options);
-    });
-    syncBuiltinESMExports();
-    try {
-      await chat.turnEnds();
-    } finally {
-      mock.restoreAll();
-      syncBuiltinESMExports();
-    }
-    assert.deepEqual([chat.modes, [...asked]], [[["a", "default", "claude"]], ["Z:\\Work\\Project\\paseo-model-router\\work-pages\\stairs.md"]]);
+    // The page is then looked for where the plugin usually is.
+    const usual = path.join(outside().usualPluginDir, "work-pages");
+    mkdirSync(usual, { recursive: true });
+    writeFileSync(path.join(usual, "stairs.md"), "계단");
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, [["a", "default", "claude"]]);
+    rmSync(usual, { recursive: true });
   });
   it("the daemon is reached only for a chat whose mode is to change", async () => {
     let reached = 0;
@@ -616,7 +607,6 @@ describe("a chat that is moved off a quota at its floor", () => {
       providers: { listAvailable: async () => null, listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }) },
       agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", provider: "claude", model: "claude-opus-5-6", currentModeId: "default", metadata: {}, labels } }) }) },
     };
-    process.env.PASEO_BIN = "no-paseo-here";
     await turnAfter({ agent: { id: "a", provider: "claude", workspaceId: "w" }, outcome: { kind: "completed" } }, { paseo });
     return sent.map(({ profile }) => [profile.provider, profile.modeId]);
   };

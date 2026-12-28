@@ -1,7 +1,9 @@
 import { type Category, CategorySchema, type DelegateRole, DelegateRoleSchema } from "../shared/policy.ts";
 import { toAnswer } from "../shared/route.ts";
 import { injectionAnswer } from "./injection.ts";
-import { PASEO_HOME, readConfigFile } from "./paseo/config-file.ts";
+import "./real.ts";
+import { outside } from "./outside.ts";
+import { readConfigFile } from "./paseo/config-file.ts";
 import { loadSettings } from "./paseo/policy-file.ts";
 import { selectModels } from "./routing/select-models.ts";
 import { fetchUsageViaCli } from "./usage/usage-via-cli.ts";
@@ -38,7 +40,7 @@ function parseArgs(argv: string[]): CliArgs {
     unattended: false,
     readOnly: false,
     json: true,
-    home: PASEO_HOME,
+    home: outside().paseoHome,
     callerProvider: null,
     callerModel: null,
     excludeProviders: [],
@@ -102,7 +104,7 @@ async function main() {
     return;
   }
   const { profiles, disabledProviders } = readConfigFile(args.home) ?? { profiles: [], disabledProviders: [] };
-  const { usage, warnings: usageWarnings } = fetchUsageViaCli(args.home, args.refresh);
+  const { usage, warnings: usageWarnings } = await fetchUsageViaCli(args.home, args.refresh);
 
   const { picks, warnings, ...asked } = toAnswer(selectModels({
     profiles,
