@@ -112,14 +112,20 @@ export function sessionCategory(session: SessionFacts): Category {
 interface AgentActivity {
   status: string;
   backgroundWork?: { count: number; runningCount?: number };
+  /** All the agent waits for, its own background work included. The daemon gives it; the client's types do not name it yet. */
+  waitingOn?: number;
 }
+
+const ownWork = ({ backgroundWork }: Pick<AgentActivity, "backgroundWork">) => backgroundWork?.runningCount ?? backgroundWork?.count ?? 0;
 
 /**
  * Work of the agent that a reopening would end. The daemon counts heartbeats in `count` but not in `runningCount`, which it
  * gives only when the two differ; all that the agent's own process runs is in both.
  */
-export const hasBackgroundWork = ({ backgroundWork }: Pick<AgentActivity, "backgroundWork">): boolean =>
-  (backgroundWork?.runningCount ?? backgroundWork?.count ?? 0) > 0;
+export const hasBackgroundWork = (agent: Pick<AgentActivity, "backgroundWork">): boolean => ownWork(agent) > 0;
+
+/** Whether agents it handed work to are still at it and will report back. */
+export const waitsForAgents = (agent: Pick<AgentActivity, "backgroundWork" | "waitingOn">): boolean => (agent.waitingOn ?? 0) > ownWork(agent);
 
 export const isWorking = ({ status }: Pick<AgentActivity, "status">): boolean => status === "running" || status === "initializing";
 

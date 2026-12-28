@@ -14,6 +14,7 @@ import { applyProfile, isInToolbar, openModelList, STAFF_BUTTON_ID, watchModelLa
 import { Portrait } from "./portrait.tsx";
 import { StaffCards } from "./staff-cards.tsx";
 import { StaffPanel } from "./staff-panel.tsx";
+import { useAutoStage } from "./use-auto-stage.ts";
 
 export const showsStaffButton = (layout: PluginHostProps["layout"]) => layout.platform === "web" && !layout.compact;
 
@@ -35,6 +36,7 @@ export function StaffPicker({ theme, layout }: PluginComposerItemProps) {
     setInSheet(!isInToolbar(button.current));
     return watchModelLabel(button.current, setLabel);
   }, [shown]);
+  useAutoStage(button, shown && !inSheet && !open);
   if (layout.compact || inSheet) return <StaffPanel composer={composer} theme={theme} />;
   if (!shown) return null;
 

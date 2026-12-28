@@ -1,9 +1,10 @@
 // What the router works on and answers with.
 
 import { z } from "zod";
-import { CategorySchema, DelegateRoleSchema, ProfileRoleSchema, ProfileRuleSchema, QuotaThresholdsSchema } from "./policy.ts";
+import { type Category, CategorySchema, DelegateRoleSchema, ProfileRoleSchema, ProfileRuleSchema, QuotaThresholdsSchema } from "./policy.ts";
 import { MatchedQuotaWindowSchema, QuotaRemainingSchema } from "./usage.ts";
-import { VerdictSchema } from "./verdict.ts";
+import { staffKey } from "./staff/staff-key.ts";
+import { type ChatModel, isSameModel, UnusableSchema, VerdictSchema } from "./verdict.ts";
 
 export const RouterProfileSchema = z.object({
   id: z.string(),
@@ -67,6 +68,31 @@ export const EffectiveProfileRowSchema = z.object({
 });
 export type EffectiveProfileRow = z.infer<typeof EffectiveProfileRowSchema>;
 
+/** The profile for a chat that has to leave its model: that of the same employee when there is one, else `anyone`. Null = nobody can. */
+const TakerSchema = z.object({
+  /** By `staffKey` of the model the chat leaves. */
+  sameStaff: z.record(z.string(), z.string()),
+  anyone: z.string().nullable(),
+});
+
+/** A model nobody may work with, and who takes a chat over from it. */
+export const TakeoverSchema = z.object({
+  provider: z.string(),
+  /** Left out = every model of the provider, those no profile runs (any more) included: it is blocked or disabled as a whole. */
+  model: z.string().nullable().optional(),
+  cause: UnusableSchema,
+  /** The ID of the profile, by the category of the chat. */
+  takers: z.record(CategorySchema, TakerSchema),
+});
+export type Takeover = z.infer<typeof TakeoverSchema>;
+
+/** By provider and model, as a chat names no profile. Null = the chat may go on with its model. */
+export const takeoverOf = (takeovers: readonly Takeover[], chat: ChatModel): Takeover | null =>
+  takeovers.find(({ provider, model }) => isSameModel({ provider, model: model === undefined ? chat.model : model }, chat)) ?? null;
+
+export const takerOf = ({ takers }: Takeover, category: Category, model: string | null): string | null =>
+  takers[category].sameStaff[staffKey(model) ?? ""] ?? takers[category].anyone;
+
 export const PreviewSnapshotSchema = z.object({
   fetchedAt: z.string(),
   /** The saved policy all of this was computed from. The policy may be saved again before the answer arrives. */
@@ -79,5 +105,7 @@ export const PreviewSnapshotSchema = z.object({
   effectiveRows: z.array(EffectiveProfileRowSchema),
   poolRemaining: z.record(z.string(), QuotaRemainingSchema).default({}),
   decisions: z.record(CategorySchema, z.record(ProfileRoleSchema, RouteAnswerSchema)),
+  /** Empty also while the user has running chats left alone (`midSessionSwitch`). */
+  takeovers: z.array(TakeoverSchema).default([]),
 });
 export type PreviewSnapshot = z.infer<typeof PreviewSnapshotSchema>;

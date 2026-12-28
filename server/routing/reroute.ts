@@ -3,11 +3,13 @@
 import { CATEGORIES, type Category, type RouterSettings } from "../../shared/policy.ts";
 import { quotaPoolKey } from "../../shared/quota-pools.ts";
 import type { RoutePick, RouterProfile } from "../../shared/route.ts";
+import { staffKey } from "../../shared/staff/staff-key.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
+import { isSameModel, type Unusable } from "../../shared/verdict.ts";
 import { matchQuotaWindows } from "../usage/remaining.ts";
 import { canAsk, modeToHold } from "../work/hold.ts";
-import { resolveEffectiveRules } from "./profile-rows.ts";
-import { evaluateQuotaThreshold, type QuotaThresholdViolation } from "./quota-floors.ts";
+import { resolveEffectiveRules, unusableModel } from "./profile-rows.ts";
+import { evaluateQuotaThreshold } from "./quota-floors.ts";
 import { selectModels } from "./select-models.ts";
 
 export interface PlanRerouteInput {
@@ -17,7 +19,9 @@ export interface PlanRerouteInput {
   settings: RouterSettings;
   provider: string;
   model: string | null | undefined;
-  /** True for mid-session handover (must leave the exhausted quota pool). */
+  /** Whether the quota floor is a reason to leave the model. That nobody may work with it always is. */
+  floor: boolean;
+  /** At the floor alone: true for mid-session handover (must leave the exhausted quota pool). */
   requireOtherPool: boolean;
   /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
   requireModel?: boolean;
@@ -31,27 +35,49 @@ export interface PlanRerouteInput {
   nowMs?: number;
 }
 
+/** Why the model has to be left; `summary` = in a few words, for agents and for the record. */
+export interface RerouteCause {
+  kind: Unusable | "at-floor";
+  summary: string;
+}
+
+const UNUSABLE_SUMMARY: Record<Unusable, string> = {
+  off: "switched off in Model Router",
+  "provider-disabled": "provider disabled in Paseo",
+  "provider-blocked": "provider blocked in Model Router",
+};
+
 export type ReroutePlan =
   | { kind: "ok" }
-  | { kind: "no-target"; violation: QuotaThresholdViolation }
-  | { kind: "move"; target: RoutePick; violation: QuotaThresholdViolation };
+  | { kind: "no-target"; cause: RerouteCause }
+  | { kind: "move"; target: RoutePick; cause: RerouteCause };
 
 /** Nobody says what an agent is created for: development when its model does that, else the category it is switched on in. */
 function categoryOf({ profiles, settings, provider, model }: PlanRerouteInput): Category {
-  const isSame = (profile: RouterProfile) =>
-    profile.provider.toLowerCase() === provider.toLowerCase() && profile.model === (model ?? null);
+  const own = { provider, model: model ?? null };
   const serves = (category: Category) =>
-    resolveEffectiveRules(category, profiles, settings).some(({ profile, rule }) => rule.enabled && isSame(profile));
+    resolveEffectiveRules(category, profiles, settings).some(({ profile, rule }) => rule.enabled && isSameModel(profile, own));
   return CATEGORIES.find(serves) ?? "dev";
 }
 
-/** Pure reroute decision shared by `agent.create.before` auto-fallback and `agent.turn.after` handover. */
+function causeOf(input: PlanRerouteInput): RerouteCause | null {
+  const { provider, settings } = input;
+  const model = input.model ?? null;
+  const disabled = new Set(Array.from(input.disabledProviders ?? []).map((id) => id.toLowerCase()));
+  const kind = unusableModel({ provider, model }, input.profiles, disabled, settings);
+  if (kind) return { kind, summary: UNUSABLE_SUMMARY[kind] };
+  if (!input.floor) return null;
+  const id = provider.toLowerCase();
+  const violation = evaluateQuotaThreshold(matchQuotaWindows(id, model, input.usage, input.nowMs), id, model, settings);
+  return violation && { kind: "at-floor", summary: violation.summary };
+}
+
+/** Pure reroute decision shared by the guard at creation, the moves of a chat and what the composer puts on by itself. */
 export function planReroute(input: PlanRerouteInput): ReroutePlan {
   const reqProvider = input.provider.toLowerCase();
   const reqModel = input.model ?? null;
-  const quota = matchQuotaWindows(reqProvider, reqModel, input.usage, input.nowMs);
-  const violation = evaluateQuotaThreshold(quota, reqProvider, reqModel, input.settings);
-  if (!violation) return { kind: "ok" };
+  const cause = causeOf(input);
+  if (!cause) return { kind: "ok" };
 
   const decision = selectModels({
     profiles: input.profiles,
@@ -69,21 +95,22 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
   });
 
   const currentPool = quotaPoolKey(reqProvider, reqModel);
-  const target = decision.picks.find((p) => {
+  const takers = decision.picks.filter((p) => {
     if (p.emergencyFallback) return false;
     if (input.requireModel && !p.model) return false;
     // Never silently escalate a read-only (`plan`) session into a writable mode on automatic reroute.
     if (decision.readOnly && p.modeId !== "plan") return false;
     if (input.asks && !canAsk(p.provider)) return false;
-    if (input.requireOtherPool) {
+    if (cause.kind === "at-floor" && input.requireOtherPool) {
       return quotaPoolKey(p.provider, p.model) !== currentPool;
     }
-    const sameTarget =
-      p.provider.toLowerCase() === reqProvider && (p.model ?? null) === reqModel;
-    return !sameTarget;
+    return !isSameModel(p, { provider: reqProvider, model: reqModel });
   });
+  // The same employee on another provider before anybody else.
+  const employee = staffKey(reqModel);
+  const target = takers.find((p) => employee !== null && staffKey(p.model) === employee) ?? takers[0];
 
-  if (!target) return { kind: "no-target", violation };
+  if (!target) return { kind: "no-target", cause };
   const modeId = (input.asks && modeToHold(target.provider, target.modeId)) || target.modeId;
-  return { kind: "move", target: { ...target, modeId }, violation };
+  return { kind: "move", target: { ...target, modeId }, cause };
 }

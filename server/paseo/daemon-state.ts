@@ -5,17 +5,18 @@ import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { normalizeUsageReports } from "../usage/normalize.ts";
 import { outside } from "../outside.ts";
 
-export interface DaemonState {
+export interface DaemonConfig {
   profiles: RouterProfile[];
   knownProviders: string[];
+  /** In lower case. */
   disabledProviders: Set<string>;
+}
+export interface DaemonState extends DaemonConfig {
   usage: NormalizedUsageProvider[];
 }
 
-export async function fetchDaemonState(
-  paseo: PaseoApi,
-  refreshUsage: boolean = false,
-): Promise<DaemonState> {
+/** What Paseo's config says, which is at hand at once; the usage can take long. */
+export async function fetchDaemonConfig(paseo: PaseoApi): Promise<DaemonConfig> {
   const [configResp, availResp] = await Promise.all([
     paseo.config.get(),
     paseo.providers.listAvailable().catch(() => null),
@@ -50,6 +51,10 @@ export async function fetchDaemonState(
     }
   }
 
+  return { profiles, knownProviders: Array.from(providerSet).sort(), disabledProviders };
+}
+
+export async function fetchUsage(paseo: PaseoApi, refreshUsage: boolean): Promise<NormalizedUsageProvider[]> {
   let usage: NormalizedUsageProvider[] = [];
   if (refreshUsage) {
     try {
@@ -73,10 +78,9 @@ export async function fetchDaemonState(
     }
   }
 
-  return {
-    profiles,
-    knownProviders: Array.from(providerSet).sort(),
-    disabledProviders,
-    usage,
-  };
+  return usage;
+}
+
+export async function fetchDaemonState(paseo: PaseoApi, refreshUsage: boolean = false): Promise<DaemonState> {
+  return { ...(await fetchDaemonConfig(paseo)), usage: await fetchUsage(paseo, refreshUsage) };
 }
