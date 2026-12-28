@@ -14,6 +14,7 @@ import { withDaemon } from "./paseo/daemon-client.ts";
 import { pluginDir } from "./paseo/plugin-dir.ts";
 import { startPlugin } from "./plugin.ts";
 import { countMonths, readMonths } from "./staff/month-record.ts";
+import { pagesFolder } from "./work/work-pages.ts";
 
 const UNSAID = /nobody said what is outside/;
 
@@ -23,8 +24,9 @@ describe("code that was not told where it runs", () => {
     "anything outside": outside,
     "Paseo's config": () => readConfigFile(),
     "the watch of it": () => watchConfig(() => {}),
+    "workspace pages": pagesFolder,
     "the memory file": () => memoryFile(),
-    "the plugin's folder, where the work pages are": () => pluginDir(),
+    "the plugin's folder": () => pluginDir(),
     "the plugin's folder, when only the home is known": () => pluginDir(path.join(import.meta.dirname, "no-such-home")),
     "the daemon": () => withDaemon("test", async () => {}),
     "the months": () => readMonths(),

@@ -34,7 +34,7 @@ export const modeToCreate = (provider: string, mode: string | null): string | nu
   askingOf(provider)?.notAtCreate ? mode : (modeToHold(provider, mode) ?? mode);
 
 const REFUSED =
-  "Refused: this chat is the orchestrator of a work. It does no unit itself and changes no agent's record. Hand a unit out: `pick_model`, then `create_agent`.";
+  "Refused: the workspace page is active. Leave implementation and checks to other sessions. Delegate if you can, otherwise report back.";
 
 /**
  * The tools of Paseo and its plugins that a held chat is refused, and those that are approved before anyone asks

@@ -1,11 +1,10 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
-import { outside } from "../outside.ts";
 import { testOutside } from "../test-folder.ts";
 import { endWorkPage } from "../work/work-pages.ts";
 import { addOrchestratorHold, endWork } from "./hold-orchestrator.ts";
@@ -17,7 +16,7 @@ const { home } = testOutside();
 const saveProfiles = (agentProfiles: object[]) =>
   writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: home } }, daemon: { agentProfiles } }));
 saveProfiles([]);
-const pages = path.join(home, "work-pages");
+const pages = path.join(home, "plugin-data", "model-router", "work-pages");
 beforeEach(() => {
   mkdirSync(pages, { recursive: true });
   writeFileSync(path.join(pages, "stairs.md"), "계단");
@@ -25,18 +24,19 @@ beforeEach(() => {
 });
 afterEach(() => {
   mock.restoreAll();
-  rmSync(outside().usualPluginDir, { recursive: true, force: true });
   rmSync(pages, { recursive: true, force: true });
 });
 
-const WORK = "model-router.work";
-const root = { "model-router.origin": "root", [WORK]: "stairs" };
-const unit = { "model-router.origin": "delegated", [WORK]: "stairs" };
+const CATEGORY = "model-router.category";
+const root = { "model-router.origin": "root" };
+const unit = { "model-router.origin": "delegated" };
+const delegated = { ...unit, [CATEGORY]: "orche" };
+const reviewer = { ...delegated, "model-router.readOnly": "true" };
 const edit = { kind: "tool", name: "Write", detail: { type: "write", filePath: "a.md" } };
 const pick = { kind: "tool", name: "pick_model", mcp: { server: "paseo", tool: "pick_model" } };
 const shell = (command: string) => ({ kind: "tool", name: "Bash", detail: { type: "shell", command } });
 /** What is asked of Paseo while it does not work. */
-interface Broken { record?: boolean; answer?: boolean; mode?: boolean; metadata?: boolean }
+interface Broken { record?: boolean; answer?: boolean; mode?: boolean }
 
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "bypassPermissions" },
@@ -50,8 +50,8 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
   const hooks: Record<string, any> = {};
   const answers: any[] = [];
   const modes: string[][] = [];
-  const live = record && { provider, currentModeId: "default", labels: {}, metadata: {}, ...record };
-  const agent = { id, provider, background };
+  const live = record && { workspaceId: "stairs", provider, currentModeId: "default", labels: {}, metadata: {}, ...record };
+  const agent = { id, provider, background, workspaceId: "stairs" };
   /**
    * What happens meanwhile: before the change is planned, while the daemon is being reached, while it is asked for the
    * record and has not looked yet, and once its answer is on the way.
@@ -65,10 +65,6 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
       const agent = live && structuredClone(live);
       if (connected) await world.answered?.();
       return agent && { agent };
-    },
-    setMetadata: async (patch: object) => {
-      if (broken.metadata) throw new Error("no metadata");
-      if (live) Object.assign(live.metadata, patch);
     },
     respondToPermission: async (answer: any) => {
       if (broken.answer) throw new Error("already answered");
@@ -103,9 +99,9 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
     if (turn === undefined) await begins();
     return callTool(input);
   };
-  const callTool = async (input: object) => createWorkPageTool().execute({ work: "stairs", ...input }, { agent, paseo } as any) as Promise<{ text: string; isError?: boolean }>;
+  const callTool = async (input: object) => createWorkPageTool().execute(input, { agent, paseo } as any) as Promise<{ text: string; isError?: boolean }>;
   /** Undefined when there is no page. */
-  const revision = async (work = "stairs") => /^Revision (\w+)/.exec((await page({ work, action: "read" })).text)?.[1];
+  const revision = async () => /^Revision (\w+)/.exec((await page({ action: "read" })).text)?.[1];
   return {
     agent,
     paseo,
@@ -116,7 +112,7 @@ function start(record: Record<string, unknown> | null, { provider = "claude", ba
     begins,
     closes: () => happens("agent.close.after"),
     /** The chat ends a work, with the revision its page has. */
-    ends: async (work = "stairs") => page({ work, action: "end", revision: await revision(work) }),
+    ends: async () => page({ action: "end", revision: await revision() }),
     revision,
     /** As when the plugin is loaded anew. */
     reload: () => {
@@ -184,27 +180,31 @@ describe("what a held chat may do", () => {
     const chat = start({ labels: root });
     await chat.asks(edit);
     assert.deepEqual([chat.answers[0].id, chat.answers[0].requestId], ["a", "r"]);
-    assert.match(chat.answers[0].response.message, /^Refused: .*Hand a unit out: `pick_model`/);
+    assert.match(chat.answers[0].response.message, /^Refused: .*Delegate if you can, otherwise report back/);
   });
 });
 
 describe("which chats are held", () => {
   const raised = { currentModeId: "bypassPermissions" };
   const held: [string, Record<string, unknown>, object?][] = [
-    ["the chat that wrote the page", { metadata: { [WORK]: "stairs" } }],
+    ["a chat with the default category", {}],
+    ["a delegated orchestrator", { labels: delegated }],
+    ["a read-only orchestrator", { labels: reviewer }],
+    ["a queue orchestrator", { labels: { ...delegated, "sq.run": "1" } }],
+    ["a helper orchestrator", { labels: delegated }, { background: true }],
     ["a new tab for the user, opened for the work", { labels: root }],
     ["the same with a parent", { labels: { ...root, "paseo.parent-agent-id": "p" } }],
   ];
   const free: [string, Record<string, unknown> | null, object?][] = [
     ["a unit", { labels: unit }],
-    ["a unit without an origin", { labels: { "paseo.parent-agent-id": "p", [WORK]: "stairs" } }],
+    ["a unit without an origin", { labels: { "paseo.parent-agent-id": "p" } }],
     ["a reviewer", { labels: { ...unit, "model-router.readOnly": "true" } }],
     ["a reader", { labels: { ...unit, "model-router.readOnly": "true", "model-router.reader": "true" } }],
     ["a queue worker", { labels: { ...root, "sq.run": "1" } }],
     ["a hidden helper", { labels: root }, { background: true }],
-    ["a one-off", { labels: { ...root, [WORK]: "none" } }],
-    ["a chat of no work, as a schedule opens", {}],
-    ["a chat whose work is over", { labels: { ...root, [WORK]: "ended" } }],
+    ["a dev chat", { metadata: { [CATEGORY]: "dev" } }],
+    ["a workspace with no page", { workspaceId: "other" }],
+    ["a chat without a workspace", { workspaceId: undefined }],
     ["an archived chat", { labels: root, archivedAt: "2026-12-27" }],
     ["a chat Paseo has no record of", null],
     ["a chat on OpenCode", { labels: root }, { provider: "opencode" }],
@@ -226,9 +226,9 @@ describe("which chats are held", () => {
       assert.deepEqual([chat.modes, chat.logged()], [[], 0]);
     });
   }
-  it("the page the chat wrote last counts before the work it was opened for", async () => {
-    assert.equal(await start({ labels: root, metadata: { [WORK]: "ended" } }).asks(edit), undefined);
-    assert.equal(await start({ labels: { ...root, [WORK]: "ended" }, metadata: { [WORK]: "stairs" } }).asks(edit), "deny");
+  it("the live category takes precedence over labels", async () => {
+    assert.equal(await start({ labels: delegated, metadata: { [CATEGORY]: "art" } }).asks(edit), undefined);
+    assert.equal(await start({ labels: unit, metadata: { [CATEGORY]: "orche" } }).asks(edit), "deny");
   });
 });
 
@@ -243,6 +243,13 @@ describe("the mode of a held chat", () => {
       assert.equal(await chat.asks(edit), "deny");
     });
   }
+  it("a hold never grants a read-only session delegation permission", async () => {
+    const create = { ...pick, mcp: { server: "paseo", tool: "create_agent" } };
+    for (const provider of ["claude", "antigravity"]) {
+      assert.equal(await start({ labels: root, currentModeId: "plan" }, { provider }).asks(create), undefined);
+    }
+    assert.equal(await start({ labels: reviewer }).asks(create), undefined);
+  });
   it("plan mode asks as well, so it stays", async () => {
     for (const provider of ["claude", "antigravity"]) {
       const chat = start({ labels: root, currentModeId: "plan" }, { provider });
@@ -273,21 +280,14 @@ describe("the mode of a held chat", () => {
     assert.deepEqual(chat.modes, []);
   });
   it("it is lowered also while Paseo's config, and with it the profiles, cannot be read", async () => {
-    // The page is then looked for where the plugin usually is, and there alone.
-    const usual = path.join(outside().usualPluginDir, "work-pages");
     writeFileSync(path.join(home, "config.json"), "{");
-    const elsewhere = start({ labels: root, currentModeId: "bypassPermissions" });
-    await elsewhere.turnEnds();
-    assert.deepEqual(elsewhere.modes, []);
-    mkdirSync(path.dirname(usual), { recursive: true });
-    renameSync(pages, usual);
     const chat = start({ labels: root, currentModeId: "bypassPermissions" });
     await chat.turnEnds();
     assert.deepEqual(chat.modes, [["a", "default", "claude"]]);
   });
   it("the daemon is reached only for a chat whose mode is to change", async () => {
     let reached = 0;
-    for (const record of [{ labels: root }, { labels: unit, currentModeId: "auto" }, { labels: { ...root, [WORK]: "ended" } }]) {
+    for (const record of [{ labels: root }, { labels: unit, currentModeId: "auto" }, { workspaceId: "ended" }]) {
       const chat = start(record);
       chat.world.connecting = () => void reached++;
       await chat.turnEnds();
@@ -308,7 +308,7 @@ describe("the mode of a chat that ended its work", () => {
   const model = "claude-opus-5-6";
   const file = path.join(pages, "stairs.md");
   const RAISED = [["a", "bypassPermissions", "claude"]];
-  const ANSWER = 'The work "stairs" is over and its page is deleted. If this chat was held for it, the plugin tries to give it the mode of its profile when this turn ends; should it still ask after that, the user raises the mode in the composer.';
+  const ANSWER = "Workspace page deleted. Only this chat may return to its profile mode at turn end. Read-only sessions keep their restrictions.";
 
   for (const [provider, itsModel, asking, mode] of [["claude", model, "default", "bypassPermissions"], ["antigravity", "gemini-4-neon", "default", "full-access"], ["codex", "gpt-6.3-astra", "read-only", "full-access"]] as const) {
     it(`${provider}: it is its profile's, ${mode}, from the end of that turn, once`, async () => {
@@ -346,7 +346,9 @@ describe("the mode of a chat that ended its work", () => {
     ["the user picks another mode", ["planning", "connecting", "asking"], (chat) => void (chat.live!.currentModeId = "plan")],
     ["the user picks a model without a profile", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { model: "claude-fable-5-2" })],
     ["the chat goes to a provider that is not held", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { provider: "opencode", currentModeId: null })],
-    ["the chat takes up another work", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { metadata: { [WORK]: "ramp" } })],
+    ["the workspace changes", ["planning", "connecting", "asking"], (chat) => void (chat.live!.workspaceId = "ramp")],
+    ["the category changes", ["planning", "connecting", "asking"], (chat) => void (chat.live!.metadata = { [CATEGORY]: "dev" })],
+    ["the chat becomes read-only", ["planning", "connecting", "asking"], (chat) => void (chat.live!.labels = reviewer)],
     ["the chat is archived", ["planning", "connecting", "asking"], (chat) => void Object.assign(chat.live!, { archivedAt: "2026-12-28" })],
   ];
   for (const [what, times, happens] of meanwhile) {
@@ -384,16 +386,13 @@ describe("the mode of a chat that ended its work", () => {
     await chat.turnEnds();
     assert.deepEqual(chat.modes, RAISED);
   });
-  it("of two works ended in one turn the one it is held for counts, whichever is ended last", async () => {
-    for (const order of [["stairs", "ramp"], ["ramp", "stairs"]]) {
-      writeFileSync(file, "계단");
-      writeFileSync(path.join(pages, "ramp.md"), "경사로");
-      const chat = start({ labels: root, model });
-      await chat.begins();
-      for (const work of order) await chat.ends(work);
-      await chat.turnEnds();
-      assert.deepEqual(chat.modes, RAISED);
-    }
+  it("ending as a read-only orchestrator never authorizes a raise, even if the label later disappears", async () => {
+    const chat = start({ labels: reviewer, model });
+    assert.equal((await chat.ends()).text, ANSWER);
+    assert.equal(existsSync(file), false);
+    chat.live!.labels = delegated;
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, []);
   });
   it("the profile's mode is the one it has when the turn ends", async () => {
     const chat = start({ labels: root, model });
@@ -426,25 +425,18 @@ describe("the mode of a chat that ended its work", () => {
     await chat.turnEnds();
     assert.deepEqual(chat.modes, RAISED);
   });
-  it("a chat that ends a work it is not held for keeps its mode, held for another or for none", async () => {
-    for (const labels of [{ ...root, [WORK]: "ramp" }, { "model-router.origin": "root" }]) {
-      writeFileSync(file, "계단");
-      writeFileSync(path.join(pages, "ramp.md"), "경사로");
-      const chat = start({ labels, model });
-      assert.equal((await chat.ends()).text, ANSWER);
-      rmSync(path.join(pages, "ramp.md"));
-      await chat.turnEnds();
-      assert.deepEqual(chat.modes, []);
-    }
-  });
-  it("nor does the end of a work count that it is held for only afterwards, once another chat deletes that page", async () => {
-    writeFileSync(path.join(pages, "ramp.md"), "경사로");
-    const chat = start({ labels: root, model });
-    await chat.ends("ramp");
-    await chat.page({ work: "ramp", action: "write", text: "다시" });
-    rmSync(path.join(pages, "ramp.md"));
+  it("a category change alone never restores a profile mode", async () => {
+    const chat = start({ labels: delegated, model });
+    chat.live!.metadata = { [CATEGORY]: "dev" };
     await chat.turnEnds();
     assert.deepEqual(chat.modes, []);
+    assert.equal(await chat.asks(edit), undefined);
+  });
+  it("a delegated orchestrator may end a shared page and restore its own mode", async () => {
+    const chat = start({ labels: delegated, model });
+    await chat.ends();
+    await chat.turnEnds();
+    assert.deepEqual(chat.modes, RAISED);
   });
   it("a chat that ends its work in a raised mode and is put into the asking one by hand before the turn ends stays there", async () => {
     const chat = start({ labels: root, model, currentModeId: "bypassPermissions" });
@@ -520,8 +512,8 @@ describe("what happens while a chat ends its work", () => {
   type Chat = ReturnType<typeof start>;
   /** noted = there is a note on the turn that runs; isOver = the turn in which the chat called `end` runs no more. */
   interface Seen { noted: boolean; isOver: boolean; late?: Promise<void> }
-  const page = (work: string) => path.join(pages, `${work}.md`);
-  const writes = async (chat: Chat, work: string) => void (await chat.callTool({ work, action: "write", text: "다시", revision: await chat.revision(work) }));
+  const file = path.join(pages, "stairs.md");
+  const writes = async (chat: Chat) => void (await chat.callTool({ action: "write", text: "다시", revision: await chat.revision() }));
   const LATE = "the turn ends, and its hook gets the record only when the end is done";
   const events: Record<string, (chat: Chat, seen: Seen) => unknown> = {
     "nothing else": () => {},
@@ -530,56 +522,48 @@ describe("what happens while a chat ends its work", () => {
     "the next turn begins": (chat, seen) => (Object.assign(seen, { noted: false, isOver: true }), chat.begins()),
     "the chat is closed": (chat, seen) => (Object.assign(seen, { noted: false, isOver: true }), chat.closes()),
     "it ends the work a second time": async (chat, seen) => void (seen.noted = !(await chat.ends()).isError || seen.noted),
-    "it ends another work": (chat) => chat.ends("ramp"),
-    "it writes the page again": (chat) => writes(chat, "stairs"),
-    "it writes the page again and another chat deletes that": async (chat) => (await writes(chat, "stairs"), rmSync(page("stairs"))),
-    "it writes the page of another work": (chat) => writes(chat, "ramp"),
-    "it writes the page of another work and another chat deletes that": async (chat) => (await writes(chat, "ramp"), rmSync(page("ramp"))),
-    "it writes the page of another work and is not noted as its orchestrator": async (chat) => {
-      chat.broken.metadata = true;
-      await writes(chat, "ramp");
-    },
+    "it writes the page again": (chat) => writes(chat),
+    "it writes the page again and another chat deletes that": async (chat) => (await writes(chat), rmSync(file)),
   };
   /** Lets the event happen at this wait, or once the end is done when there are fewer. Answers whether there was such a wait. */
   async function endsWhile(event: (chat: Chat, seen: Seen) => unknown, at: number, fails: boolean, isLate: boolean): Promise<boolean> {
-    for (const work of ["stairs", "ramp"]) writeFileSync(page(work), "계단");
+    writeFileSync(file, "계단");
     const chat = start({ labels: root, model: "claude-opus-5-6" });
     await chat.begins();
     const revision = await chat.revision();
     const seen: Seen = { noted: false, isOver: false };
-    let [waits, isInEvent, isReadFailed] = [0, false, false];
+    let [waits, isInEvent] = [0, false];
     let done = () => {};
     const isDone = new Promise<void>((resolve) => (done = resolve));
-    const wait = async (isRead: boolean) => {
+    const wait = async () => {
       if (waits++ !== at) return;
       isInEvent = true;
       await event(chat, seen);
       isInEvent = false;
       if (!fails) return;
-      isReadFailed = isRead;
       throw new Error("failed");
     };
     // A record that the event itself asks for is no wait of this end.
-    chat.world.planning = () => (isInEvent ? isLate && isDone : wait(true));
-    const isDeleted = await endWork(chat.agent as any, "stairs", chat.paseo as any, async () => {
-      await wait(false);
-      await endWorkPage(home, "stairs", revision);
-      await wait(false);
+    chat.world.planning = () => (isInEvent ? isLate && isDone : wait());
+    const isDeleted = await endWork(chat.agent as any, chat.paseo as any, async (workspaceId) => {
+      await wait();
+      await endWorkPage(workspaceId, revision);
+      await wait();
     }).then(() => true, () => false);
     delete chat.world.planning;
-    if (isDeleted && !isReadFailed && !seen.isOver) seen.noted = true;
+    if (isDeleted && !seen.isOver) seen.noted = true;
     const isReached = waits > at;
     if (!isReached) await event(chat, seen);
     done();
     await seen.late;
     await chat.turnEnds();
 
-    const isRaised = seen.noted && !existsSync(page("stairs")) && (chat.live!.metadata as any)[WORK] !== "ramp";
+    const isRaised = seen.noted && !existsSync(file);
     const where = isReached ? `at wait ${at + 1}` : "once it is done";
-    assert.deepEqual([chat.modes, chat.logged()], [isRaised ? [["a", "bypassPermissions", "claude"]] : [], isReadFailed ? 1 : 0], where);
+    assert.deepEqual([chat.modes, chat.logged()], [isRaised ? [["a", "bypassPermissions", "claude"]] : [], 0], where);
     // Whatever was noted is gone with the turn.
     Object.assign(chat.live!, { currentModeId: "default", metadata: {} });
-    rmSync(page("stairs"), { force: true });
+    rmSync(file, { force: true });
     await chat.begins();
     await chat.turnEnds();
     assert.equal(chat.modes.length, isRaised ? 1 : 0, `${where}, a turn later`);
@@ -608,9 +592,9 @@ describe("a chat that is moved off a quota at its floor", () => {
     const paseo = {
       config: { get: async () => ({ config: { agentProfiles: PROFILES.filter(({ provider }) => provider === "claude" || others.includes(provider)) } }) },
       providers: { listAvailable: async () => null, listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }) },
-      agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", provider: "claude", model: "claude-opus-5-6", currentModeId: "default", metadata: {}, labels } }) }) },
+      agents: { ref: () => ({ refresh: async () => ({ agent: { workspaceId: "stairs", status: "idle", provider: "claude", model: "claude-opus-5-6", currentModeId: "default", metadata: {}, labels } }) }) },
     };
-    await turnAfter({ agent: { id: "a", provider: "claude", workspaceId: "w" }, outcome: { kind: "completed" } }, { paseo });
+    await turnAfter({ agent: { id: "a", provider: "claude", workspaceId: "stairs" }, outcome: { kind: "completed" } }, { paseo });
     return sent.map(({ profile }) => [profile.provider, profile.modeId]);
   };
   it("is held there from its first turn, on Codex too", async () => {
@@ -618,13 +602,14 @@ describe("a chat that is moved off a quota at its floor", () => {
     assert.deepEqual(await movedTo(root, ["codex"]), [["codex", "read-only"]]);
   });
   it("gets the profile's own mode when it is not held", async () => {
-    assert.deepEqual(await movedTo({ "model-router.origin": "root" }, ["antigravity"]), [["antigravity", "full-access"]]);
-    assert.deepEqual(await movedTo({ ...root, [WORK]: "ended" }, ["codex"]), [["codex", "full-access"]]);
+    assert.deepEqual(await movedTo({ ...root, [CATEGORY]: "dev" }, ["antigravity"]), [["antigravity", "full-access"]]);
+    rmSync(path.join(pages, "stairs.md"));
+    assert.deepEqual(await movedTo(root, ["codex"]), [["codex", "full-access"]]);
   });
 });
 
 it("when anything fails the request is left to the user, with a line in the log", async () => {
-  for (const [record, broken] of [[{ labels: root }, { record: true }], [{ labels: root }, { answer: true }], [{ labels: { ...root, [WORK]: "../x" } }, {}]] as const) {
+  for (const [record, broken] of [[{ labels: root }, { record: true }], [{ labels: root }, { answer: true }], [{ workspaceId: "../x" }, {}]] as const) {
     const chat = start(record, { broken });
     assert.equal(await chat.asks(edit), undefined);
     assert.equal(chat.logged(), 1);

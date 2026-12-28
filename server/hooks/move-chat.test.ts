@@ -64,6 +64,13 @@ describe("moving a chat", () => {
       assert.deepEqual(sent.map((input) => input.profile.provider), ["codex"]);
     }
   });
+  it("preserves read-only restrictions acquired while usage was being read", async () => {
+    for (const change of [{ currentModeId: "plan" }, { labels: { "model-router.readOnly": "true" } }]) {
+      const modes: string[] = [];
+      await start(async ({ profile }) => (modes.push(profile.modeId), { status: "sent" }), [{}, change]).turnEnds();
+      assert.deepEqual(modes, ["plan"]);
+    }
+  });
   it("moves a tab an agent made for the user like any other chat", async () => {
     const tab = { labels: { "paseo.parent-agent-id": "p", "model-router.origin": "root" } };
     const sent: any[] = [];

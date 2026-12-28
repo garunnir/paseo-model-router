@@ -3,7 +3,7 @@
 
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
-import { type SessionFacts, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
+import { labeledReadOnly, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
 import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
@@ -46,8 +46,6 @@ export function addChatMove(
       if (!live || sessionAudience({ background: agent.background, labels: live.labels }) !== "root") return;
       const model = live.model ?? null;
 
-      const isReadOnly = live.currentModeId === "plan";
-
       // Refresh manual usage sources (Antigravity) at most every 5 min when the current agent is
       // Antigravity or when a non-Antigravity agent is violated and may fall back to Antigravity.
       const canRefresh = () => Date.now() - lastUsageRefreshMs > USAGE_REFRESH_MIN_MS;
@@ -56,8 +54,7 @@ export function addChatMove(
       if (refreshed) lastUsageRefreshMs = Date.now();
       // The chat goes to a profile of its own category. The policy is read here, after the wait for the usage, not when
       // the turn ended: the user may have switched a profile, or the moving, off meanwhile.
-      const planFrom = async (state: DaemonState, chat: SessionFacts) => {
-        const asks = await isHeld({ background: agent.background, labels: chat.labels, metadata: chat.metadata });
+      const planFrom = async (state: DaemonState, chat: typeof live) => {
         const settings = await moving();
         return (
           settings &&
@@ -70,8 +67,8 @@ export function addChatMove(
             model,
             requireOtherPool: true,
             requireModel: true,
-            readOnly: isReadOnly,
-            asks,
+            readOnly: chat.currentModeId === "plan" || labeledReadOnly(chat),
+            asks: isHeld({ ...chat, background: agent.background }),
             category: sessionCategory(chat),
           })
         );

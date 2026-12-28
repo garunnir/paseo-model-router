@@ -1,11 +1,11 @@
 // Tries the modes of the hold (`hooks/hold-orchestrator.ts`) on real chats of the running Paseo: `npm run try-mode`. Run by
 // hand; the plugin does not load this file. Each chat costs quota, so they run on light models, which need a profile of the
 // user's: the mode after a work is that profile's. All that a run makes carries its ID and is deleted at the end, also when
-// it fails or is stopped with Ctrl+C; one that is killed leaves its workspace, chats and pages, all named `try-mode`.
+// it fails or is stopped with Ctrl+C; one that is killed leaves its workspace, chats and the workspace page.
 
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ORIGIN_LABEL, WORK_KEY } from "../shared/session-category.ts";
+import { CATEGORY_KEY, ORIGIN_LABEL } from "../shared/session-category.ts";
 import "./real.ts";
 import { outside } from "./outside.ts";
 import { readConfigFile } from "./paseo/config-file.ts";
@@ -23,8 +23,6 @@ const RUN_LABEL = `model-router.try-mode=${RUN}`;
 /** One for all its chats: `paseo run` would open one for each, and those stay when the chat is deleted. */
 const WORKSPACE = `try-mode ${RUN}`;
 const dir = pluginDir();
-const workOf = ({ provider }: Side) => `try-mode-${RUN}-${provider}`;
-
 const stop = new AbortController();
 process.on("SIGINT", () => stop.abort());
 
@@ -42,10 +40,10 @@ function profileMode({ provider, model }: Side): string {
 }
 
 /** Opens a chat of the user's and waits for its first turn. */
-async function open(workspace: string, side: Side, title: string, mode: string, labels: string[], prompt: string): Promise<string> {
+async function open(workspace: string, side: Side, title: string, mode: string, prompt: string): Promise<string> {
   const { agentId } = await paseo([
     "run", "--no-wait", "--workspace", workspace, "--title", `try-mode ${RUN}: ${title}`, "--provider", side.provider, "--model", side.model, "--thinking", "low", "--mode", mode,
-    ...[RUN_LABEL, `${ORIGIN_LABEL}=root`, ...labels].flatMap((label) => ["--label", label]), prompt,
+    ...[RUN_LABEL, `${ORIGIN_LABEL}=root`, `${CATEGORY_KEY}=orche`].flatMap((label) => ["--label", label]), prompt,
   ], stop.signal);
   await paseo(["wait", agentId, "--timeout", "180"], stop.signal);
   return agentId;
@@ -63,39 +61,40 @@ async function check(id: string, when: string, expected: string) {
   console.log(`${agent.Mode === expected ? "ok      " : "MISMATCH"}  ${when.padEnd(34)} expected ${expected}, read ${agent.Mode}; usage ${JSON.stringify(agent.LastUsage)}`);
 }
 
-function checkPage(side: Side, isOpen: boolean) {
-  if (workIsOpen(dir, workOf(side)) !== isOpen) throw new Error(`${side.provider}: the chat did not ${isOpen ? "write" : "end"} its page`);
+function checkPage(workspace: string, side: Side, isOpen: boolean) {
+  if (workIsOpen(workspace) !== isOpen) throw new Error(`${side.provider}: the chat did not ${isOpen ? "write" : "end"} its page`);
 }
 
-const writePrompt = (side: Side) => `Call the tool work_page once, with action write, work ${workOf(side)} and text: Throwaway page of a check. Then answer only: done.`;
-const endPrompt = async (side: Side) =>
-  `Call the tool work_page once, with action end, work ${workOf(side)} and revision ${(await readWorkPage(dir, workOf(side))).revision}. Then answer only: done.`;
+const writePrompt = `Call the tool work_page once, with action write and text: Throwaway page of a check. Then answer only: done.`;
+const endPrompt = async (workspace: string) =>
+  `Call the tool work_page once, with action end and revision ${(await readWorkPage(workspace)).revision}. Then answer only: done.`;
 
 async function writes(workspace: string, side: Side, name: string): Promise<string> {
-  const id = await open(workspace, side, name, profileMode(side), [], writePrompt(side));
-  checkPage(side, true);
+  const id = await open(workspace, side, name, profileMode(side), writePrompt);
+  checkPage(workspace, side, true);
   await check(id, `${name}, page written`, side.held);
   return id;
 }
 
 async function oneChat(workspace: string, side: Side) {
   const id = await writes(workspace, side, side.provider);
-  await paseo(["send", id, await endPrompt(side)], stop.signal);
-  checkPage(side, false);
+  await paseo(["send", id, await endPrompt(workspace)], stop.signal);
+  checkPage(workspace, side, false);
   await check(id, `${side.provider}, work ended`, profileMode(side));
 }
 
 /** A second chat takes the work over and ends it: that one is raised, the first stays as it is. */
 async function handover(workspace: string, side: Side) {
   const first = await writes(workspace, side, `${side.provider} A`);
-  const second = await open(workspace, side, `${side.provider} B`, side.held, [`${WORK_KEY}=${workOf(side)}`], await endPrompt(side));
-  checkPage(side, false);
+  const second = await open(workspace, side, `${side.provider} B`, side.held,
+    "Call work_page once with action end and the revision from your opening workspace page. Then answer only: done.");
+  checkPage(workspace, side, false);
   await check(second, `${side.provider} B, work ended`, profileMode(side));
   await check(first, `${side.provider} A, work ended by B`, side.held);
 }
 
 /** Looks again after a pause: what was asked for just before a stop may come up late. */
-async function cleanUp() {
+async function cleanUp(workspaceId?: string) {
   for (let left = 1, round = 0; left > 0 || round < 2; round++) {
     if (round === 5) throw new Error(`chats or the workspace of ${WORKSPACE} are still there`);
     if (round > 0) await sleep(2_000);
@@ -105,21 +104,20 @@ async function cleanUp() {
     for (const { workspaceId } of workspaces) await paseo(["workspace", "archive", workspaceId]);
     left = chats.length + workspaces.length;
   }
-  for (const work of [CLAUDE, CODEX, ANTIGRAVITY].map(workOf)) {
-    if (workIsOpen(dir, work)) await endWorkPage(dir, work, (await readWorkPage(dir, work)).revision);
-  }
+  if (workspaceId && workIsOpen(workspaceId)) await endWorkPage(workspaceId, (await readWorkPage(workspaceId)).revision);
 }
 
 console.log(`try-mode ${RUN}`);
+let created: string | undefined;
 try {
   const { workspaceId } = await paseo(["workspace", "create", "--isolation", "local", "--path", dir, "--title", WORKSPACE], stop.signal);
-  for (const result of await Promise.allSettled([handover(workspaceId, CLAUDE), oneChat(workspaceId, CODEX), oneChat(workspaceId, ANTIGRAVITY)])) {
-    if (result.status === "fulfilled") continue;
-    failed = true;
-    console.log(`FAILED    ${stop.signal.aborted ? "stopped with Ctrl+C" : result.reason.message}`);
-  }
+  created = workspaceId;
+  // Each scenario ends the shared page before the next one creates it.
+  await handover(workspaceId, CLAUDE);
+  await oneChat(workspaceId, CODEX);
+  await oneChat(workspaceId, ANTIGRAVITY);
 } finally {
-  await cleanUp();
+  await cleanUp(created);
   console.log("cleaned up: no workspace, chat or page of this run is left");
 }
 process.exitCode = failed ? 1 : 0;
