@@ -3,7 +3,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
-import { delegationLabels, sessionAudience } from "../../shared/session-category.ts";
+import { delegationLabels, sessionAudience, type SessionFacts } from "../../shared/session-category.ts";
 import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
@@ -14,7 +14,8 @@ import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
 import { modeToCreate } from "../work/hold.ts";
-import { workIsOpen } from "../work/work-pages.ts";
+import { premisesAtPick } from "../work/premises.ts";
+import { pageOf, projectId, usableWorkPage, workIsOpen } from "../work/work-pages.ts";
 
 /** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
 function parseAuthor(reviewOf: string) {
@@ -23,6 +24,18 @@ function parseAuthor(reviewOf: string) {
   const [provider, model] = slash < 0 ? ["", text] : [text.slice(0, slash), text.slice(slash + 1)];
   if (!model || (slash >= 0 && !provider)) return null;
   return modelFamily(provider, model) ? { provider, model } : null;
+}
+
+/** By the caller's own page, of its workspace or of the work its label names. Null = no page, no block in it, or a page that cannot be read: nobody is stopped for that. */
+async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boolean) {
+  try {
+    const key = pageOf(caller, await projectId(cwd));
+    const page = key && (await usableWorkPage(key));
+    return page ? await premisesAtPick(page.text, readsOnly) : null;
+  } catch (err) {
+    console.error("[model-router] premises not checked at a pick:", err);
+    return null;
+  }
 }
 
 export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>) {
@@ -94,6 +107,9 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
           .refresh()
           .catch(() => null),
       ]);
+      const caller = callerRefetch && { ...callerRefetch.agent, background: context.agent.background };
+      const premises = caller && input.category === "dev" ? await callersPremises(caller, context.agent.cwd, Boolean(input.readOnly) || input.role === "reader") : null;
+      if (premises?.refusal) return { text: premises.refusal, isError: true };
       // The policy is read again last, after every wait: the answer is of the policy as saved when it is given.
       const staff = (await roster.read()) ?? EMPTY_ROSTER;
       const settings = await policy.read();
@@ -123,6 +139,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         unattended: sessionAudience({ labels: callerRefetch?.agent.labels }) === "queue",
       };
       const decision = member ? selectStaff(request, member.key) : selectModels(request);
+      if (premises) decision.warnings.push(...premises.notes);
       const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly) : undefined;
       // A new orche in the caller's workspace starts held where the provider permits it.
       const workspaceId = context.agent.workspaceId;

@@ -120,25 +120,36 @@ function inTurn<T>(change: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function checkRevision(key: string, revision: string | undefined) {
+async function checkRevision(key: string, revision: string | undefined): Promise<WorkPage> {
   const page = await load(key);
   if (!page) throw missing();
   if (page.revision !== revision) throw new Error("that is not the revision of the page as it now stands. Read it again before you change it");
+  return page;
+}
+
+/** The page a write takes the place of, null when it makes one. Throws when that is not what the writer was given. */
+async function replacedPage(key: string, revision: string | undefined): Promise<WorkPage | null> {
+  if (revision !== undefined) return checkRevision(key, revision);
+  if (await load(key)) throw new Error("there is a work page already. To replace it, read it and pass its revision");
+  return null;
 }
 
 const dropMark = (key: string) => rm(fileOf(key, MARK), { force: true });
 
-/** Makes the page when no revision is passed, else replaces all of it. Answers its new revision; throws, with the reason, when it is refused. */
-export async function writeWorkPage(key: string, text: string, revision?: string): Promise<string> {
+/**
+ * Makes the page when no revision is passed, else replaces all of it. Answers its new revision; throws, with the reason, when it is refused.
+ * `check` is given the text to be replaced, null when there is none, and throws to refuse. It may wait for the network, so it
+ * runs before the change has its turn: a page changed meanwhile has another revision, and the write is refused.
+ */
+export async function writeWorkPage(key: string, text: string, revision?: string, check?: (before: string | null) => Promise<void>): Promise<string> {
   const file = fileOf(key, PAGE);
   if (text.trim() === "") throw new Error("the text is empty");
   const size = Buffer.byteLength(text, "utf8");
   if (size > PAGE_MAX_BYTES) throw new Error(`the text has ${size} bytes of UTF-8, at most ${PAGE_MAX_BYTES} are allowed`);
+  if (check) await check((await inTurn(() => replacedPage(key, revision)))?.text ?? null);
   return inTurn(async () => {
-    if (revision !== undefined) await checkRevision(key, revision);
-    else if (await load(key)) throw new Error("there is a work page already. To replace it, read it and pass its revision");
     // A mark left from a page before this one would count its time against the new one.
-    else await dropMark(key);
+    if ((await replacedPage(key, revision)) === null) await dropMark(key);
     await replaceFile(file, text);
     return revisionOf(key, text);
   });
