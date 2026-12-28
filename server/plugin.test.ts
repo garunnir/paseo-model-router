@@ -2,8 +2,10 @@
 
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
-import { afterEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
@@ -42,7 +44,9 @@ interface World {
   /** The chat's record; "unreadable" = the daemon neither gives nor changes it. */
   agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
-  messages?: [string | undefined, string][] | "unreadable";
+  messages?: [string | undefined, string][] | "unreadable" | "never";
+  /** Waited for before the messages are given. */
+  beforeMessages?: () => Promise<void>;
   /** Explicit timeline entries (including `tool_call` heartbeats/agent_finished and `turnId`), oldest first. */
   timeline?: Array<{ turnId?: string; item: Record<string, unknown> }>;
   /** Paseo does not answer for its config. */
@@ -96,7 +100,9 @@ function start(world: World) {
     projects: { list: async () => ({ projects: [] }) },
     agents: { ref: (agentId: string) => ({ timeline: {
       refetch: async (opts?: { direction?: string; limit?: number; wholeTurns?: boolean }) => {
+        await world.beforeMessages?.();
         if (world.messages === "unreadable") throw new Error("no timeline");
+        if (world.messages === "never") return new Promise<never>(() => {});
         const all = world.timeline
           ? [...world.timeline]
           : [
@@ -693,6 +699,272 @@ describe("the workspace page", () => {
         "",
         "TEXT",
       ].join("\n"));
+    });
+  });
+  it("changes to a page are made in the order they were asked for, whatever they are", async () => {
+    const tool = await toolOf(startChat(), "a");
+    const PLAIN = "Written, revision R. All orche sessions here share this page. From your next turn on: Edits and commands are refused here. Delegate if permitted or report back.";
+    const STALE = "Not done: that is not the revision of the page as it now stands. Read it again before you change it.";
+    const NONE = "Not done: there is no work page.";
+    const THERE = "Not done: there is a work page already. To replace it, read it and pass its revision.";
+    const ENDED = "Workspace page deleted. Only this chat may return to its profile mode at turn end. Read-only sessions keep their restrictions.";
+    const replace = (revision?: string) => ({ action: "write", text: "new", revision });
+    const other = (revision?: string) => ({ action: "write", text: "other", revision });
+    const end = (revision?: string) => ({ action: "end", revision });
+    const create = () => ({ action: "write", text: "made" });
+    for (const [asked, says, left] of [
+      [[replace, end], [PLAIN, STALE], "new"], [[end, replace], [ENDED, NONE], null],
+      [[replace, other], [PLAIN, STALE], "new"], [[other, replace], [PLAIN, STALE], "other"],
+      [[replace, create], [PLAIN, THERE], "new"], [[create, replace], [THERE, PLAIN], "new"],
+      [[end, create], [ENDED, PLAIN], "made"], [[create, end], [THERE, ENDED], null],
+    ] as const) {
+      rmSync(folder, { recursive: true, force: true });
+      const revision = revisionIn(await tool({ action: "write", text: "hello" }));
+      const answers = await Promise.all(asked.map((input) => tool(input(revision))));
+      const name = asked.map((input) => input.name).join(", then ");
+      assert.deepEqual(answers.map(({ text }) => text.replace(/revision \w{12}/, "revision R")), says, name);
+      assert.equal(existsSync(file("stairs")) ? readFileSync(file("stairs"), "utf8") : null, left, name);
+    }
+  });
+  describe("with a premise block", () => {
+    /** What four mistakes of one work were made with (2026-12-28). */
+    const checkout = path.join(home, "premise-checkout");
+    const values = path.join(home, "premise-values");
+    const camera = "Assets/Dist/Scripts/Camera/GroundView/CameraGroundView.cs:87";
+    const FRAME = [
+      `values ${values}`,
+      "scope Assets/Dist/Scripts/Map/** Assets/Dist/Scripts/WorldGen/**",
+      "goal install_frame | mean@3x2.5km | 58.8 -> 0.588 ms",
+    ];
+    const RAY = "assume C.ray_max | max | 225 m ±10%";
+    const CAUSE = `cause C.ray_max | ${camera}`;
+    const block = (...rows: string[]) => ["# Hitch", "", "```premise", ...rows, "```", "", "Notes."].join("\n");
+    const measured = (unit: string, ...rows: object[]) => writeFileSync(path.join(values, `${unit}.values.json`), JSON.stringify({ v: 1, unit, values: rows }));
+    const ray = (value: number, more: object = {}) => ({ name: "C.ray_max", side: "new", stat: "max", value, unit: "m", from: "c0b/foot1.log", valid: true, ...more });
+    const today = { name: "C.prep_max", side: "now", stat: "max", value: 46.0, unit: "ms" };
+    const typed: World = { messages: [["msg_1798000000000_a1b2c3", "바꿔"]] };
+    const byAgent: World = { messages: [["agent-message-1", "change it"]] };
+    beforeEach(() => {
+      for (const dir of [values, path.join(checkout, ".git")]) mkdirSync(dir, { recursive: true });
+    });
+    afterEach(() => [values, checkout].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+    interface Tools { labels?: Record<string, string>; world?: World; workspaceId?: string }
+    const chatOf = async ({ labels = {}, world = {}, workspaceId = "stairs" }: Tools = {}) => {
+      const plugin = start({ agent: { provider: "claude", workspaceId, labels }, ...world });
+      const { tools } = await plugin.open({ workspaceId, labels, cwd: checkout });
+      const context = { paseo: plugin.paseo, agent: { id: "a", provider: "claude", workspaceId, cwd: checkout } };
+      const use = (name: string) => (input: object) => {
+        const tool = tools.find((t: any) => t.name === name);
+        return tool.execute(tool.input.parse(input), context) as Promise<{ text: string; isError?: boolean; structuredContent?: any }>;
+      };
+      return { plugin, page: use("work_page"), pick: use("pick_model") };
+    };
+    /** Writes the page over the one there, as the chat of this world. */
+    const write = async (text: string, tools?: Tools) => {
+      const chat = await chatOf(tools);
+      const there = existsSync(file("stairs")) ? revisionIn(await chat.page({ action: "read" })) : undefined;
+      return chat.page({ action: "write", text, revision: there });
+    };
+    const refused = (result: { text: string; isError?: boolean }, ...says: RegExp[]) => {
+      assert.equal(result.isError, true, result.text);
+      for (const each of says) assert.match(result.text, each);
+    };
+    const passes = (result: { text: string; isError?: boolean }) => assert.equal(result.isError ?? false, false, result.text);
+
+    it("a technique in the place of the goal is refused, and only the user moves a goal", async () => {
+      refused(await write(block(...FRAME.slice(0, 2), "goal C 콜라이더")), /statistic/, /number/);
+      assert.equal(existsSync(file("stairs")), false);
+      passes(await write(block(...FRAME)));
+      const moved = block(...FRAME).replace("0.588", "27.5");
+      refused(await write(moved, { world: byAgent }), /goal install_frame/, /user/);
+      passes(await write(block(...FRAME).replace("58.8 ->", "58.80 ->"), { world: byAgent }));
+      passes(await write(moved, { world: typed }));
+    });
+    it("a kill line without today's value is refused, every missing field named at once", async () => {
+      refused(await write(block(...FRAME, "kill C.prep_max | max | stop > 10 ms", "kill C.flush")), /C\.prep_max.*today's value.*source/, /C\.flush.*statistic.*today's value.*number to stop at.*source/);
+      const line = "kill C.prep_max | max | now 46.0 ms | stop > 46.0 ms | c0c.values.json";
+      refused(await write(block(...FRAME, line.replace(" now 46.0 ms ", "  "))), /kill C\.prep_max: no today's value\. Form/);
+      refused(await write(block(...FRAME, line)), /now 46 ms, but c0c\.values\.json is not in the/);
+      measured("c0c", today);
+      refused(await write(block(...FRAME, line.replace("now 46.0", "now 10"))), /now 10 ms, but c0c\.values\.json has 46 ms/);
+      passes(await write(block(...FRAME, line)));
+    });
+    it("667 m measured against 225 m assumed is told at a write, and nobody is picked to build until a cause is named", async () => {
+      measured("c0b", ray(667));
+      const noted = await write(block(...FRAME, RAY));
+      passes(noted);
+      assert.match(noted.text, /225 m ±10%.*667 m.*c0b\.values\.json.*no dev pick that builds/);
+      refused(await (await chatOf()).pick({}), /assumed 225 m.*measured 667 m/, /cause C\.ray_max \| <path>:<line>/);
+      passes(await write(block(...FRAME, RAY, "cause C.ray_max | Assets/Dist/Scripts/Map/Ray.cs:12")));
+      passes(await (await chatOf()).pick({}));
+    });
+    it("a cause outside the scope holds the picks for building until that cause was reviewed, by another agent", async () => {
+      measured("c0b", ray(667));
+      const page = (...rows: string[]) => block(...FRAME, RAY, CAUSE, ...rows);
+      const noted = await write(page());
+      passes(noted);
+      assert.match(noted.text, /CameraGroundView\.cs:87, is outside the scope/);
+      refused(await write(page(`review ${camera} | a`)), /yourself/);
+      passes(await write(page("review Assets/Other.cs:1 | reviewer")));
+      refused(await (await chatOf()).pick({}), /CameraGroundView\.cs:87, is outside the scope/, /Who owns this value/, /`review Assets.*CameraGroundView\.cs:87 \| <its agent ID>`/);
+      passes(await write(page(`review ${camera} | reviewer`)));
+      passes(await (await chatOf()).pick({}));
+    });
+    it("picks for building wait for the cause, of a workspace's page and of a named work's alike; others do not", async () => {
+      const labels = { "model-router.category": "orche", "model-router.work": "world-streaming-hitch" };
+      for (const own of [{ labels: {} }, { labels, workspaceId: "ramp" }]) {
+        rmSync(folder, { recursive: true, force: true });
+        rmSync(path.join(values, "c0b.values.json"), { force: true });
+        const chat = await chatOf(own);
+        const free = await chat.pick({});
+        const first = await chat.page({ action: "write", text: block(...FRAME, RAY) });
+        // What is not measured yet is asked for, with the place and the form.
+        assert.match((await chat.pick({})).structuredContent.warnings.join(), /<unit>\.values\.json.*C\.ray_max/);
+        measured("c0b", ray(230));
+        assert.deepEqual(await chat.pick({}), free);
+        measured("c0b", ray(230), ray(667));
+        for (const input of [{}, { role: "light" }, { role: "advisor" }]) {
+          const held = await chat.pick(input);
+          refused(held, /C\.ray_max.*667 m/, /cause C\.ray_max/);
+          assert.equal(held.structuredContent, undefined);
+        }
+        for (const input of [{ readOnly: true }, { role: "reader" }, { category: "orche" }]) passes(await chat.pick(input));
+        // A chat with another page, or with none, is not held by this one.
+        passes(await (await chatOf({ workspaceId: "elsewhere" })).pick({}));
+        const second = await chat.page({ action: "write", text: block(...FRAME, RAY, "cause C.ray_max | open:c0d"), revision: revisionIn(first) });
+        assert.deepEqual(await chat.pick({}), free);
+        await chat.page({ action: "write", text: block(...FRAME, RAY, CAUSE), revision: revisionIn(second) });
+        refused(await chat.pick({}), /outside the scope/);
+        assert.match((await chat.pick({ readOnly: true })).text, /Who owns this value/);
+      }
+    });
+    it("a turn that a notice started is not the user's; when that is not told in time the write goes on, and says that nothing was checked", { timeout: 20_000 }, async () => {
+      passes(await write(block(...FRAME)));
+      const moved = block(...FRAME).replace("0.588", "27.5");
+      const said = { turnId: "t1", item: { type: "user_message", text: "바꿔", clientMessageId: "msg_1798000000000_a1b2c3" } };
+      const notice = { turnId: "t2", item: { type: "tool_call", name: "agent_finished" } };
+      refused(await write(moved, { world: { timeline: [said, notice] } }), /goal install_frame: changed or removed/);
+      // The deadline does not keep a process alive by itself.
+      const alive = setInterval(() => {}, 100);
+      try {
+        const late = await write(moved, { world: { messages: "never" } });
+        passes(late);
+        assert.match(late.text, /^Written, revision \w{12}\..*\nThe premise block was not checked: who started this turn was not told within 2 s$/);
+      } finally {
+        clearInterval(alive);
+      }
+      passes(await write(block(...FRAME), { world: { timeline: [notice, { ...said, turnId: "t3" }] } }));
+    });
+    it("a page that is changed while a check is under way is not written over", async () => {
+      let answer = () => {};
+      let asked = () => {};
+      const isAsked = new Promise<void>((done) => (asked = done));
+      const chat = await chatOf({ world: { ...typed, beforeMessages: () => (asked(), new Promise<void>((done) => (answer = done))) } });
+      const first = revisionIn(await chat.page({ action: "write", text: block(...FRAME) }));
+      const slow = chat.page({ action: "write", text: block(...FRAME).replace("0.588", "27.5"), revision: first });
+      await isAsked;
+      const meanwhile = block(...FRAME, RAY);
+      passes(await chat.page({ action: "write", text: meanwhile, revision: first }));
+      answer();
+      refused(await slow, /not the revision/);
+      assert.equal(readFileSync(file("stairs"), "utf8"), meanwhile);
+    });
+    it("a gate that fails is as if there were no block, with a line that says so", async () => {
+      const chat = await chatOf();
+      const first = await chat.page({ action: "write", text: block(...FRAME) });
+      const { normalize } = path;
+      mock.method(path, "normalize", (file: string) => { if (file === values) throw new Error("out of order"); return normalize(file); });
+      const second = await chat.page({ action: "write", text: block(...FRAME).replace("0.588", "27.5"), revision: revisionIn(first) });
+      passes(second);
+      assert.match(second.text, /^Written, revision \w{12}\..*\nThe premise block was not checked: out of order$/);
+      const picked = await chat.pick({});
+      passes(picked);
+      assert.match(picked.structuredContent.warnings.join(), /The premise block was not checked: out of order/);
+    });
+    it("a disk that does not answer holds up no write and no pick for long", { timeout: 20_000 }, async () => {
+      measured("c0b", ray(667));
+      const labels = { "model-router.category": "orche", "model-router.work": "world-streaming-hitch" };
+      const named = await chatOf({ labels });
+      const free = await (await chatOf({ workspaceId: "elsewhere" })).pick({});
+      const first = await named.page({ action: "write", text: block(...FRAME, RAY) });
+      refused(await named.pick({}), /assumed 225 m/);
+      const alive = setInterval(() => {}, 100);
+      const never = (name: "stat" | "lstat", which: (file: string) => boolean) => {
+        const real = fsPromises[name] as (...args: any[]) => Promise<any>;
+        mock.method(fsPromises, name, (file: string, ...more: any[]) => (which(String(file)) ? new Promise(() => {}) : real(file, ...more)));
+        syncBuiltinESMExports();
+      };
+      try {
+        never("lstat", (file) => file === values);
+        const [written, picked] = await Promise.all([
+          named.page({ action: "write", text: block(...FRAME, RAY.replace("225", "667")), revision: revisionIn(first) }),
+          named.pick({}),
+        ]);
+        for (const result of [written, picked]) (passes(result), assert.match(result.text, /The premise block was not checked: .*premise-values was not read within 2 s/));
+        // Nobody knows yet whether there is a block, so the answer is that of a chat without one.
+        never("stat", (file) => file.endsWith(".git"));
+        assert.deepEqual(await named.pick({}), free);
+      } finally {
+        clearInterval(alive);
+        mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+    });
+    it("the project of a folder is looked for only for a chat on a named work", async () => {
+      const looked = mock.method(fsPromises, "stat").mock;
+      syncBuiltinESMExports();
+      try {
+        const count = async (own: Tools, input: object = {}) => {
+          const chat = await chatOf(own);
+          looked.resetCalls();
+          await chat.pick(input);
+          return looked.calls.filter(({ arguments: [file] }) => String(file).endsWith(".git")).length;
+        };
+        assert.equal(await count({}), 0);
+        assert.equal(await count({ labels: { ...forUnit, "model-router.work": "x" } }), 0);
+        assert.ok((await count({ labels: { "model-router.category": "orche", "model-router.work": "x" } })) > 0);
+      } finally {
+        mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+    });
+    it("a gate that is broken lets picks through and says so", async () => {
+      const text = block(...FRAME, RAY);
+      passes(await write(text));
+      const good = await (await chatOf()).pick({});
+      passes(good);
+      writeFileSync(path.join(values, "c0b.values.json"), "{ broken");
+      const chat = await chatOf();
+      const picked = await chat.pick({});
+      passes(picked);
+      assert.match(picked.text, /c0b\.values\.json/);
+      assert.match(picked.structuredContent.warnings.join(), /c0b\.values\.json/);
+      const written = await write(`${text}\nMore.`);
+      passes(written);
+      assert.match(written.text, /Values not read: c0b\.values\.json/);
+      for (const broken of [block(...FRAME, "kill C.x"), "```premise\nvalues x"]) {
+        page("stairs", broken);
+        const passed = await (await chatOf()).pick({});
+        passes(passed);
+        assert.match(passed.text, /premise block/);
+      }
+    });
+    it("without a block both tools answer to the letter as before", async () => {
+      const chat = await chatOf();
+      const free = await chat.pick({});
+      assert.equal(free.text, "1. Opus (claude/claude-opus-5-6, mode=auto, thinking=high) — " + free.structuredContent.picks[0].reason + `\nlabels for create_agent: {"model-router.category":"dev","model-router.origin":"delegated"}`);
+      const R = (text: string) => text.replace(/revision \w{12}/i, "revision R");
+      // Rules and past events, as in the user's own pages: no such sentence is a row.
+      const prose = "| P0: page per area from a worker | stopped at its kill lines (`p0.md`) |\nRefuses: kill row without today's value + source; the `premise` block (goal / assume / kill).\n```text\nkill x\n```";
+      const written = await chat.page({ action: "write", text: prose });
+      const says = "Written, revision R. All orche sessions here share this page. From your next turn on: Edits and commands are refused here. Delegate if permitted or report back.";
+      assert.equal(R(written.text), says);
+      assert.deepEqual(await chat.pick({}), free);
+      const again = await chat.page({ action: "write", text: `${prose}\n`, revision: revisionIn(written) });
+      assert.deepEqual({ ...again, text: R(again.text) }, { text: says });
+      assert.equal((await chat.page({ action: "write", text: "x", revision: "0" })).text, "Not done: that is not the revision of the page as it now stands. Read it again before you change it.");
+      assert.equal((await chat.page({ action: "write", text: "x" })).text, "Not done: there is a work page already. To replace it, read it and pass its revision.");
     });
   });
   it("an agent a queue session picks gets a mode nobody has to answer for", async () => {

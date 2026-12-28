@@ -1,8 +1,10 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { canBeHeld } from "../../shared/session-category.ts";
+import { checkPremises, havePremises, notChecked } from "../work/premises.ts";
 import { endWorkPage, namedPage, PAGE_MAX_BYTES, readWorkPage, writeWorkPage } from "../work/work-pages.ts";
 import { REFUSED_HERE } from "../work/work-prompt.ts";
+import { latestTypedMessage } from "../memory/latest-typed.ts";
 import { type Chat, endWork, pageCaller } from "./hold-orchestrator.ts";
 
 export function createWorkPageTool() {
@@ -35,9 +37,17 @@ export function createWorkPageTool() {
           const given = await readWorkPage(page);
           return { text: `Revision ${given.revision}:\n\n${given.text}` };
         }
-        const written = await writeWorkPage(page, text ?? "", revision);
-        if (page !== chat.page || !canBeHeld(chat.live)) return { text: `Written, revision ${written}. It does not hold this chat.` };
-        return { text: `Written, revision ${written}. All orche sessions here share this page. From your next turn on: ${REFUSED_HERE}` };
+        let premises = "";
+        const check = async (before: string | null) => {
+          // A turn that cannot be told is not the user's.
+          const typedByUser = async () => (await latestTypedMessage(paseo, agent.id).catch(() => null)) !== null;
+          const { refusal, note } = await checkPremises(before, text ?? "", agent.id, typedByUser).catch((err) => ({ refusal: undefined, note: `\n${notChecked(String(err?.message))}` }));
+          if (refusal) throw new Error(refusal);
+          premises = note;
+        };
+        const written = await writeWorkPage(page, text ?? "", revision, (before) => (havePremises(before, text ?? "") ? () => check(before) : null));
+        if (page !== chat.page || !canBeHeld(chat.live)) return { text: `Written, revision ${written}. It does not hold this chat.${premises}` };
+        return { text: `Written, revision ${written}. All orche sessions here share this page. From your next turn on: ${REFUSED_HERE}${premises}` };
       } catch (err) {
         return { text: `Not done: ${err instanceof Error ? err.message : String(err)}.`, isError: true };
       }
