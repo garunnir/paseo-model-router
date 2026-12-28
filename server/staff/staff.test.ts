@@ -143,8 +143,9 @@ describe("staff", () => {
     await applyThroughComposer(composer, profile("p", "opencode", "gemini-4-neon"), [full, auto]);
     assert.deepEqual(calls, ['provider "opencode"', 'model "gemini-4-neon"', 'options {"auto_accept":null}']);
   });
-  it("the prompt lists nicknames only once there are some", () => {
+  it("the prompt speaks of nicknames only once there are some, and leaves the list to `pick_model`", () => {
     assert.equal(staffPrompt(RosterSchema.parse({})), null);
-    assert.match(staffPrompt(roster) ?? "", /칸나 = Claude Opus 5\.6/);
+    assert.match(staffPrompt(roster) ?? "", /^Staff nicknames the user gave to models: `pick_model` knows them\./);
+    assert.doesNotMatch(staffPrompt(roster) ?? "", /칸나/);
   });
 });

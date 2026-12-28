@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,8 +23,8 @@ describe("the text a session is given", () => {
   });
   it("every paragraph of the standing rules is in its file, and in no other", () => {
     const HEADS = {
-      "interactive.md": ["Scheduling", "Knowledge-gap issues", "Post-plan wrap-up", "Fresh-session handover", "Viewer:", "Before showing the user a proposal", "**What investigation can settle", "When the user corrects you or you find your own error"],
-      "delegation.md": ["Customizations:", "Orchestrator-level rules", "Role separation", "Premise-Breaker on refactoring/optimization loops"],
+      "interactive.md": ["Scheduling", "Standing memory", "**What investigation can settle", "When the user corrects you or you find your own error"],
+      "delegation.md": ["**Verify the plan before execution**"],
       "dev.md": ["Shift Left every correction", "When a defect or gap is found", "**When a rule violation is found**"],
     };
     const texts = Object.keys(HEADS).map((file) => [file, readFileSync(path.join(ROOT, "prompts", file), "utf8")] as const);
@@ -33,35 +33,13 @@ describe("the text a session is given", () => {
         for (const [file, text] of texts) assert.equal(text.split(`\n- ${head}`).length - 1, file === home ? 1 : 0, `${head} in ${file}`);
       }
     }
-    assert.match(texts[1][1], /^- Customizations:.*do not patch install files/m);
   });
-  it("a text kept for later is pointed to once, by a path that is good from any folder", async () => {
+  it("a file named in a text is named by a path that is good from any folder", async () => {
     const given = (await promptParts(["interactive.md", "delegation.md", "dev.md"], ROOT)).map((part) => part.text).join("\n");
     assert.doesNotMatch(given, /\{prompts\}/);
     const named = [...given.matchAll(/[^\s`(]+\/prompts\/[\w/-]+\.md/g)].map(([file]) => file);
+    assert.ok(named.length > 0);
     for (const file of named) assert.ok(path.isAbsolute(file) && existsSync(file), file);
-    const later = named.filter((file) => file.includes("/on-demand/")).map((file) => path.basename(file));
-    assert.deepEqual(later.sort(), readdirSync(path.join(ROOT, "prompts", "on-demand")).sort());
-    for (const file of later) {
-      // Nothing puts the path in there: it is read as it is.
-      assert.doesNotMatch(readFileSync(path.join(ROOT, "prompts", "on-demand", file), "utf8"), /\{prompts\}/);
-    }
-  });
-  it("only an orche tab is the user's own; a tab for decided work is opened like a subagent", () => {
-    const text = readFileSync(path.join(ROOT, "prompts", "on-demand", "fresh-session-handover.md"), "utf8");
-    assert.match(text, /category: `orche`, the only chat the user talks in/);
-    assert.doesNotMatch(text, /category: this session's own/);
-    assert.match(text, /`model-router\.origin: delegated`/);
-    assert.doesNotMatch(text, /set to `root`/);
-    // `create_agent` refuses an argument it does not know. Detached: not a subagent of the chat it comes from, nor archived with it.
-    assert.match(text, /`detached: true`/);
-    assert.doesNotMatch(text, /notifyOnFinish/);
-    // What reports back to an agent is not written for the user.
-    assert.match(text, /"reply in Korean" only when the user reads the new tab.*`detached: false`.*replies in English/);
-    // Same-topic handover stays in the current workspace as a new tab; only a new topic or separate work creates a workspace.
-    assert.match(text, /Same topic.*omit `workspaceId`/);
-    assert.match(text, /New topic.*`create_workspace`/);
-    assert.doesNotMatch(text, /never omit `workspaceId`/);
   });
   it("a file that is missing is logged, and the session opens with the rest", async (t) => {
     const errors = t.mock.method(console, "error", () => {}).mock;

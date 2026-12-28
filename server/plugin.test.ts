@@ -192,8 +192,8 @@ describe("session open", () => {
     assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction", "work_page"]);
     assert.deepEqual(told(request), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Rules for handing out work", "Staff nicknames the user gave to models", "Standing memory"]);
     assert.match(request.appendSystemPrompt[0], /Pass the `labels` it returns to `create_agent`/);
-    assert.match(request.appendSystemPrompt[3], /Read-Only Auditor via `pick_model\([^)]*reviewOf: /);
-    assert.match(request.appendSystemPrompt[4], /칸나 = Claude Opus 5\.6/);
+    assert.match(request.appendSystemPrompt[3], /Verify the plan before execution/);
+    assert.match(request.appendSystemPrompt[4], /`pick_model` knows them/);
     const art = await plugin.open({ metadata: { "model-router.category": "art" } });
     // Outside `dev` and `orche`: neither the engineering principles nor what is about handing out work, but the tool for it.
     assert.deepEqual(told(art), ["Session category", "Paseo interactive-session rules", "Standing memory"]);
