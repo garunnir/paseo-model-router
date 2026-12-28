@@ -1,7 +1,6 @@
 // The hooks as Paseo calls them, through a fake server context. No daemon, no real ~/.paseo: all that is outside the plugin is a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, afterEach, before, describe, it, mock } from "node:test";
@@ -9,13 +8,14 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
 import { startBackgroundJobs } from "./background-jobs.ts";
+import { cliAnswer } from "./cli-answer.ts";
 import { pendingSwitches } from "./pending-switch.ts";
 import { startPlugin } from "./plugin.ts";
 import { outsideRepositories, testOutside } from "./test-folder.ts";
 
 const { home, asked } = testOutside();
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const installedFrom = (dir: string) => writeFileSync(path.join(home, "config.json"), JSON.stringify({ plugins: { "model-router": { path: dir } } }));
+const installedFrom = (dir: string, paseoHome = home) => writeFileSync(path.join(paseoHome, "config.json"), JSON.stringify({ plugins: { "model-router": { path: dir } } }));
 // The plugin reads its own texts from the folder it is installed from. A copy, as it writes work pages there too.
 const INSTALLED = path.join(home, "plugin");
 for (const texts of ["prompts", "rules"]) cpSync(path.join(ROOT, texts), path.join(INSTALLED, texts), { recursive: true });
@@ -300,9 +300,11 @@ describe("session open", () => {
     const entries = ["dev", "art", "common"].map((category, index) => ({ id: `e${index}`, rev: 1, category, project: index ? null : process.platform === "win32" ? project.toLowerCase() : project, status: "active", text: `of ${category}`, source: { kind: "manual", at: "" } }));
     const memory = JSON.stringify({ version: 1, entries });
     const staff = { "claude-opus-5-6": { nickname: "칸나" } };
-    const saved = path.join(home, "plugin-settings", "model-router");
-    mkdirSync(saved, { recursive: true });
-    mkdirSync(path.dirname(memoryFile), { recursive: true });
+    // The CLI is told of another home than the plugin's, which holds nothing it could read meanwhile.
+    const elsewhere = path.join(home, "elsewhere");
+    const saved = path.join(elsewhere, "plugin-settings", "model-router");
+    const memoryThere = path.join(elsewhere, path.relative(home, memoryFile));
+    for (const dir of [saved, path.dirname(memoryThere), path.dirname(memoryFile)]) mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(saved, "roster.json"), JSON.stringify({ version: 1, values: { staff } }));
     const damaged = path.join(home, "damaged-plugin");
     cpSync(path.join(ROOT, "prompts"), path.join(damaged, "prompts"), { recursive: true });
@@ -318,19 +320,23 @@ describe("session open", () => {
     ];
     try {
       for (const world of worlds) {
-        const state: World = { staff, policy: world.policy };
-        const plugin = start(state);
-        installedFrom(world.dir ?? INSTALLED);
-        writeFileSync(memoryFile, world.memory);
+        installedFrom(world.dir ?? INSTALLED, elsewhere);
+        writeFileSync(memoryThere, world.memory);
         rmSync(path.join(saved, "policy.json"), { force: true });
         if (world.file !== null) writeFileSync(path.join(saved, "policy.json"), world.file);
         // `--home` alone says where to read.
-        const cli = spawnSync(process.execPath, ["--experimental-strip-types", path.join(ROOT, "server", "cli.ts"), "--injection", "--home", home, "--cwd", shop], {
-          encoding: "utf8", env: { ...process.env, PASEO_HOME: path.join(home, "another") },
-        });
-        assert.equal(cli.status, 0, cli.stderr);
-        if (world.log) assert.match(cli.stderr, world.log, world.name);
-        else assert.doesNotMatch(cli.stderr, /\[model-router\]/, world.name);
+        for (const file of [memoryFile, path.join(home, "config.json")]) writeFileSync(file, "{ broken");
+        const logged = mock.method(console, "error", () => {}).mock;
+        const cli = await cliAnswer(["--injection", "--home", elsewhere, "--cwd", shop]);
+        const stderr = logged.calls.map((call) => call.arguments.join(" ")).join("\n");
+        mock.restoreAll();
+        assert.equal(cli.exitCode, 0, stderr);
+        if (world.log) assert.match(stderr, world.log, world.name);
+        else assert.equal(stderr, "", world.name);
+        const state: World = { staff, policy: world.policy };
+        installedFrom(world.dir ?? INSTALLED);
+        writeFileSync(memoryFile, world.memory);
+        const plugin = start(state);
         const { kinds } = JSON.parse(cli.stdout);
         assert.deepEqual(kinds.map(({ audience, category }: any) => `${audience.id} ${category.id}`), Object.keys(PIECES));
         for (const { audience, category, session, parts, tools } of kinds) {
@@ -352,7 +358,7 @@ describe("session open", () => {
       }
     } finally {
       installedFrom(INSTALLED);
-      rmSync(saved, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
     }
   });
   it("the tool and the hint can be switched off", async () => {
