@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { snapshotFile } from "../paseo/workspace-snapshot.ts";
 import { testOutside } from "../test-folder.ts";
 import { cancelRepinned, GRACE_MS, sweepWorkPages, type LiveWorkspace } from "./page-cleanup.ts";
-import { endWorkPage, pagesFolder, readMark, readWorkPage, workIsOpen, writeWorkPage } from "./work-pages.ts";
+import { endWorkPage, namedPage, pagesFolder, readMark, readWorkPage, workIsOpen, writeWorkPage } from "./work-pages.ts";
 
 testOutside();
 const start = Date.UTC(2026, 11, 28);
@@ -79,6 +79,17 @@ test("expiry rechecks the daemon, snapshot, revision and marker after waits", as
   await writeFile(path.join(pagesFolder(), id + ".unpinned"), stamp);
   await sweep(24, async () => active);
   assert.ok(!workIsOpen(id));
+});
+
+test("the page of a named work is no workspace's: the sweep neither marks it, nor speaks of it, nor deletes it", async (t) => {
+  const logged = t.mock.method(console, "error", () => {}).mock;
+  const named = namedPage("0123456789ab", "work/stairs-plan");
+  const revision = await writeWorkPage(named, "overview");
+  await save(active);
+  for (const days of [0, 8, 400]) await sweep(days);
+  assert.deepEqual([workIsOpen(named), await readMark(named), logged.callCount()], [true, null, 0]);
+  await endWorkPage(named, revision);
+  assert.ok(!workIsOpen(named));
 });
 
 test("ending and recreating identical text during expiry never inherits the old grace", async () => {

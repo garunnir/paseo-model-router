@@ -4,7 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { DEFAULT_ROUTER_SETTINGS } from "../shared/policy.ts";
 import { cliAnswer } from "./cli-answer.ts";
-import { testFolder, testOutside } from "./test-folder.ts";
+import { outsideRepositories, testFolder, testOutside } from "./test-folder.ts";
+import { namedPage, pagesFolder, projectId } from "./work/work-pages.ts";
 
 // Empty, and never the `--home` of a call: an answer from here would be of the defaults and no profile.
 testOutside();
@@ -66,4 +67,27 @@ test("CLI: an unknown category or role is refused with the list, and a policy of
     fs.writeFileSync(path.join(dir, "policy.json"), JSON.stringify({ version: 4, values }));
     assert.match((await ask(1)).warnings[0], /could not be read; nobody is picked/, JSON.stringify(values));
   }
+});
+
+test("CLI: --work-pages lists the named works of the folder's project, by the queue's names, and nothing else", async () => {
+  const home = testFolder();
+  const ask = async (cwd: string, exitCode = 0) => {
+    const result = await cliAnswer(["--work-pages", "--home", home, "--cwd", cwd]);
+    assert.equal(result.exitCode, exitCode);
+    return JSON.parse(result.stdout);
+  };
+  const here = import.meta.dirname;
+  assert.deepEqual(await ask(here), { ok: true, pages: [], warnings: [] });
+  const folder = pagesFolder(home);
+  fs.mkdirSync(folder, { recursive: true });
+  const file = path.join(folder, `${namedPage(await projectId(here), "work/stairs-plan")}.md`);
+  for (const name of [file, ...["0123456789ab~work~other.md", "wks_1.md", "wks_1.unpinned"].map((name) => path.join(folder, name))]) fs.writeFileSync(name, "private overview");
+  const { ok, pages, warnings } = await ask(path.join(here, "work"));
+  assert.deepEqual([ok, warnings, pages], [true, [], [{ work: "work/stairs-plan", file, updatedAt: fs.statSync(file).mtime.toISOString() }]]);
+  const none = await ask(outsideRepositories(), 1);
+  assert.deepEqual([none.ok, none.pages], [false, []]);
+  assert.match(none.warnings[0], /no repository/);
+  fs.rmSync(folder, { recursive: true });
+  fs.writeFileSync(folder, "a file where the folder should be");
+  assert.equal((await ask(here, 1)).ok, false);
 });

@@ -1,4 +1,5 @@
-// What the CLI answers (`cli.ts`): whom the router picks, or what each kind of session is given.
+// What the CLI answers (`cli.ts`): whom the router picks, what each kind of session is given, or which
+// named works have a page.
 
 import { type Category, CategorySchema, type DelegateRole, DelegateRoleSchema } from "../shared/policy.ts";
 import { toAnswer } from "../shared/route.ts";
@@ -8,6 +9,7 @@ import { readConfigFile } from "./paseo/config-file.ts";
 import { loadSettings } from "./paseo/policy-file.ts";
 import { selectModels } from "./routing/select-models.ts";
 import { fetchUsageViaCli } from "./usage/usage-via-cli.ts";
+import { namedPages } from "./work/work-pages.ts";
 
 interface CliArgs {
   /** What was asked for that does not exist. */
@@ -18,6 +20,8 @@ interface CliArgs {
   refresh: boolean;
   /** Asks what each kind of session is given, in `cwd`, instead of for a pick. */
   injection: boolean;
+  /** Asks for the pages of the named works of the project of `cwd`. */
+  workPages: boolean;
   cwd: string;
   unattended: boolean;
   readOnly: boolean;
@@ -37,6 +41,7 @@ function parseArgs(argv: string[]): CliArgs {
     count: 1,
     refresh: false,
     injection: false,
+    workPages: false,
     cwd: process.cwd(),
     unattended: false,
     readOnly: false,
@@ -65,6 +70,8 @@ function parseArgs(argv: string[]): CliArgs {
       args.refresh = true;
     } else if (a === "--injection") {
       args.injection = true;
+    } else if (a === "--work-pages") {
+      args.workPages = true;
     } else if (a === "--cwd" && argv[i + 1]) {
       args.cwd = argv[++i];
     } else if (a === "--unattended") {
@@ -93,6 +100,13 @@ export async function cliAnswer(argv: string[]): Promise<{ stdout: string; exitC
   const args = parseArgs(argv);
   const answer = (payload: object, isOk: boolean) => ({ stdout: JSON.stringify(payload) + "\n", exitCode: isOk ? 0 : 1 });
   if (args.injection) return answer(await injectionAnswer(args.home, args.cwd), true);
+  if (args.workPages) {
+    try {
+      return answer({ ok: true, pages: await namedPages(args.cwd, args.home), warnings: [] }, true);
+    } catch (err) {
+      return answer({ ok: false, pages: [], warnings: [err instanceof Error ? err.message : String(err)] }, false);
+    }
+  }
   const { settings, source } = loadSettings(args.home);
   if (!settings || args.unknown) {
     // The defaults know neither the OFF switches nor which profile is for the user's chat only.

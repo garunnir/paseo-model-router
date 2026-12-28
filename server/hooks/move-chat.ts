@@ -8,6 +8,7 @@ import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
 import { planReroute } from "../routing/reroute.ts";
+import { projectId } from "../work/work-pages.ts";
 import { isHeld } from "./hold-orchestrator.ts";
 
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
@@ -42,6 +43,7 @@ export function addChatMove(
         const live = (await ref.refresh().catch(() => null))?.agent;
         return live && live.status !== "running" && !live.activeTurn && !live.archivedAt ? live : null;
       };
+      const project = await projectId(agent.cwd);
       const live = await readIdle();
       if (!live || sessionAudience({ background: agent.background, labels: live.labels }) !== "root") return;
       const model = live.model ?? null;
@@ -68,7 +70,7 @@ export function addChatMove(
             requireOtherPool: true,
             requireModel: true,
             readOnly: chat.currentModeId === "plan" || labeledReadOnly(chat),
-            asks: isHeld({ ...chat, background: agent.background }),
+            asks: isHeld({ ...chat, background: agent.background }, project),
             category: sessionCategory(chat),
           })
         );
