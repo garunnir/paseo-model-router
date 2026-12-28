@@ -20,8 +20,10 @@ type Side = typeof CLAUDE;
 
 const RUN = randomUUID().slice(0, 8);
 const RUN_LABEL = `model-router.try-mode=${RUN}`;
-/** One for all its chats: `paseo run` would open one for each, and those stay when the chat is deleted. */
-const WORKSPACE = `try-mode ${RUN}`;
+/** A failed provider must neither stop another check nor leave it a page. */
+const workspaceName = (side: Side) => `try-mode ${RUN} ${side.provider}`;
+const sides = [CLAUDE, CODEX, ANTIGRAVITY];
+const created = new Set<string>();
 const dir = pluginDir();
 const stop = new AbortController();
 process.on("SIGINT", () => stop.abort());
@@ -61,8 +63,11 @@ async function check(id: string, when: string, expected: string) {
   console.log(`${agent.Mode === expected ? "ok      " : "MISMATCH"}  ${when.padEnd(34)} expected ${expected}, read ${agent.Mode}; usage ${JSON.stringify(agent.LastUsage)}`);
 }
 
-function checkPage(workspace: string, side: Side, isOpen: boolean) {
-  if (workIsOpen(workspace) !== isOpen) throw new Error(`${side.provider}: the chat did not ${isOpen ? "write" : "end"} its page`);
+async function checkPage(workspace: string, id: string, isOpen: boolean) {
+  if (workIsOpen(workspace) === isOpen) return;
+  // Capture the provider's reason before cleanup removes this disposable chat.
+  const tail = await paseo(["logs", id, "--tail", "3"]).catch(() => []);
+  throw new Error(`the chat did not ${isOpen ? "write" : "end"} its page. ${JSON.stringify(tail).slice(-900)}`);
 }
 
 const writePrompt = `Call the tool work_page once, with action write and text: Throwaway page of a check. Then answer only: done.`;
@@ -71,7 +76,7 @@ const endPrompt = async (workspace: string) =>
 
 async function writes(workspace: string, side: Side, name: string): Promise<string> {
   const id = await open(workspace, side, name, profileMode(side), writePrompt);
-  checkPage(workspace, side, true);
+  await checkPage(workspace, id, true);
   await check(id, `${name}, page written`, side.held);
   return id;
 }
@@ -79,7 +84,7 @@ async function writes(workspace: string, side: Side, name: string): Promise<stri
 async function oneChat(workspace: string, side: Side) {
   const id = await writes(workspace, side, side.provider);
   await paseo(["send", id, await endPrompt(workspace)], stop.signal);
-  checkPage(workspace, side, false);
+  await checkPage(workspace, id, false);
   await check(id, `${side.provider}, work ended`, profileMode(side));
 }
 
@@ -88,36 +93,44 @@ async function handover(workspace: string, side: Side) {
   const first = await writes(workspace, side, `${side.provider} A`);
   const second = await open(workspace, side, `${side.provider} B`, side.held,
     "Call work_page once with action end and the revision from your opening workspace page. Then answer only: done.");
-  checkPage(workspace, side, false);
+  await checkPage(workspace, second, false);
   await check(second, `${side.provider} B, work ended`, profileMode(side));
   await check(first, `${side.provider} A, work ended by B`, side.held);
 }
 
 /** Looks again after a pause: what was asked for just before a stop may come up late. */
-async function cleanUp(workspaceId?: string) {
+async function cleanUp() {
   for (let left = 1, round = 0; left > 0 || round < 2; round++) {
-    if (round === 5) throw new Error(`chats or the workspace of ${WORKSPACE} are still there`);
+    if (round === 5) throw new Error(`chats or workspaces of try-mode ${RUN} are still there`);
     if (round > 0) await sleep(2_000);
     const chats: { id: string }[] = await paseo(["ls", "-a", "-g", "--label", RUN_LABEL]);
     for (const { id } of chats) await paseo(["delete", id]);
-    const workspaces = (await paseo(["workspace", "ls"])).filter(({ name }: { name: string }) => name === WORKSPACE);
-    for (const { workspaceId } of workspaces) await paseo(["workspace", "archive", workspaceId]);
+    const workspaces = (await paseo(["workspace", "ls"])).filter(({ name }: { name: string }) => sides.some((side) => name === workspaceName(side)));
+    for (const { workspaceId } of workspaces) {
+      created.add(workspaceId);
+      await paseo(["workspace", "archive", workspaceId]);
+    }
     left = chats.length + workspaces.length;
   }
-  if (workspaceId && workIsOpen(workspaceId)) await endWorkPage(workspaceId, (await readWorkPage(workspaceId)).revision);
+  for (const id of created) {
+    if (workIsOpen(id)) await endWorkPage(id, (await readWorkPage(id)).revision);
+  }
 }
 
 console.log(`try-mode ${RUN}`);
-let created: string | undefined;
 try {
-  const { workspaceId } = await paseo(["workspace", "create", "--isolation", "local", "--path", dir, "--title", WORKSPACE], stop.signal);
-  created = workspaceId;
-  // Each scenario ends the shared page before the next one creates it.
-  await handover(workspaceId, CLAUDE);
-  await oneChat(workspaceId, CODEX);
-  await oneChat(workspaceId, ANTIGRAVITY);
+  const results = await Promise.allSettled(sides.map(async (side) => {
+    const { workspaceId } = await paseo(["workspace", "create", "--isolation", "local", "--path", dir, "--title", workspaceName(side)], stop.signal);
+    created.add(workspaceId);
+    await (side === CLAUDE ? handover : oneChat)(workspaceId, side);
+  }));
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") return;
+    failed = true;
+    console.error(`FAILED    ${sides[index].provider}: ${result.reason}`);
+  });
 } finally {
-  await cleanUp(created);
+  await cleanUp();
   console.log("cleaned up: no workspace, chat or page of this run is left");
 }
 process.exitCode = failed ? 1 : 0;
