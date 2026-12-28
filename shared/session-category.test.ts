@@ -63,7 +63,7 @@ it("the composer lets the category be changed only at rest: a heartbeat is rest,
 
 it("a pick's labels make the session what the pick was for", () => {
   const made = (of: [Category, string, boolean]) => {
-    const session = { labels: { ...parent, ...delegationLabels(...of, "none") } };
+    const session = { labels: { ...parent, ...delegationLabels(...of) } };
     return [sessionAudience(session), sessionCategory(session)];
   };
   assert.deepEqual(made(["orche", "primary", false]), ["root", "orche"]);

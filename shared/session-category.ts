@@ -21,14 +21,6 @@ export const READ_ONLY_LABEL = "model-router.readOnly";
 
 const READER_LABEL = "model-router.reader";
 
-/**
- * The work the session belongs to, as the name of its page (`server/work/work-pages.ts`), or `NO_WORK`. As metadata: the
- * work whose page the chat wrote last. As a label: what the agent that created the session said.
- */
-export const WORK_KEY = "model-router.work";
-/** Said for a one-off, so that leaving a work out is never an oversight. */
-export const NO_WORK = "none";
-
 /** Queue workers carry this label (session-queue runner). */
 export const QUEUE_WORKER_LABEL = "sq.run";
 /** Paseo puts it on every agent another agent created, unless that one was created `detached`. */
@@ -58,7 +50,7 @@ export function sessionAudience({ purpose, workspaceId, background, labels = {} 
   if (background) return "helper";
   const origin = labels[ORIGIN_LABEL];
   if (origin === "root" || (origin !== "delegated" && !labels[PARENT_LABEL])) return "root";
-  if (labels[READ_ONLY_LABEL] !== "true") return "delegated";
+  if (!labeledReadOnly({ labels })) return "delegated";
   return labels[READER_LABEL] === "true" ? "reader" : "reviewer";
 }
 
@@ -92,14 +84,12 @@ export function sessionOf(audience: Audience, category: Category): SessionFacts 
   };
 }
 
-/** The name of the work the session belongs to, null when it belongs to none or nobody said. */
-export function sessionWork({ labels, metadata }: SessionFacts): string | null {
-  const work = metadata?.[WORK_KEY] ?? labels?.[WORK_KEY];
-  return typeof work === "string" && work && work !== NO_WORK ? work : null;
+/** The workspace whose page this session may use. Audience only matters for the default category. */
+export function pageWorkspace(session: SessionFacts): string | null {
+  return session.purpose !== "history" && session.workspaceId && sessionCategory(session) === "orche" ? session.workspaceId : null;
 }
 
-/** The work the session is the orchestrator of: a chat of the user's is that of its work, any other session has a unit of it. */
-export const orchestratedWork = (session: SessionFacts): string | null => (sessionAudience(session) === "root" ? sessionWork(session) : null);
+export const labeledReadOnly = ({ labels }: SessionFacts): boolean => labels?.[READ_ONLY_LABEL] === "true";
 
 const asCategory = (value: unknown): Category | null => CategorySchema.safeParse(value).data ?? null;
 
@@ -132,13 +122,12 @@ export const isWorking = ({ status }: Pick<AgentActivity, "status">): boolean =>
 export const atRest = (agent: AgentActivity): boolean => !isWorking(agent) && !hasBackgroundWork(agent);
 
 /** The labels an agent created for this pick is to carry. `orche` primary is a new tab for the user; all else reports back. */
-export function delegationLabels(category: Category, role: string, readOnly: boolean, work: string): Record<string, string> {
+export function delegationLabels(category: Category, role: string, readOnly: boolean): Record<string, string> {
   const origin: Origin = category === "orche" && role === "primary" ? "root" : "delegated";
   return {
     [CATEGORY_KEY]: category,
     [ORIGIN_LABEL]: origin,
     ...(readOnly && origin === "delegated" ? { [READ_ONLY_LABEL]: "true" } : {}),
     ...(role === "reader" ? { [READER_LABEL]: "true" } : {}),
-    [WORK_KEY]: work,
   };
 }

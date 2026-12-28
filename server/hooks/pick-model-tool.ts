@@ -3,19 +3,18 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
-import { delegationLabels, NO_WORK, orchestratedWork } from "../../shared/session-category.ts";
+import { delegationLabels } from "../../shared/session-category.ts";
 import { toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { fetchDaemonState } from "../paseo/daemon-state.ts";
-import { pluginDir } from "../paseo/plugin-dir.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
 import { modeToCreate } from "../work/hold.ts";
-import { usableWorkPage } from "../work/work-pages.ts";
+import { workIsOpen } from "../work/work-pages.ts";
 
 /** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
 function parseAuthor(reviewOf: string) {
@@ -26,18 +25,6 @@ function parseAuthor(reviewOf: string) {
   return modelFamily(provider, model) ? { provider, model } : null;
 }
 
-/** Why nobody is picked for this work: the overview of a work is written before its units are handed out. */
-async function workRefusal(work: string): Promise<string | null> {
-  if (work === NO_WORK) return null;
-  if (work === "") return `Nobody was picked: \`work\` is missing. Call again with the name of the work this is part of, or "${NO_WORK}" for a one-off.`;
-  try {
-    await usableWorkPage(pluginDir(), work);
-    return null;
-  } catch (err) {
-    return `Nobody was picked: ${err instanceof Error ? err.message : String(err)}. The page is written with the tool \`work_page\`; if you do not have it, tell the agent that handed you your work.`;
-  }
-}
-
 export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>) {
   return defineAgentTool({
     name: "pick_model",
@@ -45,10 +32,6 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
     description:
       "Select the best available Paseo agent profile (provider, model, modeId, thinkingOptionId) according to Model Router priority, blocked-provider rules, and live quota windows (including Antigravity 3p vs gemini split). Always call this before spawning subagents, advisors, arena candidates, handovers, or schedules.",
     input: z.object({
-      // Required, as said at the end of this schema. Claude and OpenCode sessions keep the schema they opened with, so one
-      // from before this field calls without it and gets here, to be told what to pass; a failed parse would answer with
-      // zod's own report. For the other providers Paseo checks each call against the present schema and answers itself.
-      work: z.string().optional().describe(`The larger work this is part of, by the name of its \`work_page\`; "${NO_WORK}" for a one-off.`),
       category: CategorySchema.default("dev").describe(
         "What the work is. dev = code, tools, technical documents, and writing up a plan or design document once it is decided; art = images, 3D models, visual judgement; writing = text that is itself the result (dialogue, story, descriptions), not technical or design documents; orche = the chat the user talks in, and deciding what to make (game or feature planning): primary = a new user-chat tab (always orche, since the user only talks directly to orche; a separate tab that runs decided dev, art or writing work picks that work's category and keeps its returned labels unchanged with origin `delegated`, just like a subagent), light = the report of a finished run, advisor = ideas for a plan or the holes in it. Only profiles the user switched on in that category answer (orche goes on with dev ones; a named `staff` may come from another).",
       ),
@@ -92,7 +75,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         .describe(
           "Set true for read-only auditors/reviewers, only for a session that never implements (its labels keep it a reviewer to the end): picks the provider's read-only mode where it has one, else warns to enforce it in the prompt.",
         ),
-    }).meta({ required: ["work"] }),
+    }),
     async execute(input, context) {
       // Fail closed: the defaults know neither the OFF switches nor which profile is for the user's chat only.
       const unreadable = { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
@@ -113,9 +96,6 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       ]);
       // The policy is read again last, after every wait: the answer is of the policy as saved when it is given.
       const staff = (await roster.read()) ?? EMPTY_ROSTER;
-      const work = input.work ?? "";
-      const noPage = await workRefusal(work);
-      if (noPage) return { text: noPage, isError: true };
       const settings = await policy.read();
       if (!settings) return unreadable;
       const callerModel = callerRefetch?.agent.model ?? null;
@@ -141,9 +121,12 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         readOnly: Boolean(input.readOnly),
       };
       const decision = member ? selectStaff(request, member.key) : selectModels(request);
-      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly, work) : undefined;
-      // The orchestrator of a work starts in the mode it is held in, or its first turn would be free.
-      if (orchestratedWork({ labels })) decision.picks = decision.picks.map((p) => ({ ...p, modeId: modeToCreate(p.provider, p.modeId) }));
+      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly) : undefined;
+      // A new orche in the caller's workspace starts held where the provider permits it.
+      const workspaceId = context.agent.workspaceId;
+      if (decision.category === "orche" && workspaceId && workIsOpen(workspaceId)) {
+        decision.picks = decision.picks.map((p) => ({ ...p, modeId: modeToCreate(p.provider, p.modeId) }));
+      }
 
       const summary =
         decision.picks.length > 0

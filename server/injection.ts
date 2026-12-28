@@ -6,7 +6,7 @@ import { createMemoryStore, memoryFile } from "./memory/memory-store.ts";
 import { modelsWithRules } from "./model-rules.ts";
 import { pluginDir } from "./paseo/plugin-dir.ts";
 import { loadRoster, loadSettings } from "./paseo/policy-file.ts";
-import { type PartSources, sessionParts } from "./session-parts.ts";
+import { type PartSources, partsOfKind } from "./session-parts.ts";
 
 const AUDIENCES: readonly Audience[] = ["root", "delegated", "reviewer", "reader", "helper", "queue", "none"];
 
@@ -43,7 +43,7 @@ export async function injectionAnswer(paseoHome: string, cwd: string) {
           audience: { id: audience, label: AUDIENCE_LABEL[audience] },
           category: { id: category, label: CATEGORY_LABEL[category] },
           session,
-          ...(await sessionParts({ ...session, cwd }, models, from)),
+          ...(await partsOfKind({ ...session, cwd }, models, from)),
         };
       }),
     ),
