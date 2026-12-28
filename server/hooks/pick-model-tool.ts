@@ -14,7 +14,7 @@ import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
 import { modeToCreate } from "../work/hold.ts";
-import { premisesAtPick } from "../work/premises.ts";
+import { notChecked, premisesAtPick } from "../work/premises.ts";
 import { pageOf, projectId, usableWorkPage, workIsOpen } from "../work/work-pages.ts";
 
 /** `provider/model` with both halves, or a bare model id when its family can be read from the name; anything else is null. */
@@ -33,7 +33,7 @@ async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boo
     // A project is looked for on the disk, and only the page of a named work needs one.
     const key = pageOf(caller, caller.labels?.[WORK_LABEL] === undefined ? null : await projectId(cwd));
     const page = key && (await usableWorkPage(key));
-    return page ? await premisesAtPick(page.text, readsOnly) : null;
+    return page ? await premisesAtPick(page.text, readsOnly).catch((err) => ({ refusal: undefined, notes: [notChecked(String(err?.message))] })) : null;
   } catch (err) {
     console.error("[model-router] premises not checked at a pick:", err);
     return null;

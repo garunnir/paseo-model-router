@@ -45,6 +45,8 @@ interface World {
   agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
   messages?: [string | undefined, string][] | "unreadable" | "never";
+  /** Waited for before the messages are given. */
+  beforeMessages?: () => Promise<void>;
   /** Explicit timeline entries (including `tool_call` heartbeats/agent_finished and `turnId`), oldest first. */
   timeline?: Array<{ turnId?: string; item: Record<string, unknown> }>;
   /** Paseo does not answer for its config. */
@@ -98,6 +100,7 @@ function start(world: World) {
     projects: { list: async () => ({ projects: [] }) },
     agents: { ref: (agentId: string) => ({ timeline: {
       refetch: async (opts?: { direction?: string; limit?: number; wholeTurns?: boolean }) => {
+        await world.beforeMessages?.();
         if (world.messages === "unreadable") throw new Error("no timeline");
         if (world.messages === "never") return new Promise<never>(() => {});
         const all = world.timeline
@@ -779,9 +782,9 @@ describe("the workspace page", () => {
       passes(await write(moved, { world: typed }));
     });
     it("a kill line without today's value is refused, every missing field named at once", async () => {
-      refused(await write(block(...FRAME, "kill C.prep_max | max | stop > 10 ms", "kill C.flush")), /C\.prep_max.*today's value.*source/, /C\.flush.*statistic.*today's value.*unit.*source/);
+      refused(await write(block(...FRAME, "kill C.prep_max | max | stop > 10 ms", "kill C.flush")), /C\.prep_max.*today's value.*source/, /C\.flush.*statistic.*today's value.*number to stop at.*source/);
       const line = "kill C.prep_max | max | now 46.0 ms | stop > 46.0 ms | c0c.values.json";
-      refused(await write(block(...FRAME, line.replace(" now 46.0 ms ", "  "))), /kill C\.prep_max: no today's value in field 2\. Form/);
+      refused(await write(block(...FRAME, line.replace(" now 46.0 ms ", "  "))), /kill C\.prep_max: no today's value\. Form/);
       refused(await write(block(...FRAME, line)), /now 46 ms, but c0c\.values\.json is not in the/);
       measured("c0c", today);
       refused(await write(block(...FRAME, line.replace("now 46.0", "now 10"))), /now 10 ms, but c0c\.values\.json has 46 ms/);
@@ -840,7 +843,7 @@ describe("the workspace page", () => {
         assert.match((await chat.pick({ readOnly: true })).text, /Who owns this value/);
       }
     });
-    it("a turn that a notice started is not the user's, nor one that nobody can tell in time", async () => {
+    it("a turn that a notice started is not the user's, nor one that nobody can tell in time", { timeout: 20_000 }, async () => {
       passes(await write(block(...FRAME)));
       const moved = block(...FRAME).replace("0.588", "27.5");
       const said = { turnId: "t1", item: { type: "user_message", text: "바꿔", clientMessageId: "msg_1798000000000_a1b2c3" } };
@@ -848,19 +851,38 @@ describe("the workspace page", () => {
       refused(await write(moved, { world: { timeline: [said, notice] } }), /goal install_frame: changed or removed/);
       // The deadline does not keep a process alive by itself.
       const alive = setInterval(() => {}, 100);
-      refused(await write(moved, { world: { messages: "never" } }), /goal install_frame: changed or removed/);
-      clearInterval(alive);
+      try {
+        refused(await write(moved, { world: { messages: "never" } }), /goal install_frame: changed or removed/);
+      } finally {
+        clearInterval(alive);
+      }
       passes(await write(moved, { world: { timeline: [notice, { ...said, turnId: "t3" }] } }));
     });
     it("a page that is changed while a check is under way is not written over", async () => {
-      const chat = await chatOf({ world: typed });
+      let answer = () => {};
+      let asked = () => {};
+      const isAsked = new Promise<void>((done) => (asked = done));
+      const chat = await chatOf({ world: { ...typed, beforeMessages: () => (asked(), new Promise<void>((done) => (answer = done))) } });
       const first = revisionIn(await chat.page({ action: "write", text: block(...FRAME) }));
-      const [slow, plain] = await Promise.all([
-        chat.page({ action: "write", text: block(...FRAME).replace("0.588", "27.5"), revision: first }),
-        chat.page({ action: "write", text: block(...FRAME, "try C | partial"), revision: first }),
-      ]);
-      assert.equal([slow, plain].filter(({ isError }) => isError).length, 1);
-      assert.match([slow, plain].find(({ isError }) => isError)!.text, /not the revision/);
+      const slow = chat.page({ action: "write", text: block(...FRAME).replace("0.588", "27.5"), revision: first });
+      await isAsked;
+      const meanwhile = block(...FRAME, RAY);
+      passes(await chat.page({ action: "write", text: meanwhile, revision: first }));
+      answer();
+      refused(await slow, /not the revision/);
+      assert.equal(readFileSync(file("stairs"), "utf8"), meanwhile);
+    });
+    it("a gate that fails is as if there were no block, with a line that says so", async () => {
+      const chat = await chatOf();
+      const first = await chat.page({ action: "write", text: block(...FRAME) });
+      const { normalize } = path;
+      mock.method(path, "normalize", (file: string) => { if (file === values) throw new Error("out of order"); return normalize(file); });
+      const second = await chat.page({ action: "write", text: block(...FRAME, "try C | kept").replace("0.588", "27.5"), revision: revisionIn(first) });
+      passes(second);
+      assert.match(second.text, /^Written, revision \w{12}\..*\nThe premise block was not checked: out of order$/);
+      const picked = await chat.pick({});
+      passes(picked);
+      assert.match(picked.structuredContent.warnings.join(), /The premise block was not checked: out of order/);
     });
     it("the project of a folder is looked for only for a chat on a named work", async () => {
       const looked = mock.method(fsPromises, "stat").mock;
