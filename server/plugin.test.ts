@@ -476,12 +476,14 @@ describe("pick_model", () => {
     };
     const bare = await pick({ model: "claude-opus-5-6", options: {} });
     assert.deepEqual(bare.structuredContent.picks[0].create_agent, { provider: "claude/claude-opus-5-6", labels: { mr: "dev:delegated" } });
-    const { text, structuredContent, isError } = await pick({ modeId: "auto" });
-    assert.equal(isError, false);
-    assert.equal(Object.hasOwn(structuredContent.picks[0], "create_agent"), false);
-    assert.match(structuredContent.warnings.join(), /Profile Opus names no model/);
-    assert.match(text, /Profile Opus names no model/);
-    assert.doesNotMatch(text, /create_agent input/);
+    for (const model of [undefined, ""]) {
+      const { text, structuredContent, isError } = await pick({ model, modeId: "auto" });
+      assert.equal(isError, false);
+      assert.equal(Object.hasOwn(structuredContent.picks[0], "create_agent"), false);
+      assert.match(structuredContent.warnings.join(), /Profile Opus names no model/);
+      assert.match(text, /Profile Opus names no model/);
+      assert.doesNotMatch(text, /create_agent input/);
+    }
   });
   it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {
     const result = await start({}).pick({ category: "art" });

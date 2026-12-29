@@ -65,6 +65,12 @@ describe("the label mr", () => {
     const read = (mr: string) => labeledReadOnly({ labels: { ...readOnly, mr } });
     assert.deepEqual(["dev:reviewer", "dev:reader", "dev:delegated", "orche:root", "dev:boss"].map(read), [true, true, false, false, true]);
   });
+  it("one that is no text counts as absent", () => {
+    for (const mr of [null, 7, {}, ["dev:reader"]]) {
+      const facts = { labels: { ...OLD_READER, mr } } as unknown as SessionFacts;
+      assert.deepEqual([sessionAudience(facts), sessionCategory(facts)], ["reader", "art"]);
+    }
+  });
   it("one that says nothing is told from none", () => {
     const labels: Record<string, string>[] = [{ mr: "dev" }, { mr: "" }, { mr: "dev:reader" }, {}];
     assert.deepEqual(labels.map((one) => hasBrokenLabel({ labels: one })), [true, true, false, false]);

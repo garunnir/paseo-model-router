@@ -52,7 +52,10 @@ const sessionLabel = (category: Category, kind: Kind) => ({ [SESSION_LABEL]: `${
 
 /** What the label `mr` says; null when there is none or it is not exactly one of the values `sessionLabel` writes. */
 function readSessionLabel(labels: Labels): { category: Category; kind: Kind } | null {
-  const [said, kind, ...rest] = (labels[SESSION_LABEL] ?? "").split(":");
+  // Paseo's types promise a text; a throw here would keep a session from opening.
+  const raw: unknown = labels[SESSION_LABEL];
+  if (typeof raw !== "string") return null;
+  const [said, kind, ...rest] = raw.split(":");
   const category = asCategory(said);
   return category && KINDS.includes(kind as Kind) && rest.length === 0 ? { category, kind: kind as Kind } : null;
 }
