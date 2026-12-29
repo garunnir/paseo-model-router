@@ -63,9 +63,15 @@ test("the count unpacks into a folder of its own where it is told to, and leaves
   for (const fails of [false, true]) {
     const used: string[] = [];
     const count = countMonths(async (command, args, { cwd, env }) => {
-      if (command === "git") used.push(path.dirname(args[args.indexOf("-o") + 1]));
+      if (command === "git") {
+        assert.deepEqual(args.slice(-3), ["main:Tools", "model-eval", "session-queue/src/core/paths.ts"]);
+        used.push(path.dirname(args[args.indexOf("-o") + 1]));
+      }
       if (command === "tar") used.push(path.dirname(cwd ?? ""));
-      if (command === "node") used.push(path.dirname(path.dirname(args[0])));
+      if (command === "node") {
+        assert.equal(args[0], path.join(used[0], "tool", "model-eval", "model-eval.mjs"));
+        used.push(path.resolve(args[0], "../../.."));
+      }
       assert.ok(existsSync(used[0]));
       assert.deepEqual(env, { ...outside().env, TEMP: used[0], TMP: used[0], TMPDIR: used[0] }, command);
       if (fails) throw new Error("no git");
