@@ -15,7 +15,7 @@ describe("withSilentTools", () => {
       assert.deepEqual(tools.find(({ tool }) => tool === "pick_model"), { kind: "mcp", server: "paseo", tool: "pick_model" });
       const names = tools.map(({ tool }) => tool);
       assert.deepEqual(names, SILENT_TOOLS);
-      for (const tool of ["pick_model", "work_page", "create_agent", "send_agent_prompt", "respond_to_permission", "archive_agent"]) assert.ok(names.includes(tool), tool);
+      for (const tool of ["pick_model", "work_page", "create_agent", "send_agent_prompt", "respond_to_permission", "archive_agent", "result_check"]) assert.ok(names.includes(tool), tool);
       for (const tool of ["update_agent", "inbox_copy", "notion_write", "create_terminal", "create_schedule"]) assert.ok(!names.includes(tool), tool);
     });
   }

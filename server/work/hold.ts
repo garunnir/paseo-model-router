@@ -68,6 +68,8 @@ const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
   get_agent_status: "silent",
   get_agent_activity: "silent",
   session_queue_status: "silent",
+  // Only the orchestrators of the queue have it (its plugin); it reads their own result file and writes nothing.
+  result_check: "silent",
   inspect_workspace: "silent",
   inspect_provider: "silent",
   inspect_schedule: "silent",
