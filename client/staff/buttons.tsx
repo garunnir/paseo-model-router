@@ -5,11 +5,11 @@ import { FONT_SMALL } from "../settings/form-style.ts";
 export function TextButton({ label, theme, tone = "plain", disabled = false, onPress }: {
   label: string;
   theme: PluginTheme;
-  tone?: "plain" | "accent" | "danger";
+  tone?: "plain" | "quiet" | "accent" | "danger";
   disabled?: boolean;
   onPress(): void;
 }) {
-  const color = { plain: theme.colors.foreground, accent: theme.colors.accent, danger: theme.colors.statusDanger }[tone];
+  const color = { plain: theme.colors.foreground, quiet: theme.colors.foregroundMuted, accent: theme.colors.accent, danger: theme.colors.statusDanger }[tone];
   return (
     <Pressable
       accessibilityRole="button"
