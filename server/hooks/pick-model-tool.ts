@@ -3,8 +3,8 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { CategorySchema, DelegateRoleSchema, type RouterSettings } from "../../shared/policy.ts";
-import { delegationLabels, pageWorkspace, sessionAudience, type SessionFacts, WORK_LABEL } from "../../shared/session-category.ts";
-import { toAnswer } from "../../shared/route.ts";
+import { delegationLabels, pageWorkspace, sessionAudience, type SessionFacts, sessionWork } from "../../shared/session-category.ts";
+import { type RoutePick, toAnswer } from "../../shared/route.ts";
 import { findStaff } from "../../shared/staff/find-staff.ts";
 import { EMPTY_ROSTER, type Roster } from "../../shared/staff/roster.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
@@ -32,7 +32,7 @@ async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boo
   try {
     const page = await inTime("the page was not read", async () => {
       // A project is looked for on the disk, and only the page of a named work needs one.
-      const key = pageOf(caller, caller.labels?.[WORK_LABEL] === undefined ? null : await projectId(cwd));
+      const key = pageOf(caller, sessionWork(caller) === undefined ? null : await projectId(cwd));
       return key && usableWorkPage(key);
     });
     return page ? await premisesAtPick(page.text, readsOnly).catch((err) => ({ refusal: undefined, notes: [notChecked(err)] })) : null;
@@ -40,6 +40,21 @@ async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boo
     console.error("[model-router] premises not checked at a pick:", err);
     return null;
   }
+}
+
+/**
+ * What `create_agent` is to be called with for a pick, but for the title and the prompt; null for a pick without a model, which
+ * it refuses. A session that only reads is not told to accept by itself what it asks (`auto_accept`, OpenCode).
+ */
+function createAgentInput({ provider, model, modeId, thinkingOptionId, options = {} }: RoutePick, labels: Record<string, string>, readOnly: boolean) {
+  if (model === null) return null;
+  const features = Object.fromEntries(Object.entries(options).filter(([key]) => !(readOnly && key === "auto_accept")));
+  const settings = {
+    ...(modeId === null ? {} : { modeId }),
+    ...(thinkingOptionId === null ? {} : { thinkingOptionId }),
+    ...(Object.keys(features).length > 0 ? { features } : {}),
+  };
+  return { provider: `${provider}/${model}`, ...(Object.keys(settings).length > 0 ? { settings } : {}), labels };
 }
 
 export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>) {
@@ -146,12 +161,17 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       };
       const decision = member ? selectStaff(request, member.key) : selectModels(request);
       if (premises) decision.warnings.push(...premises.notes);
-      const labels = decision.picks.length > 0 ? delegationLabels(decision.category, decision.role, decision.readOnly) : undefined;
       // A new orche in the caller's workspace starts held where the provider permits it.
       const workspaceId = context.agent.workspaceId;
       if (decision.category === "orche" && workspaceId && workIsOpen(workspaceId)) {
         decision.picks = decision.picks.map((p) => ({ ...p, modeId: modeToCreate(p.provider, p.modeId) }));
       }
+
+      const labels = delegationLabels(decision.category, decision.role, decision.readOnly);
+      const inputs = decision.picks.map((pick) => createAgentInput(pick, labels, decision.readOnly));
+      decision.picks.forEach(({ name }, i) => {
+        if (!inputs[i]) decision.warnings.push(`Profile ${name} names no model, so create_agent cannot be called for it: the user has to set one in Paseo.`);
+      });
 
       const summary =
         decision.picks.length > 0
@@ -168,12 +188,17 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       const warningBlock =
         decision.warnings.length > 0 ? `\nWarnings: ${decision.warnings.join(" | ")}` : "";
 
-      const labelsLine = labels ? `\nlabels for create_agent: ${JSON.stringify(labels)}` : "";
+      const inputLines = inputs.map((input, i) => (input ? `\ncreate_agent input for pick ${i + 1} (add title and initialPrompt): ${JSON.stringify(input)}` : "")).join("");
+      const answer = toAnswer(decision);
 
       return {
-        text: `${summary}${warningBlock}${labelsLine}`,
-        // The labels are for `create_agent` alone, so the CLI's answer does not have them.
-        structuredContent: { ...toAnswer(decision), ...(labels ? { labels } : {}) },
+        text: `${summary}${warningBlock}${inputLines}`,
+        // What is for `create_agent` is added here alone, so the CLI's answer does not have it.
+        structuredContent: {
+          ...answer,
+          picks: answer.picks.map((pick, i) => ({ ...pick, ...(inputs[i] ? { create_agent: inputs[i] } : {}) })),
+          ...(answer.picks.length > 0 ? { labels } : {}),
+        },
         isError: decision.picks.length === 0,
       };
     },

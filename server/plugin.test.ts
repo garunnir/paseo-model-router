@@ -201,7 +201,7 @@ describe("session open", () => {
     const request = await plugin.open();
     assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction", "work_page"]);
     assert.deepEqual(told(request), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Rules for handing out work", "Staff nicknames the user gave to models", "Standing memory"]);
-    assert.match(request.appendSystemPrompt[0], /Pass the `labels` it returns to `create_agent`/);
+    assert.match(request.appendSystemPrompt[0], /Call `create_agent` with the `create_agent` input of the pick, unchanged.*Leave out `background`/);
     assert.match(request.appendSystemPrompt[3], /Verify the plan before execution/);
     assert.match(request.appendSystemPrompt[4], /`pick_model` knows them/);
     const art = await plugin.open({ metadata: { "model-router.category": "art" } });
@@ -226,6 +226,14 @@ describe("session open", () => {
     const reviewer = await plugin.open({ labels });
     assert.deepEqual(told(reviewer), ["Session category", "- Engineering principles", "Standing memory"]);
     assert.deepEqual(reviewer.tools, []);
+  });
+  it("a label mr that says nothing is logged, and does not keep the session from opening", async () => {
+    const plugin = start({});
+    assert.deepEqual((await plugin.open({ labels: { "paseo.parent-agent-id": "p", mr: "dev:boss" } })).tools.map((tool: any) => tool.name), ["pick_model"]);
+    assert.match(plugin.errors().join("\n"), /label mr of .* does not count: dev:boss/);
+    const reader = start({});
+    assert.deepEqual((await reader.open({ labels: { mr: "dev:reader" } })).tools, []);
+    assert.doesNotMatch(reader.errors().join("\n"), /label mr/);
   });
   it("a chat moved to another provider opens with the rules of the model it is moved to, once", async () => {
     // As Paseo opens it: a new session, while the record names the old model and the metadata the first one.
@@ -428,16 +436,52 @@ describe("pick_model", () => {
   it("an answer holds the labels the new agent is to carry, as text too", async () => {
     const plugin = start({});
     const labels = async (input: object) => {
-      const result = await plugin.pick(input);
-      assert.ok(result.text.endsWith(JSON.stringify(result.structuredContent.labels)), result.text);
-      return result.structuredContent.labels;
+      const { text, structuredContent } = await plugin.pick(input);
+      assert.ok(text.endsWith(JSON.stringify(structuredContent.picks[0].create_agent)), text);
+      assert.deepEqual(structuredContent.picks[0].create_agent.labels, structuredContent.labels);
+      for (const key of Object.keys(structuredContent.labels)) assert.match(key, /^[A-Za-z_][A-Za-z0-9_]*$/);
+      return structuredContent.labels;
     };
-    assert.deepEqual(await labels({ role: "advisor" }), { "model-router.category": "dev", "model-router.origin": "delegated" });
-    assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { "model-router.category": "dev", "model-router.origin": "delegated", "model-router.readOnly": "true" });
+    assert.deepEqual(await labels({ role: "advisor" }), { mr: "dev:delegated" });
+    assert.deepEqual(await labels({ role: "advisor", readOnly: true }), { mr: "dev:reviewer" });
     // A reader is read-only by its role.
-    assert.deepEqual(await labels({ role: "reader" }), { ...await labels({ role: "advisor", readOnly: true }), "model-router.reader": "true" });
-    assert.deepEqual(await labels({ category: "orche", readOnly: true }), { "model-router.category": "orche", "model-router.origin": "root" });
-    assert.deepEqual(await labels({ category: "orche" }), { "model-router.category": "orche", "model-router.origin": "root" });
+    assert.deepEqual(await labels({ role: "reader" }), { mr: "dev:reader" });
+    assert.deepEqual(await labels({ category: "orche", readOnly: true }), { mr: "orche:root" });
+    assert.deepEqual(await labels({ category: "orche" }), { mr: "orche:root" });
+  });
+  it("every pick has the input create_agent is to be called with, in the text as in the data", async () => {
+    const inputs = async (input: object) => {
+      const plugin = start({});
+      const agentProfiles = PROFILES.map((profile) => (profile.id === "neon" ? { ...profile, options: { fast: true, auto_accept: true } } : profile));
+      plugin.paseo.config.get = async () => ({ config: { agentProfiles, providers: {} } }) as any;
+      const { text, structuredContent } = await plugin.pick({ count: 3, ...input });
+      const told = text.split("\n").flatMap((line: string) => /^create_agent input for pick \d+ \(add title and initialPrompt\): (.*)$/.exec(line)?.[1] ?? []);
+      assert.deepEqual(told, structuredContent.picks.map((pick: any) => JSON.stringify(pick.create_agent)));
+      return Object.fromEntries(structuredContent.picks.map((pick: any) => [pick.profileId, pick.create_agent]));
+    };
+    const labels = { mr: "dev:delegated" };
+    assert.deepEqual(await inputs({}), {
+      opus: { provider: "claude/claude-opus-5-6", settings: { modeId: "auto", thinkingOptionId: "high" }, labels },
+      neon: { provider: "antigravity/gemini-4-neon", settings: { modeId: "full-access", features: { fast: true, auto_accept: true } }, labels },
+      astra: { provider: "codex/gpt-6.3-astra", settings: { modeId: "full-access" }, labels },
+    });
+    // One that only reads is not to approve by itself what it asks.
+    for (const input of [{ readOnly: true }, { role: "reader" }]) assert.deepEqual((await inputs(input)).neon.settings, { modeId: "plan", features: { fast: true } });
+  });
+  it("what a profile leaves open is not in the input, and one without a model has none and is named", async () => {
+    const pick = async (profile: object) => {
+      const plugin = start({});
+      plugin.paseo.config.get = async () => ({ config: { agentProfiles: [{ id: "opus", name: "Opus", provider: "claude", ...profile }], providers: {} } }) as any;
+      return plugin.pick({});
+    };
+    const bare = await pick({ model: "claude-opus-5-6", options: {} });
+    assert.deepEqual(bare.structuredContent.picks[0].create_agent, { provider: "claude/claude-opus-5-6", labels: { mr: "dev:delegated" } });
+    const { text, structuredContent, isError } = await pick({ modeId: "auto" });
+    assert.equal(isError, false);
+    assert.equal(Object.hasOwn(structuredContent.picks[0], "create_agent"), false);
+    assert.match(structuredContent.warnings.join(), /Profile Opus names no model/);
+    assert.match(text, /Profile Opus names no model/);
+    assert.doesNotMatch(text, /create_agent input/);
   });
   it("a category nobody has a role in is answered with nobody, and says where to set it", async () => {
     const result = await start({}).pick({ category: "art" });
@@ -697,6 +741,7 @@ describe("the workspace page", () => {
       const plugin = startChat();
       const given = last(await plugin.open({ labels, cwd: main }));
       assert.match(given, /^All orche sessions on work\/stairs-plan, in any workspace, share[^]*Edits and commands are refused here[^]*\nWork page [^]*two$/);
+      assert.equal(last(await plugin.open({ labels: { mr: "orche:root", mr_work: WORK }, cwd: main })), given);
       const unattended = last(await plugin.open({ labels: { ...labels, "sq.run": "1" }, cwd: worktree }));
       assert.match(unattended, /not held to delegating[^]*two$/);
       assert.doesNotMatch(unattended, /refused here|Leave implementation/);
@@ -708,11 +753,11 @@ describe("the workspace page", () => {
       page("stairs", "of the workspace");
       const names = ["", "../x", "/x", "x/", "a//b", "Work/A", "a~b", "a b", "a.md", "x".repeat(101)];
       for (const [work, cwd] of [...names.map((name) => [name, main]), [WORK, outsideRepositories()]]) {
-        for (const [own, input] of [[{}, { work }], [{ ...labels, "model-router.work": work }, {}]] as const) {
+        for (const [own, input] of [[{}, { work }], [{ ...labels, "model-router.work": work }, {}], [{ ...labels, mr_work: work }, {}]] as const) {
           const tool = await toolIn(cwd, "stairs", own as Record<string, string>);
           for (const action of [{ action: "read" }, { action: "write", text: "x" }, { action: "end" }]) assert.equal((await tool({ ...action, ...input })).isError, true, work);
         }
-        assert.doesNotMatch(last(await startChat().open({ labels: { ...labels, "model-router.work": work }, cwd })), /of the workspace/);
+        for (const key of ["model-router.work", "mr_work"]) assert.doesNotMatch(last(await startChat().open({ labels: { ...labels, [key]: work }, cwd })), /of the workspace/);
       }
       assert.deepEqual(readdirSync(folder), ["stairs.md"]);
     });
@@ -1065,7 +1110,7 @@ describe("the workspace page", () => {
     it("without a block both tools answer to the letter as before", async () => {
       const chat = await chatOf();
       const free = await chat.pick({});
-      assert.equal(free.text, "1. Opus (claude/claude-opus-5-6, mode=auto, thinking=high) — " + free.structuredContent.picks[0].reason + `\nlabels for create_agent: {"model-router.category":"dev","model-router.origin":"delegated"}`);
+      assert.equal(free.text, "1. Opus (claude/claude-opus-5-6, mode=auto, thinking=high) — " + free.structuredContent.picks[0].reason + `\ncreate_agent input for pick 1 (add title and initialPrompt): {"provider":"claude/claude-opus-5-6","settings":{"modeId":"auto","thinkingOptionId":"high"},"labels":{"mr":"dev:delegated"}}`);
       const R = (text: string) => text.replace(/revision \w{12}/i, "revision R");
       // Rules and past events, as in the user's own pages: no such sentence is a row.
       const prose = "| P0: page per area from a worker | stopped at its kill lines (`p0.md`) |\nRefuses: kill row without today's value + source; the `premise` block (goal / assume / kill).\n```text\nkill x\n```";

@@ -2,6 +2,7 @@
 
 import type { PluginHooks, PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
+import { hasBrokenLabel, SESSION_LABEL } from "../../shared/session-category.ts";
 import type { Roster } from "../../shared/staff/roster.ts";
 import type { MemoryStore } from "../memory/memory-store.ts";
 import { openingModel } from "../model-rules.ts";
@@ -33,6 +34,7 @@ export function addSessionOpening(
   };
   return server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     if (request.purpose === "history") return;
+    if (hasBrokenLabel(request)) console.error(`[model-router] label ${SESSION_LABEL} of ${request.agentId} is not <category>:<kind> and does not count:`, request.labels[SESSION_LABEL]);
     // Paseo opens the session a chat is moved to as a new one.
     let model = request.reason === "create" ? pendingSwitches.take(request.agentId, request.provider) : null;
     try {
