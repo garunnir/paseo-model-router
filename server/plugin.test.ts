@@ -12,7 +12,6 @@ import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type Route
 import { PreviewSnapshotSchema } from "../shared/route.ts";
 import { startBackgroundJobs } from "./background-jobs.ts";
 import { cliAnswer } from "./cli-answer.ts";
-import { pendingSwitches } from "./pending-switch.ts";
 import { outside } from "./outside.ts";
 import { startPlugin } from "./plugin.ts";
 import { outsideRepositories, testOutside } from "./test-folder.ts";
@@ -23,9 +22,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const installedFrom = (dir: string, paseoHome = home) => writeFileSync(path.join(paseoHome, "config.json"), JSON.stringify({ plugins: { "model-router": { path: dir } } }));
 // The plugin reads its own texts from the folder it is installed from.
 const INSTALLED = path.join(home, "plugin");
-for (const part of ["prompts", "rules", "seal"]) cpSync(path.join(ROOT, part), path.join(INSTALLED, part), { recursive: true });
+for (const part of ["seal"]) cpSync(path.join(ROOT, part), path.join(INSTALLED, part), { recursive: true });
 installedFrom(INSTALLED);
-const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto", thinkingOptionId: "high" },
@@ -58,7 +56,6 @@ const stops: (() => void)[] = [];
 afterEach(() => {
   for (const stop of stops.splice(0)) stop();
   mock.restoreAll();
-  rmSync(memoryFile, { force: true });
 });
 
 function start(world: World) {
@@ -66,7 +63,6 @@ function start(world: World) {
   const hooks: Record<string, ((event: any, context: any) => Promise<any>)[]> = {};
   const handlers: Record<string, (input: any, context: any) => Promise<any>> = {};
   const notes: { title: string; key: string }[] = [];
-  const rows: any[] = [];
   let revision = 1;
   const stored = (id: string) => {
     if (id === "roster") return { status: "ready", values: { staff: world.staff ?? {} }, revision: "1" };
@@ -124,7 +120,6 @@ function start(world: World) {
         }
         return { entries: all };
       },
-      append: async (item: any) => void rows.push({ agentId, ...item }),
     }, refresh: async () => {
       if (world.agent === "unreadable") throw new Error("no record");
       return { agent: { workspaceId: "stairs", status: "idle", model: "claude-opus-5-6", labels: {}, ...world.agent } };
@@ -154,7 +149,6 @@ function start(world: World) {
     paseo,
     notes,
     /** What was put in a chat, in order. */
-    rows,
     errors: () => errors.calls.map((call) => call.arguments.join(" ")).filter((line) => !line.includes("picker model sync")),
     open: (request: object = {}) => chain("agent.open.before", { purpose: "interactive", reason: "create", provider: "claude", agentId: "a", workspaceId: "stairs", cwd: home, tools: [], ...request }),
     create: (config: object, rest: object = {}) => chain("agent.create.before", { config: { provider: "claude", ...config }, ...rest }),
@@ -178,55 +172,12 @@ function start(world: World) {
       const { tools } = await this.open();
       return tools[0].execute({ role: "primary", count: 1, ...input }, { paseo, agent: { id: "a", provider: "claude", workspaceId: "stairs" } });
     },
-    /** The agent calls `remember_instruction`, in the chat of these messages. */
-    async remember(input: object, cwd = outsideRepositories()) {
-      const tool = (await this.open()).tools.find(({ name }: any) => name === "remember_instruction");
-      const asked = tool.input.parse({ text: "답은 짧게", category: "dev", scope: "everywhere", ...input });
-      return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
-    },
-    /** The agent calls `forget_instruction`, in the chat of these messages. */
-    async forget(input: object, cwd = home) {
-      const tool = (await this.open()).tools.find(({ name }: any) => name === "forget_instruction");
-      const asked = tool.input.parse({ text: "답은 짧게", ...input });
-      return tool.execute(asked, { paseo, agent: { id: "a", provider: "claude", cwd } });
-    },
   };
 }
 
 describe("session open", () => {
   /** The heading of each text, in order. */
   const told = (request: any) => (request.appendSystemPrompt ?? []).map((text: string) => text.split(/[:(.]/)[0].trim());
-  it("the user's chat gets the tools, the hint, the rules for its category, the nicknames and the memory", async () => {
-    const plugin = start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
-    const request = await plugin.open();
-    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction", "work_page"]);
-    assert.deepEqual(told(request), ["Model Router is active", "Session category", "Paseo interactive-session rules", "Rules for handing out work", "Staff nicknames the user gave to models", "Standing memory"]);
-    assert.match(request.appendSystemPrompt[0], /Call `create_agent` with the `create_agent` input of the pick, unchanged.*Leave out `background`/);
-    assert.match(request.appendSystemPrompt[3], /Hand over the goal, not the method/);
-    assert.match(request.appendSystemPrompt[4], /`pick_model` knows them/);
-    const art = await plugin.open({ metadata: { "model-router.category": "art" } });
-    // Outside `dev` and `orche`: neither the engineering principles nor what is about handing out work, but the tool for it.
-    assert.deepEqual(told(art), ["Session category", "Paseo interactive-session rules", "Standing memory"]);
-    assert.deepEqual(art.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction"]);
-  });
-  it("a session that answers to another agent gets the text of its category, not the rules for the user's chats", async () => {
-    const plugin = start({});
-    const parent = { "paseo.parent-agent-id": "p" };
-    const helper = await plugin.open({ labels: parent });
-    assert.deepEqual(told(helper), ["Model Router is active", "Session category", "Rules for handing out work", "- Engineering principles", "Standing memory"]);
-    // Nothing the user says reaches it, so it has nothing to record.
-    assert.deepEqual(helper.tools.map((tool: any) => tool.name), ["pick_model"]);
-    assert.deepEqual(told(await plugin.open({ background: true })), ["Model Router is active", "Session category", "- Engineering principles"]);
-    const tab = await plugin.open({ labels: { ...parent, "model-router.origin": "root", "model-router.category": "orche" } });
-    assert.deepEqual(told(tab).slice(2), ["Paseo interactive-session rules", "Rules for handing out work", "Standing memory"]);
-  });
-  it("a session picked only to read gets the principles to review by, and nothing about handing out work", async () => {
-    const plugin = start({ staff: { "claude-opus-5-6": { nickname: "칸나" } } });
-    const { labels } = (await plugin.pick({ role: "advisor", readOnly: true })).structuredContent;
-    const reviewer = await plugin.open({ labels });
-    assert.deepEqual(told(reviewer), ["Session category", "- Engineering principles", "Standing memory"]);
-    assert.deepEqual(reviewer.tools, []);
-  });
   it("a label mr that says nothing is logged, and does not keep the session from opening", async () => {
     const plugin = start({});
     assert.deepEqual((await plugin.open({ labels: { "paseo.parent-agent-id": "p", mr: "dev:boss" } })).tools.map((tool: any) => tool.name), ["pick_model"]);
@@ -234,159 +185,6 @@ describe("session open", () => {
     const reader = start({});
     assert.deepEqual((await reader.open({ labels: { mr: "dev:reader" } })).tools, []);
     assert.doesNotMatch(reader.errors().join("\n"), /label mr/);
-  });
-  it("a chat moved to another provider opens with the rules of the model it is moved to, once", async () => {
-    // As Paseo opens it: a new session, while the record names the old model and the metadata the first one.
-    const move = { reason: "create", provider: "claude", metadata: { "model-router.createdModel": "gemini-4-neon" } };
-    const hasRules = async (plugin: ReturnType<typeof start>, request: object = move) => /^Working rules for Claude Opus 5$/.test(told(await plugin.open(request))[0]);
-    const plugin = start({ agent: { provider: "antigravity", model: "gemini-4-neon" } });
-    assert.equal(await hasRules(plugin), false);
-    const expected = () => pendingSwitches.expect("a", "claude", "claude-opus-5-6");
-    expected();
-    // Not the session it is moved to: another chat, the old provider's session reopened, a history open.
-    for (const other of [{ ...move, agentId: "b" }, { ...move, provider: "antigravity", reason: "resume" }, { ...move, purpose: "history" }]) assert.equal(await hasRules(plugin, other), false);
-    assert.equal(await hasRules(plugin), true);
-    assert.equal(await hasRules(plugin), false);
-    // The chat went to a third provider instead: the move is behind it.
-    expected();
-    assert.equal(await hasRules(plugin, { ...move, provider: "codex" }), false);
-    assert.equal(await hasRules(plugin), false);
-    mock.restoreAll();
-    expected();
-    assert.equal(await hasRules(start({ agent: "unreadable" })), true);
-  });
-  it("a session Paseo runs for itself, such as the one that names a branch, is in no workspace and is given nothing", async () => {
-    const { tools, appendSystemPrompt } = await start({}).open({ workspaceId: null, background: false, labels: {}, metadata: {} });
-    assert.deepEqual([tools, appendSystemPrompt], [[], undefined]);
-  });
-  it("a queue worker gets the engineering principles and no tool; a history open gets nothing", async () => {
-    const plugin = start({});
-    const worker = await plugin.open({ labels: { "sq.run": "1" }, appendSystemPrompt: ["the queue's own"] });
-    assert.deepEqual(worker.tools, []);
-    assert.deepEqual(told(worker), ["the queue's own", "- Engineering principles"]);
-    const history = await plugin.open({ purpose: "history" });
-    assert.deepEqual([history.tools, history.appendSystemPrompt], [[], undefined]);
-  });
-  it("the rules of the session's model come first, for every session but a history open; a model that cannot be looked up costs only them", async () => {
-    const created = { metadata: { "model-router.createdModel": "claude-opus-5-6" } };
-    const plugin = start({ agent: { provider: "claude" } });
-    for (const [request, next] of [[{}, "Model Router is active"], [{ labels: { "sq.run": "1" } }, "- Engineering principles"], [{ workspaceId: null }, undefined]] as const) {
-      const heads = told(await plugin.open(request));
-      assert.match(heads[0], /^Working rules for Claude Opus 5$/);
-      assert.equal(heads[1], next);
-    }
-    assert.equal((await plugin.open({ purpose: "history", ...created })).appendSystemPrompt, undefined);
-    mock.restoreAll();
-    const failing = start({ agent: "unreadable" });
-    assert.equal(told(await failing.open(created))[0], "Model Router is active");
-    assert.match(failing.errors().join(), /model rules skipped/);
-  });
-  /** The pieces of each kind, in order; `rules` = those of the session's model. */
-  const PIECES: Record<string, string> = {
-    "root dev": "rules hint category interactive delegation dev staff memory",
-    "root art": "rules category interactive memory",
-    "root writing": "rules category interactive memory",
-    "root orche": "rules hint category interactive delegation staff memory",
-    "delegated dev": "rules hint category delegation dev memory",
-    "delegated art": "rules category memory",
-    "delegated writing": "rules category memory",
-    "delegated orche": "rules hint category memory",
-    "reviewer dev": "rules category dev memory",
-    "reviewer art": "rules category memory",
-    "reviewer writing": "rules category memory",
-    "reviewer orche": "rules category memory",
-    "reader dev": "rules reader",
-    "reader art": "rules reader",
-    "reader writing": "rules reader",
-    "reader orche": "rules reader",
-    "helper dev": "rules hint category dev",
-    "helper art": "rules category",
-    "helper writing": "rules category",
-    "helper orche": "rules hint category",
-    "queue dev": "rules dev",
-    "queue art": "rules dev",
-    "queue writing": "rules dev",
-    "queue orche": "rules hint dev",
-    "none dev": "rules",
-    "none art": "rules",
-    "none writing": "rules",
-    "none orche": "rules",
-  };
-  it("cli.ts --injection prints for every kind of session what the hook gives it, without a model and with one that has rules", async () => {
-    const shop = path.join(home, "Shop3");
-    mkdirSync(path.join(shop, ".git"), { recursive: true });
-    const project = path.join(shop, ".git").replaceAll("\\", "/");
-    const entries = ["dev", "art", "common"].map((category, index) => ({ id: `e${index}`, rev: 1, category, project: index ? null : process.platform === "win32" ? project.toLowerCase() : project, status: "active", text: `of ${category}`, source: { kind: "manual", at: "" } }));
-    const memory = JSON.stringify({ version: 1, entries });
-    const staff = { "claude-opus-5-6": { nickname: "칸나" } };
-    // The CLI is told of another home than the plugin's, which holds nothing it could read meanwhile.
-    const elsewhere = path.join(home, "elsewhere");
-    const saved = path.join(elsewhere, "plugin-settings", "model-router");
-    const memoryThere = path.join(elsewhere, path.relative(home, memoryFile));
-    for (const dir of [saved, path.dirname(memoryThere), path.dirname(memoryFile)]) mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(saved, "roster.json"), JSON.stringify({ version: 1, values: { staff } }));
-    const damaged = path.join(home, "damaged-plugin");
-    for (const part of ["prompts", "seal"]) cpSync(path.join(ROOT, part), path.join(damaged, part), { recursive: true });
-    writeFileSync(path.join(damaged, "rules"), "a file where the folder should be");
-    const document = (policy: object) => JSON.stringify({ version: ROUTER_SETTINGS_VERSION, values: { ...DEFAULT_ROUTER_SETTINGS, ...policy } });
-    const off = { injectSystemPromptHint: false };
-    const worlds: { name: string; policy: World["policy"]; file: string | null; memory: string; dir?: string; without: string[]; log?: RegExp }[] = [
-      { name: "saved", policy: {}, file: document({}), memory, without: [] },
-      { name: "no policy file: the defaults", policy: {}, file: null, memory, without: [] },
-      { name: "hint off", policy: off, file: document(off), memory: JSON.stringify({ version: 1, entries: [] }), without: ["hint"] },
-      { name: "unreadable", policy: "unreadable", file: "{", memory: "{ broken", without: ["memory"], log: /cannot be read[^]*standing memory skipped/ },
-      { name: "damaged rules folder", policy: {}, file: document({}), memory, dir: damaged, without: ["rules"], log: /\[model-router\] model rules skipped: / },
-    ];
-    try {
-      for (const world of worlds) {
-        // The plugin of the world before still watches the config, and would log that the one written below is broken.
-        for (const stop of stops.splice(0)) stop();
-        installedFrom(world.dir ?? INSTALLED, elsewhere);
-        writeFileSync(memoryThere, world.memory);
-        rmSync(path.join(saved, "policy.json"), { force: true });
-        if (world.file !== null) writeFileSync(path.join(saved, "policy.json"), world.file);
-        // `--home` alone says where to read.
-        for (const file of [memoryFile, path.join(home, "config.json")]) writeFileSync(file, "{ broken");
-        const logged = mock.method(console, "error", () => {}).mock;
-        const cli = await cliAnswer(["--injection", "--home", elsewhere, "--cwd", shop]);
-        const stderr = logged.calls.map((call) => call.arguments.join(" ")).join("\n");
-        mock.restoreAll();
-        assert.equal(cli.exitCode, 0, stderr);
-        if (world.log) assert.match(stderr, world.log, world.name);
-        else assert.equal(stderr, "", world.name);
-        const state: World = { staff, policy: world.policy };
-        installedFrom(world.dir ?? INSTALLED);
-        writeFileSync(memoryFile, world.memory);
-        const plugin = start(state);
-        const { kinds } = JSON.parse(cli.stdout);
-        assert.deepEqual(kinds.map(({ audience, category }: any) => `${audience.id} ${category.id}`), Object.keys(PIECES));
-        for (const { audience, category, session, parts, tools } of kinds) {
-          const kind = `${audience.id} ${category.id}`;
-          const name = `${world.name}: ${kind}`;
-          if (audience.id === "reader" || audience.id === "reviewer") assert.deepEqual(tools, category.id === "orche" ? ["work_page"] : [], name);
-          if (audience.id === "queue") assert.deepEqual(tools, category.id === "orche" ? ["pick_model", "work_page"] : [], name);
-          for (const { id, text } of parts) {
-            for (const tool of ["pick_model", "work_page", "remember_instruction", "forget_instruction"]) {
-              if (text.includes(tool)) assert.ok(tools.includes(tool), `${name}: "${id}" names ${tool}, which the session is not given`);
-            }
-          }
-          const pieces = parts.map(({ id, when }: any) => (when ? "rules" : /^prompts\/(.+)\.md$/.exec(id)?.[1] ?? id));
-          assert.deepEqual([...new Set(pieces)], PIECES[kind].split(" ").filter((piece) => !world.without.includes(piece)), name);
-          assert.equal(new Set(parts.map((part: any) => part.id)).size, parts.length, name);
-          for (const model of [null, "claude-opus-5-6"]) {
-            state.agent = { provider: "claude", model };
-            const request = await plugin.open({ ...session, cwd: shop });
-            const given = parts.filter(({ when }: any) => !when || when.model === model).map(({ text }: any) => text);
-            assert.deepEqual(request.appendSystemPrompt ?? [], given, `${name}, ${model}`);
-            assert.deepEqual(request.tools.map((tool: any) => tool.name), tools, name);
-          }
-        }
-        mock.restoreAll();
-      }
-    } finally {
-      installedFrom(INSTALLED);
-      rmSync(elsewhere, { recursive: true, force: true });
-    }
   });
   it("an orchestrator opens sealed, with or without a page, and Codex then gets tools to read files", async () => {
     const plugin = start({});
@@ -416,8 +214,8 @@ describe("session open", () => {
   });
   it("the hint can be switched off, and the tools stay", async () => {
     const request = await start({ policy: { injectSystemPromptHint: false } }).open();
-    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "remember_instruction", "forget_instruction", "work_page"]);
-    assert.equal(told(request)[0], "Session category");
+    assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "work_page"]);
+    assert.deepEqual(told(request), []);
   });
 });
 
@@ -1178,398 +976,6 @@ describe("the workspace page", () => {
     assert.equal((await plugin.pick({ category: "orche" })).isError, false);
     await plugin.open();
     assert.match(plugin.errors().join("\n"), says);
-  });
-});
-
-const TYPED = "msg_1798000000000_a1b2c3";
-const saved = () => (existsSync(memoryFile) ? JSON.parse(readFileSync(memoryFile, "utf8")).entries : []);
-const memoryOf = (request: any): string => (request.appendSystemPrompt ?? []).filter((text: string) => text.startsWith("Standing memory:")).join("|");
-const parent = { "paseo.parent-agent-id": "p" };
-
-describe("remember_instruction", () => {
-  it("holds at once only when the latest user message ID says the user typed it, and auto-records provenance", async () => {
-    const cases: [string | undefined, string][] = [
-      [TYPED, "active"],
-      ["draft_msg_1798000000000_a1b2c3:initial-message", "active"],
-      ["staff-1798000000000-a1b2c3", "active"],
-      ["staff-1798000000000-a1b2c3-same", "active"],
-      ["staff-1798000000000-a1b2c3-queued", "active"],
-      ["1a1ae939-50ed-4166-a44d-69587357395d", "pending"],
-      ["model-router-move-a-1798000000000", "pending"],
-      ["msg_1798000000000_a1b2c3:other", "pending"],
-      ["x-msg_1798000000000_a1b2c3", "pending"],
-      ["", "pending"],
-      [undefined, "pending"],
-    ];
-    for (const [id, status] of cases) {
-      const result = await start({ messages: [[id, "음,  앞으로\n짧게 답해"]] }).remember({});
-      assert.equal(result.structuredContent.status, status, String(id));
-      const [entry] = saved();
-      assert.deepEqual(
-        [entry.status, entry.source.kind, entry.source.messageId, entry.source.quote],
-        status === "active" ? ["active", "said", id, "음, 앞으로 짧게 답해"] : ["pending", "inferred", undefined, undefined],
-        String(id),
-      );
-      rmSync(memoryFile);
-      mock.restoreAll();
-    }
-  });
-  it("is a candidate when no user message exists, when the latest message is automated after a typed turn, when unreadable, or when inferred", async () => {
-    const cases: [World, object][] = [
-      [{ messages: [] }, {}],
-      [{ messages: "unreadable" }, {}],
-      // An automated/heartbeat turn after an earlier typed turn must NOT inherit the earlier turn's typed ID.
-      [{ messages: [[TYPED, "앞으로 짧게"], ["1a1ae939-50ed-4166-a44d-69587357395d", "Schedule fired"]] }, {}],
-      [{ messages: [[TYPED, "앞으로 짧게"]] }, { inferred: true }],
-    ];
-    for (const [world, input] of cases) {
-      const plugin = start(world);
-      const result = await plugin.remember(input);
-      assert.equal(result.structuredContent.status, "pending", JSON.stringify(world));
-      assert.match(result.text, /reaches no session until the user approves/);
-      assert.doesNotMatch(memoryOf(await plugin.open({ metadata: { "model-router.category": "dev" } })), /답은 짧게/);
-      rmSync(memoryFile);
-      mock.restoreAll();
-    }
-  });
-  it("accepts short typed user replies without quote friction and truncates very long provenance messages", async () => {
-    const plugin = start({ messages: [[TYPED, "ㅇㅇ"]] });
-    const shortRes = await plugin.remember({});
-    assert.equal(shortRes.structuredContent.status, "active");
-    assert.equal(shortRes.structuredContent.message, shortRes.text);
-    assert.equal(saved()[0].source.quote, "ㅇㅇ");
-
-    rmSync(memoryFile);
-    mock.restoreAll();
-    const longMsg = "😀".repeat(200);
-    const plugin2 = start({ messages: [[TYPED, longMsg]] });
-    await plugin2.remember({ text: "긴 메시지 출처" });
-    const q = saved()[0].source.quote as string;
-    assert.equal(Array.from(q).length, 160);
-    assert.ok(q.endsWith("…"));
-    assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(q), false, "truncation must never split a surrogate pair");
-  });
-  it("never inherits an earlier typed turn when the latest turn is a heartbeat, agent_finished, or widened page", async () => {
-    // Heartbeat / agent_finished turns are projected as tool_call rows (no user_message) in Paseo's daemon.
-    for (const toolName of ["heartbeat", "agent_message", "agent_finished"]) {
-      const plugin = start({
-        timeline: [
-          { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "이전 사람 입력" } },
-          { turnId: "t1", item: { type: "assistant_message", text: "알겠습니다" } },
-          { turnId: "t2", item: { type: "tool_call", name: toolName } },
-          { turnId: "t2", item: { type: "assistant_message", text: "자동 턴 응답" } },
-        ],
-      });
-      const res = await plugin.remember({ text: `자동 턴 기억 ${toolName}` });
-      assert.equal(res.structuredContent.status, "pending", toolName);
-      assert.equal(saved()[0].source.quote, undefined, toolName);
-      rmSync(memoryFile, { force: true });
-      mock.restoreAll();
-    }
-
-    // Typed turn with an agent_finished notification steered into the SAME turn still counts as typed.
-    const sameTurn = start({
-      timeline: [
-        { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "앞으로 짧게" } },
-        { turnId: "t1", item: { type: "tool_call", name: "agent_finished" } },
-        { turnId: "t1", item: { type: "assistant_message", text: "확인" } },
-      ],
-    });
-    const ok = await sameTurn.remember({ text: "같은 턴 스티어링" });
-    assert.equal(ok.structuredContent.status, "active");
-    assert.equal(saved()[0].source.quote, "앞으로 짧게");
-  });
-  it("shows a row in the chat; a press there undoes it and shows the row again", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    await plugin.remember({});
-    const [entry] = saved();
-    const [row] = plugin.rows;
-    assert.deepEqual([row.agentId, row.type, row.id, row.kind, row.version], ["a", "plugin", `memory-${entry.id}-1`, "memory", 1]);
-    assert.deepEqual(row.data, { rowId: row.id, text: "답은 짧게", entry });
-    const press = { change: { kind: "undo", id: entry.id, rev: 1 }, row: { agentId: "a", rowId: row.id, text: "답은 짧게" } };
-    assert.deepEqual(await plugin.call("memory.change", press), { status: "done" });
-    assert.deepEqual(saved(), []);
-    assert.deepEqual([plugin.rows[1].id, plugin.rows[1].data.entry, plugin.rows[1].data.text], [row.id, null, "답은 짧게"]);
-    assert.equal((await plugin.call("memory.change", press)).status, "refused");
-  });
-  it("a press that saw an older state shows the row with nothing to press; one refused for another reason can be pressed again", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    await plugin.remember({});
-    const [entry] = saved();
-    await plugin.call("memory.change", { change: { kind: "edit", id: entry.id, rev: 1, text: "답은 길게", category: "dev", project: null } });
-    const row = { agentId: "a", rowId: plugin.rows[0].id, text: "답은 짧게" };
-    const press = (rev: number) => plugin.call("memory.change", { change: { kind: "undo", id: entry.id, rev }, row });
-    assert.equal((await press(1)).status, "refused");
-    assert.deepEqual([plugin.rows[1].data.entry.text, plugin.rows[1].data.stale], ["답은 길게", true]);
-    // The undo would bring back what is there again: nothing changed since the row was shown.
-    await plugin.remember({});
-    assert.equal((await press(2)).status, "refused");
-    assert.deepEqual([plugin.rows[3].data.entry.text, plugin.rows[3].data.stale], ["답은 길게", undefined]);
-  });
-  it("a candidate for a replacement says what it would replace, and is approved in the chat", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    await plugin.remember({});
-    const [old] = saved();
-    await plugin.remember({ text: "답은 길게", inferred: true, replaces: old.id });
-    const { data } = plugin.rows[1];
-    assert.equal(data.replacing, "답은 짧게");
-    await plugin.call("memory.change", { change: { kind: "approve", id: data.entry.id, rev: data.entry.rev }, row: { agentId: "a", rowId: data.rowId, text: data.text } });
-    assert.deepEqual([plugin.rows[2].id, plugin.rows[2].data.entry.id, plugin.rows[2].data.entry.status], [data.rowId, old.id, "active"]);
-    assert.deepEqual(saved().map((entry: any) => entry.text), ["답은 길게"]);
-  });
-  it("an instruction for one kind of work does not replace one for all of them; the agent is told to record a new one", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    await plugin.remember({ category: "common" });
-    const [old] = saved();
-    const result = await plugin.remember({ text: "답은 길게", replaces: old.id });
-    assert.equal(result.isError, true);
-    assert.match(result.text, /\(common, every project\)\. Record a new entry, without `replaces`\. Correct the call, or tell the user\.$/);
-    assert.deepEqual(saved(), [old]);
-  });
-  it("the agent is asked to correct a call only where another call can be right", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    await plugin.remember({});
-    assert.match((await plugin.remember({ text: "답은 길게", replaces: "nobody" })).text, / Correct the call, or tell the user\.$/);
-    for (const input of [{}, { text: "존댓말", scope: "project" }]) {
-      const { text } = await plugin.remember(input);
-      assert.match(text, /^Not recorded: .* Tell the user\.$/);
-      assert.doesNotMatch(text, /Correct the call/);
-    }
-  });
-  it("a candidate says what it would replace only while its approval would", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    await plugin.remember({});
-    const [old] = saved();
-    await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 1, text: old.text, category: "dev", project: null } });
-    await plugin.remember({ text: "답은 길게", inferred: true, replaces: old.id });
-    assert.equal(plugin.rows[1].data.replacing, "답은 짧게");
-    const [{ data }] = plugin.rows.slice(1);
-    await plugin.call("memory.change", { change: { kind: "edit", id: old.id, rev: 2, text: old.text, category: "common", project: null } });
-    await plugin.call("memory.change", { change: { kind: "approve", id: data.entry.id, rev: 9 }, row: { agentId: "a", rowId: data.rowId, text: data.text } });
-    assert.equal(plugin.rows[2].data.replacing, undefined);
-  });
-  it("one project means the session's repository; outside of any, nothing is recorded for all of them instead", async () => {
-    const shop = path.join(home, "Shop");
-    mkdirSync(path.join(shop, ".git"), { recursive: true });
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    await plugin.remember({ scope: "project" }, shop);
-    assert.match(saved()[0].project, /\/shop\/\.git$/i);
-    const nowhere = await plugin.remember({ scope: "project", text: "존댓말" });
-    assert.equal(nowhere.isError, true);
-    assert.equal(saved().length, 1);
-    const { entries, projects } = await plugin.call("memory.list", {});
-    assert.deepEqual([entries, projects], [saved(), [saved()[0].project]]);
-  });
-});
-
-describe("forget_instruction", () => {
-  it("removes an entry on a human-typed turn when text matches, shows an undoable removed row, and restores on undo", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "그거 지워"]] });
-    await plugin.remember({});
-    const [entry] = saved();
-
-    // Edited entry text -> refused with current text so stale/edited entries cannot be deleted silently
-    await plugin.call("memory.change", { change: { kind: "edit", id: entry.id, rev: 1, text: "답은 두 줄로", category: "dev", project: null } });
-    const staleText = await plugin.forget({ id: entry.id, text: "답은 짧게" });
-    assert.equal(staleText.isError, true);
-    assert.match(staleText.text, /답은 두 줄로.*Correct the call/);
-    assert.equal(saved().length, 1);
-
-    // Matching current text on a short human-typed turn -> removes entry, appends undoable row with auto provenance
-    const ok = await plugin.forget({ id: entry.id, text: "답은 두 줄로" });
-    assert.equal(ok.isError, undefined);
-    assert.equal(ok.structuredContent.status, "removed");
-    assert.equal(ok.structuredContent.id, entry.id);
-    assert.equal(ok.structuredContent.message, ok.text);
-    assert.match(ok.text, /Stop following it here too/);
-    assert.deepEqual(saved(), []);
-    const lastRow = plugin.rows.at(-1);
-    assert.deepEqual(
-      [lastRow.id, lastRow.data.entry, lastRow.data.text, lastRow.data.removed],
-      [`memory-forget-${entry.id}-2`, null, "답은 두 줄로", { category: "dev", project: null, quote: "그거 지워" }],
-    );
-    assert.doesNotMatch(memoryOf(await plugin.open({ metadata: { "model-router.category": "dev" } })), /답은 두 줄로/);
-
-    // Pressing undo on the removed row sends `add` and restores the entry
-    const undo = await plugin.call("memory.change", {
-      change: {
-        kind: "add",
-        text: lastRow.data.text,
-        category: lastRow.data.removed.category,
-        project: lastRow.data.removed.project,
-      },
-      row: { agentId: "a", rowId: lastRow.id, text: lastRow.data.text },
-    });
-    assert.deepEqual(undo, { status: "done" });
-    assert.equal(saved().length, 1);
-    assert.equal(saved()[0].text, "답은 두 줄로");
-    assert.equal(plugin.rows.at(-1).data.entry.text, "답은 두 줄로");
-    assert.equal(plugin.rows.at(-1).data.removed, undefined);
-
-    // Missing ID -> correctable error
-    const missing = await plugin.forget({ id: "nobody" });
-    assert.equal(missing.isError, true);
-    assert.match(missing.text, /Correct the call/);
-  });
-
-  it("removes a pending candidate or an entry targeted by a candidate, and handles unreadable timelines cleanly", async () => {
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게 답해줘"], [TYPED, "지워줘"]] });
-    await plugin.remember({});
-    const [activeEntry] = saved();
-    await plugin.remember({ text: "답은 길게", inferred: true, replaces: activeEntry.id });
-    const pendingCandidate = saved().find((e: any) => e.status === "pending")!;
-
-    // Removing the active target leaves the pending candidate standing on its own
-    const removedActive = await plugin.forget({ id: activeEntry.id, text: activeEntry.text });
-    assert.equal(removedActive.structuredContent.status, "removed");
-    assert.deepEqual(saved().map((e: any) => e.id), [pendingCandidate.id]);
-
-    // Removing the pending candidate itself works too
-    const removedCand = await plugin.forget({ id: pendingCandidate.id, text: pendingCandidate.text });
-    assert.equal(removedCand.structuredContent.status, "removed");
-    assert.deepEqual(saved(), []);
-
-    // Unreadable timeline -> non-correctable error pointing to memory screen
-    rmSync(memoryFile, { force: true });
-    mock.restoreAll();
-    const unreadable = start({ messages: "unreadable" });
-    const res = await unreadable.forget({ id: "x1", text: "답은 짧게" });
-    assert.equal(res.isError, true);
-    assert.doesNotMatch(res.text, /Correct the call/);
-    assert.match(res.text, /memory screen/);
-  });
-
-  it("refuses to remove on an automated/heartbeat turn (even after an earlier typed turn) or from another project", async () => {
-    const shop = path.join(home, "ShopForget");
-    const other = path.join(home, "OtherForget");
-    for (const dir of [shop, other]) mkdirSync(path.join(dir, ".git"), { recursive: true });
-
-    // Create entry during a typed turn
-    const plugin1 = start({ messages: [[TYPED, "앞으로 짧게 답해줘"]] });
-    await plugin1.remember({ scope: "project" }, shop);
-    const [entry] = saved();
-    mock.restoreAll();
-
-    // Latest turn is a heartbeat tool_call after an earlier typed turn -> refused (never inherits t1!)
-    const heartbeatTurn = start({
-      timeline: [
-        { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "앞으로 짧게 답해줘" } },
-        { turnId: "t2", item: { type: "tool_call", name: "heartbeat" } },
-      ],
-    });
-    const refusedHb = await heartbeatTurn.forget({ id: entry.id, text: entry.text }, shop);
-    assert.equal(refusedHb.isError, true);
-    assert.match(refusedHb.text, /not triggered by a message typed by the user/);
-    assert.equal(saved().length, 1);
-    mock.restoreAll();
-
-    // Widened page returning BOTH t1 (typed) and t2 (heartbeat without user_message) -> newest turnId filter still refuses
-    const widened = start({
-      timeline: [
-        { turnId: "t1", item: { type: "user_message", clientMessageId: TYPED, text: "앞으로 짧게 답해줘" } },
-        { turnId: "t1", item: { type: "tool_call", name: "long_tool" } },
-        { turnId: "t2", item: { type: "tool_call", name: "agent_finished" } },
-      ],
-    });
-    const refusedWidened = await widened.forget({ id: entry.id, text: entry.text }, shop);
-    assert.equal(refusedWidened.isError, true);
-    assert.equal(saved().length, 1);
-    mock.restoreAll();
-
-    // Latest message is a CLI/queue bare-UUID user_message after an earlier typed turn -> refused
-    const autoTurn = start({
-      messages: [
-        [TYPED, "앞으로 짧게 답해줘"],
-        ["1a1ae939-50ed-4166-a44d-69587357395d", "Schedule fired"],
-      ],
-    });
-    const refusedAuto = await autoTurn.forget({ id: entry.id, text: entry.text }, shop);
-    assert.equal(refusedAuto.isError, true);
-    assert.match(refusedAuto.text, /not triggered by a message typed by the user/);
-    assert.equal(saved().length, 1);
-    mock.restoreAll();
-
-    // Human-typed turn in another project -> refused; same project -> succeeds
-    const typedTurn = start({ messages: [[TYPED, "지워"]] });
-    const wrongProject = await typedTurn.forget({ id: entry.id, text: entry.text }, other);
-    assert.equal(wrongProject.isError, true);
-    assert.match(wrongProject.text, /another project/);
-    assert.equal(saved().length, 1);
-
-    const rightProject = await typedTurn.forget({ id: entry.id, text: entry.text }, shop);
-    assert.equal(rightProject.structuredContent.status, "removed");
-    assert.deepEqual(saved(), []);
-  });
-});
-
-describe("the standing memory a session opens with", () => {
-  const SHOP = path.join(home, "Shop2");
-  const OTHER = path.join(home, "Other");
-  /** One active entry per category and project, named after them, and a candidate. */
-  async function filled() {
-    for (const folder of [SHOP, OTHER]) mkdirSync(path.join(folder, ".git"), { recursive: true });
-    const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-    for (const category of ["dev", "art", "common"]) {
-      await plugin.remember({ text: `${category}-all`, category });
-      await plugin.remember({ text: `${category}-shop`, category, scope: "project" }, SHOP);
-    }
-    await plugin.remember({ text: "candidate", category: "common", inferred: true });
-    return plugin;
-  }
-  const texts = (request: any) => [...memoryOf(request).matchAll(/^- \[[0-9a-f]{6} \| [^\]]+\] (.+)$/gm)].map((match) => match[1]);
-  const as = (category: string) => ({ "model-router.category": category });
-  it("goes by category and project, for the user's chats and what answers to them", async () => {
-    const plugin = await filled();
-    for (const labels of [{}, parent]) {
-      const table: [string, string, string[]][] = [
-        ["dev", SHOP, ["dev-all", "dev-shop", "common-all", "common-shop"]],
-        ["dev", OTHER, ["dev-all", "common-all"]],
-        ["art", SHOP, ["art-all", "art-shop", "common-all", "common-shop"]],
-        ["writing", SHOP, ["common-all", "common-shop"]],
-        ["orche", home, ["common-all"]],
-      ];
-      for (const [category, cwd, expected] of table) {
-        const request = await plugin.open({ labels, cwd, metadata: as(category) });
-        assert.deepEqual(texts(request), expected, `${category} ${cwd}`);
-        assert.match(memoryOf(request), /grant no permission.*rules of the repository.*rank above.*replaces any earlier list/);
-      }
-    }
-  });
-  it("queue workers, background helpers and history opens get none", async () => {
-    const plugin = await filled();
-    for (const request of [{ labels: { "sq.run": "1" } }, { background: true }, { purpose: "history" }]) {
-      assert.doesNotMatch(JSON.stringify(await plugin.open({ cwd: SHOP, metadata: as("dev"), ...request })), /Standing memory: (what|none)|-all|-shop/);
-    }
-  });
-  it("without an entry, says that an earlier list no longer holds", async () => {
-    assert.match(memoryOf(await start({}).open()), /^Standing memory: none is recorded.*earlier list.*no longer holds\.$/);
-  });
-  it("a file that cannot be read gives none, is logged and left as it is; the tool and the screen say so", async () => {
-    for (const text of ["{ broken", '{"version":2,"entries":[]}']) {
-      mkdirSync(path.dirname(memoryFile), { recursive: true });
-      writeFileSync(memoryFile, text);
-      const plugin = start({ messages: [[TYPED, "앞으로 짧게"]] });
-      const request = await plugin.open();
-      assert.equal(memoryOf(request), "");
-      assert.match(request.appendSystemPrompt[0], /Model Router is active/);
-      assert.match(plugin.errors().join(), /standing memory skipped/);
-      const result = await plugin.remember({});
-      assert.equal(result.isError, true);
-      assert.match(result.text, /^Not recorded: 기억 파일이 깨졌거나/);
-      await assert.rejects(plugin.call("memory.list", {}), /깨졌거나/);
-      await assert.rejects(plugin.call("memory.change", { change: { kind: "add", text: "x", category: "dev", project: null } }), /깨졌거나/);
-      assert.equal(readFileSync(memoryFile, "utf8"), text);
-      assert.deepEqual(plugin.rows, []);
-      mock.restoreAll();
-    }
-  });
-  it("a file made too large from outside gives none rather than a part", async () => {
-    const entry = { rev: 1, category: "common", project: null, status: "active", source: { kind: "manual", at: "" } };
-    mkdirSync(path.dirname(memoryFile), { recursive: true });
-    writeFileSync(memoryFile, JSON.stringify({ version: 1, entries: Array.from({ length: 11 }, (_, index) => ({ ...entry, id: `e${index}`, text: "가".repeat(290) })) }));
-    const plugin = start({});
-    assert.equal(memoryOf(await plugin.open()), "");
-    assert.match(plugin.errors().join(), /at most 3000/);
   });
 });
 

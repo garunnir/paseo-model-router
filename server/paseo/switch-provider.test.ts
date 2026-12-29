@@ -14,12 +14,14 @@ const refusal = (message: string) => Object.assign(new Error(message), { name: "
 async function send(answers: (() => unknown)[], profile = OPUS) {
   const asked: any[][] = [];
   const daemon = {
-    switchAgentProvider: async (agentId: string, input: any) => (asked.push(["switch", agentId, input]), answers.shift()!()),
+    switchAgentProvider: async (agentId: string, input: any) => (assert.equal(mirror.at(-1).provider, input.provider), assert.equal(mirror.at(-1).model, input.model ?? null), asked.push(["switch", agentId, input]), answers.shift()!()),
     applyAgentConfig: async (_agentId: string, config: object) => void asked.push(["config", config]),
     sendAgentMessage: async (_agentId: string, text: string, options: object) => void asked.push(["message", text, options]),
   };
   const connect = async (_clientId: string, use: (daemon: any) => Promise<any>) => use(daemon);
-  const result = await sendWithProfile({ agentId: "a", profile: profile as any, text: "go on", messageId: "m" }, connect).catch((err: Error) => err);
+  let mirror: any;
+  const paseo = { agents: { ref: () => ({ setMetadata: async (patch: any) => { mirror = patch["model-router.pendingMoves"]; } }) } } as any;
+  const result = await sendWithProfile({ paseo, agentId: "a", profile: profile as any, text: "go on", messageId: "m" }, connect).catch((err: Error) => err);
   return { asked, result };
 }
 const refuse = (message: string) => () => {

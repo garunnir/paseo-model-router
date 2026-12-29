@@ -19,9 +19,10 @@ describe("withSilentTools", () => {
       for (const tool of ["update_agent", "inbox_copy", "notion_write", "create_terminal", "create_schedule"]) assert.ok(!names.includes(tool), tool);
     });
   }
-  it("a session created read-only goes on asking", () => {
-    assert.equal(granted({ provider: "claude", modeId: "plan" }), undefined);
-    assert.equal(granted({ provider: "Antigravity", modeId: "plan" }), undefined);
+  it("plan only preapproves the six native reads", () => {
+    for (const provider of ["claude", "Antigravity", "codex"])
+      assert.deepEqual(granted({ provider, modeId: "plan" })?.toolPolicy?.preapproved.map(x => x.tool),
+        ["knowledge_tree", "knowledge_compile", "knowledge_get", "knowledge_search", "knowledge_backlinks", "knowledge_to_check"]);
   });
   it("a server of the session's own that is named as Paseo's gets nothing approved; one of another name changes nothing", () => {
     const withServer = (name: string) => withSilentTools({ config: { provider: "claude", modeId: "default", mcpServers: { [name]: { type: "stdio", command: "x" } } } });

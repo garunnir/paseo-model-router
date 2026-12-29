@@ -6,7 +6,6 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startBackgroundJobs } from "./background-jobs.ts";
-import { memoryFile } from "./memory/memory-store.ts";
 import { outside } from "./outside.ts";
 import { readConfigFile } from "./paseo/config-file.ts";
 import { watchConfig } from "./paseo/config-watch.ts";
@@ -25,7 +24,6 @@ describe("code that was not told where it runs", () => {
     "Paseo's config": () => readConfigFile(),
     "the watch of it": () => watchConfig(() => {}),
     "workspace pages": pagesFolder,
-    "the memory file": () => memoryFile(),
     "the plugin's folder": () => pluginDir(),
     "the plugin's folder, when only the home is known": () => pluginDir(path.join(import.meta.dirname, "no-such-home")),
     "the daemon": () => withDaemon("test", async () => {}),

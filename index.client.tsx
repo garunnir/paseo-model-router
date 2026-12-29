@@ -1,6 +1,5 @@
-import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { memoryRow } from "./client/memory/memory-row.tsx";
-import { MEMORY_SCREEN, MemoryScreen } from "./client/memory/memory-screen.tsx";
 import { limitModelRows } from "./client/web/model-rows.ts";
 import { ModelRouterSettingsScreen } from "./client/settings/settings-screen.tsx";
 import { CategorySelect } from "./client/staff/category-select.tsx";
@@ -10,18 +9,15 @@ import { StaffPicker } from "./client/staff/staff-picker.tsx";
 import { StaffPill } from "./client/staff/staff-pill.tsx";
 import { StaffRowBadge } from "./client/staff/staff-row-badge.tsx";
 import { installStaffButtonStyle } from "./client/web/staff-button.ts";
-import { memoryChangeRpc } from "./shared/contracts.ts";
 import { MEMORY_ROW, MemoryRowSchema } from "./shared/memory.ts";
 
 export default function contribute(client: PluginClientContext) {
-  const openMemory = () => client.openScreen({ screenId: MEMORY_SCREEN });
   // A settings screen is not given a way to open the plugin's other screens.
-  const SettingsScreen = (props: PluginSurfaceProps) => <ModelRouterSettingsScreen {...props} onOpenMemory={openMemory} />;
   const stopSettings = client.addSettingsScreen({
     id: "model-router",
     title: "Model Router",
     icon: "Route",
-    Component: SettingsScreen,
+    Component: ModelRouterSettingsScreen,
   });
 
   const stopCommand = client.addCommandCenterItem({
@@ -56,23 +52,10 @@ export default function contribute(client: PluginClientContext) {
     }),
   ];
 
-  const stopMemory = [
-    client.addScreen({ id: MEMORY_SCREEN, title: "기억", Component: MemoryScreen }),
-    client.addTimelineRenderer({ ...MEMORY_ROW, schema: MemoryRowSchema, Component: memoryRow((asked) => client.rpc(memoryChangeRpc, asked)) }),
-    client.addCommandCenterItem({
-      id: "open-memory",
-      title: "기억 열기",
-      icon: "Brain",
-      context: "global",
-      keywords: ["memory", "remember", "instruction", "기억", "지시", "앞으로"],
-      onSelect({ openScreen }) {
-        openScreen({ screenId: MEMORY_SCREEN });
-      },
-    }),
-  ];
+  const stopMemory = client.addTimelineRenderer({ ...MEMORY_ROW, schema: MemoryRowSchema, Component: memoryRow });
 
   return () => {
-    for (const stop of stopMemory) void stop();
+    void stopMemory();
     for (const stop of stopStaff) void stop();
     stopSettings();
     stopCommand();

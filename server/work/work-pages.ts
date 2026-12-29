@@ -13,7 +13,7 @@ import { readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { buffer } from "node:stream/consumers";
 import { pageWorkspace, type SessionFacts, sessionWork } from "../../shared/session-category.ts";
-import { projectKey } from "../memory/project-key.ts";
+import { projectKey } from "./project-key.ts";
 import type { PinState } from "../paseo/workspace-snapshot.ts";
 import { outside } from "../outside.ts";
 import { replaceFile } from "../replace-file.ts";

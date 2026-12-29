@@ -146,6 +146,7 @@ export function createChatMove(
         ? " Agents this chat handed work to are still running and will report back here: do not redo or restart their work, and if nothing else is left to do, say so in one line and wait for them."
         : "";
       const moved = await send({
+        paseo,
         agentId: agent.id,
         profile: target,
         text: `Model Router: this chat moved from ${fromLabel} to you because ${why} (${cause.summary}). Continue where it left off, and check the working tree before redoing anything.${waiting} If the last turn already finished the work, say so in one line and wait for the user. Reply in the user's language.`,

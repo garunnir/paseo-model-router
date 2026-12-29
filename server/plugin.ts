@@ -1,9 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   configWrittenSubscription,
-  memoryChangedSubscription,
-  memoryChangeRpc,
-  memoryListRpc,
   pickerModelsSubscription,
   previewRouteRpc,
   rosterSettings,
@@ -23,9 +20,6 @@ import { addSessionOpening } from "./hooks/open-session.ts";
 import { setCategory } from "./hooks/set-category.ts";
 import { withSilentTools } from "./hooks/silent-tools.ts";
 import { outside } from "./outside.ts";
-import { createMemoryStore } from "./memory/memory-store.ts";
-import { changeMemory, listMemory } from "./memory/memory-rpcs.ts";
-import { CREATED_MODEL_KEY } from "./model-rules.ts";
 import { watchConfig } from "./paseo/config-watch.ts";
 import { fetchDaemonState } from "./paseo/daemon-state.ts";
 import { createSettingsCache } from "./paseo/settings-cache.ts";
@@ -55,19 +49,13 @@ export function startPlugin(server: PluginServerContext) {
     const settings = await saved();
     const row = rowsForAnyWork(evaluateAllCategories(profiles, disabledProviders, usage, settings)).find((r) => r.profile.id === profileId);
     if (!row || !isUsable(row)) throw new Error("이 프로필은 지금 쓸 수 없습니다.");
-    return sendWithProfile({ agentId, profile: row.profile, text, messageId });
+    return sendWithProfile({ paseo, agentId, profile: row.profile, text, messageId });
   });
 
   server.handle(setCategoryRpc, ({ agentId, category }, { paseo }) => setCategory(paseo, agentId, category));
   server.handle(staffRecordRpc, () => readMonths());
   server.handle(staffSpendRpc, async (_input, { paseo }) => spendReport((await paseo.config.get()).config.agentProfiles ?? [], outside().run));
 
-  const memory = createMemoryStore();
-  server.handle(memoryListRpc, (_input, { paseo }) => listMemory(memory, paseo));
-  server.handle(memoryChangeRpc, (input, { paseo }) => changeMemory(memory, paseo, input));
-  server.handle(memoryChangedSubscription, (_input, { push, signal }) => {
-    signal.addEventListener("abort", memory.subscribe(() => void push({}).catch(() => {})), { once: true });
-  });
 
   const pickerSync = startPickerSync(async () => (await policy.read())?.profileModelsOnly ?? null);
   const configListeners = new Set<() => void>([pickerSync.changed]);
@@ -83,12 +71,12 @@ export function startPlugin(server: PluginServerContext) {
 
   const moveChat = createChatMove(server, policy);
   const stops = [
-    addSessionOpening(server, policy, roster, memory),
+    addSessionOpening(server, policy, roster),
     // The order of these four counts: a reroute may have changed the model, the provider, its mode and its options.
     addCreateGuard(server, policy),
     server.addHook("agent.create.before", async ({ request }) => {
       if (request.config.internal === true || !request.config.model) return;
-      return { ...request, metadata: { ...(request.metadata ?? {}), [CREATED_MODEL_KEY]: request.config.model } };
+      return { ...request, metadata: { ...(request.metadata ?? {}), "model-router.createdModel": request.config.model } };
     }),
     server.addHook("agent.create.before", async ({ request }) => withDisallowedTools(request)),
     server.addHook("agent.create.before", async ({ request }) => withSilentTools(request)),
