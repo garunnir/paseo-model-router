@@ -1,0 +1,17 @@
+{
+  "tools": [
+    "Bash", "PowerShell", "Monitor",
+    "shell", "exec_command", "shell_command", "local_shell", "write_stdin",
+    "run_command", "run_workflow"
+  ],
+  "mcp": {
+    "paseo": ["create_terminal", "send_terminal_keys", "start_workspace_script", "update_agent", "browser_evaluate"],
+    "chrome-devtools": ["evaluate_script"],
+    "node_repl": "all",
+    "cua_repl": "all",
+    "unity-mcp": "all",
+    "unityMCP": "all",
+    "ai-game-developer": "all",
+    "blender": "all"
+  }
+}

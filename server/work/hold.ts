@@ -48,6 +48,7 @@ const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
   create_terminal: "refused",
   send_terminal_keys: "refused",
   start_workspace_script: "refused",
+  browser_evaluate: "refused",
   inbox_copy: "refused",
   notion_write: "refused",
   notion_upload_files: "refused",
@@ -78,18 +79,19 @@ const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
   list_profiles: "silent",
   list_providers: "silent",
   list_schedules: "silent",
+  // Only sealed Codex sessions have these (`hooks/file-tools.ts`).
+  read_file: "silent",
+  search_files: "silent",
+  list_files: "silent",
 };
 export const SILENT_TOOLS: readonly string[] = Object.keys(PASEO_TOOLS).filter((tool) => PASEO_TOOLS[tool] === "silent");
 
 /** Of Paseo's `ToolCallDetail`, those that only read. */
 const READS = new Set(["read", "search", "fetch"]);
-/** One file as a branch has it, with nothing around it: the checkout can be behind. Antigravity asks for this too. */
-const GIT_SHOW = /^git show [\w./~][\w./~-]*:[\p{L}\p{N}_./-]+$/u;
 
 function passes({ mcp, detail }: AgentPermissionRequest): boolean {
   if (mcp) return mcp.server === "paseo" && PASEO_TOOLS[mcp.tool] !== "refused";
-  if (!detail) return false;
-  return detail.type === "shell" ? GIT_SHOW.test(detail.command) : READS.has(detail.type);
+  return detail !== undefined && READS.has(detail.type);
 }
 
 /** The answer to what a held chat asks; null = it is the user's to answer, such as a question or a plan. */

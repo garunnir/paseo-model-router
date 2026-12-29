@@ -13,6 +13,8 @@ export interface Outside {
   readonly usageRecorder: string;
   readonly paseoBin: string;
   readonly opencodeBin: string;
+  /** Node itself, as a full path. Throws when there is none. */
+  readonly nodeBin: string;
   readonly env: Readonly<NodeJS.ProcessEnv>;
   readonly run: (command: string, args: string[], options?: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal }) => Promise<{ stdout: string }>;
 }

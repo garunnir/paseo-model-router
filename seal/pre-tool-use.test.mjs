@@ -1,0 +1,73 @@
+// The script as the providers start it.
+
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT = fileURLToPath(new URL("./pre-tool-use.mjs", import.meta.url));
+
+const BASE = fileURLToPath(new URL("../.tmp", import.meta.url));
+mkdirSync(BASE, { recursive: true });
+const dir = mkdtempSync(path.join(BASE, "hook-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+/** What it answers: null = nothing against the call. */
+function ask(provider, input, mark = "1", more = {}) {
+  const { MODEL_ROUTER_SEAL: _, ...inherited } = process.env;
+  const env = { ...inherited, ...more };
+  return new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [SCRIPT, provider], { env: mark === null ? env : { ...env, MODEL_ROUTER_SEAL: mark } }, (err, stdout, stderr) => {
+      if (err || stderr) return reject(err ?? new Error(stderr));
+      const answer = stdout.trim() ? JSON.parse(stdout) : null;
+      if (provider === "antigravity") return resolve(answer.decision === "deny" ? answer.reason : (assert.deepEqual(answer, {}), null));
+      if (!answer) return resolve(null);
+      assert.deepEqual([answer.hookSpecificOutput.hookEventName, answer.hookSpecificOutput.permissionDecision], ["PreToolUse", "deny"]);
+      resolve(answer.hookSpecificOutput.permissionDecisionReason);
+    });
+    child.stdin.end(typeof input === "string" ? input : JSON.stringify(input));
+  });
+}
+const call = (tool_name) => ({ tool_name, tool_input: { command: "git show main:a.md" } });
+const agy = (name, args = {}) => ({ toolCall: { name, args } });
+const agyMcp = (ServerName, ToolName) => agy("call_mcp_tool", { ServerName, ToolName });
+
+const REFUSED = [
+  ...["Bash", "PowerShell", "Monitor", "mcp__paseo__create_terminal", "mcp__paseo__send_terminal_keys", "mcp__paseo__start_workspace_script", "mcp__paseo__update_agent", "mcp__paseo__browser_evaluate"].map((name) => ["claude", call(name), name]),
+  ...["mcp__chrome-devtools__evaluate_script", "mcp__blender__execute_blender_code", "mcp__unity-mcp__script_eval", "mcp__unityMCP__x", "mcp__ai-game-developer__x"].map((name) => ["claude", call(name), name]),
+  ...["Bash", "shell", "exec_command", "shell_command", "local_shell", "write_stdin", "mcp__unity_mcp__script_eval", "mcp__node_repl__js", "mcp__cua_repl__x"].map((name) => ["codex", call(name), name]),
+  ...["run_command", "run_workflow"].map((name) => ["antigravity", agy(name), name]),
+  ...[["paseo", "create_terminal"], ["paseo_0a1b2c3d", "create_terminal"], ["blender_91e21b0c", "execute_blender_code"], ["chrome-devtools", "evaluate_script"]].map(([server, tool]) => ["antigravity", agyMcp(server, tool), tool]),
+];
+const PASSED = [
+  ...["Read", "Edit", "mcp__paseo__pick_model", "mcp__paseo__list_terminals", "mcp__paseo__browser_snapshot", "mcp__chrome-devtools__list_pages", "mcp__other__create_terminal"].map((name) => ["claude", call(name)]),
+  ["codex", call("mcp__paseo__read_file")],
+  ["antigravity", agy("view_file")],
+  ["antigravity", agyMcp("paseo", "create_agent")],
+];
+const UNREADABLE = [["claude", "{ broken"], ["claude", ""], ["codex", {}], ["antigravity", {}], ["antigravity", agy("call_mcp_tool")], ["antigravity", agyMcp("paseo")],
+  ...["mcp__", "mcp__paseo", "mcp__paseo__", "mcp____create_terminal", "mcp__ __x"].map((name) => ["claude", call(name)]),
+  ...[["", "x"], ["paseo", ""], [" ", "x"], [1, "x"], ["paseo", null], [["paseo"], "create_terminal"]].map(([server, tool]) => ["antigravity", agyMcp(server, tool)])];
+
+describe("the hook of the seal", { concurrency: 8 }, () => {
+  for (const [provider, input, name] of REFUSED) {
+    it(`${provider} refuses ${name}`, async () => assert.ok((await ask(provider, input)).startsWith(`[orche-seal: ${name.replace(/^mcp__.+?__/, "")}] `)));
+  }
+  for (const [provider, input] of PASSED) it(`${provider} lets ${JSON.stringify(input).slice(0, 80)} pass`, async () => assert.equal(await ask(provider, input), null));
+  for (const [provider, input] of UNREADABLE) {
+    it(`${provider} refuses what it cannot read: ${JSON.stringify(input)}`, async () => assert.match(await ask(provider, input), /unreadable call/));
+  }
+  it("writes down what it judged where it is told to, and answers the same when it cannot", async () => {
+    const log = path.join(dir, "hook.jsonl");
+    for (const [name, mark] of [["Bash", "1"], ["Read", "1"], ["Bash", null]]) await ask("claude", call(name), mark, { MODEL_ROUTER_SEAL_LOG: log });
+    assert.deepEqual(readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line).refused), ["Bash", null]);
+    assert.match(await ask("claude", call("Bash"), "1", { MODEL_ROUTER_SEAL_LOG: dir }), /orche-seal: Bash/);
+  });
+  it("says nothing in a session without the mark, whatever the call", async () => {
+    for (const mark of [null, "", "0"]) {
+      assert.deepEqual(await Promise.all([REFUSED[0], REFUSED.at(-1), ...UNREADABLE.slice(0, 4)].map(([provider, input]) => ask(provider, input, mark))), Array(6).fill(null));
+    }
+  });
+});

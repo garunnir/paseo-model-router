@@ -9,6 +9,8 @@ import { pluginDir } from "../paseo/plugin-dir.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { pendingSwitches } from "../pending-switch.ts";
 import { sessionParts, type SessionTool } from "../session-parts.ts";
+import { isSealed, sealedLaunch } from "../work/seal.ts";
+import { createFileTools } from "./file-tools.ts";
 import { createForgetTool } from "./forget-tool.ts";
 import { createPickModelTool } from "./pick-model-tool.ts";
 import { createRememberTool } from "./remember-tool.ts";
@@ -27,6 +29,7 @@ export function addSessionOpening(
     remember_instruction: createRememberTool(memory),
     forget_instruction: createForgetTool(memory),
     work_page: createWorkPageTool(),
+    ...createFileTools(),
   };
   return server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     if (request.purpose === "history") return;
@@ -40,9 +43,11 @@ export function addSessionOpening(
     }
     // After the wait above: the policy is read in there.
     const given = await sessionParts(request, model ? [model] : [], { policy: policy.read, roster: roster.read, memory, dir: pluginDir() });
-    if (given.parts.length === 0) return;
+    const seal = isSealed(request) ? await sealedLaunch(request) : null;
+    if (given.parts.length === 0 && !seal) return;
     return {
       ...request,
+      ...seal,
       tools: [...request.tools, ...given.tools.map((name) => tools[name])],
       appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...given.parts.map((part) => part.text)],
     };

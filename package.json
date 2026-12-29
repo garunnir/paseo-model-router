@@ -14,13 +14,14 @@
     "client/",
     "prompts/",
     "rules/",
+    "seal/",
     "server/",
     "shared/"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "try-mode": "node --experimental-strip-types server/try-mode.ts",
-    "test": "node --experimental-strip-types --test \"server/**/*.test.ts\" \"shared/**/*.test.ts\" \"client/**/*.test.ts\""
+    "test": "node --experimental-strip-types --test \"server/**/*.test.ts\" \"shared/**/*.test.ts\" \"client/**/*.test.ts\" \"seal/**/*.test.mjs\""
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.20.3",

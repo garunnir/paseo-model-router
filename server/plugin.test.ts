@@ -23,7 +23,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const installedFrom = (dir: string, paseoHome = home) => writeFileSync(path.join(paseoHome, "config.json"), JSON.stringify({ plugins: { "model-router": { path: dir } } }));
 // The plugin reads its own texts from the folder it is installed from.
 const INSTALLED = path.join(home, "plugin");
-for (const texts of ["prompts", "rules"]) cpSync(path.join(ROOT, texts), path.join(INSTALLED, texts), { recursive: true });
+for (const part of ["prompts", "rules", "seal"]) cpSync(path.join(ROOT, part), path.join(INSTALLED, part), { recursive: true });
 installedFrom(INSTALLED);
 const memoryFile = path.join(home, "plugin-data", "model-router", "memory.json");
 
@@ -318,7 +318,7 @@ describe("session open", () => {
     for (const dir of [saved, path.dirname(memoryThere), path.dirname(memoryFile)]) mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(saved, "roster.json"), JSON.stringify({ version: 1, values: { staff } }));
     const damaged = path.join(home, "damaged-plugin");
-    cpSync(path.join(ROOT, "prompts"), path.join(damaged, "prompts"), { recursive: true });
+    for (const part of ["prompts", "seal"]) cpSync(path.join(ROOT, part), path.join(damaged, part), { recursive: true });
     writeFileSync(path.join(damaged, "rules"), "a file where the folder should be");
     const document = (policy: object) => JSON.stringify({ version: ROUTER_SETTINGS_VERSION, values: { ...DEFAULT_ROUTER_SETTINGS, ...policy } });
     const off = { injectSystemPromptHint: false };
@@ -379,6 +379,32 @@ describe("session open", () => {
       installedFrom(INSTALLED);
       rmSync(elsewhere, { recursive: true, force: true });
     }
+  });
+  it("an orchestrator opens sealed, with or without a page, and Codex then gets tools to read files", async () => {
+    const plugin = start({});
+    const FILES = ["read_file", "search_files", "list_files"];
+    const opened = async (category: string, request: object = {}) => {
+      const { env, wrap, tools } = await plugin.open({ env: { OWN: "1" }, metadata: { "model-router.category": category }, ...request });
+      return { env, wrap, files: tools.map((tool: any) => tool.name).filter((name: string) => FILES.includes(name)) };
+    };
+    const sealed = { OWN: "1", MODEL_ROUTER_SEAL: "1" };
+    assert.deepEqual(await opened("orche"), { env: sealed, wrap: undefined, files: [] });
+    assert.deepEqual(await opened("orche", { provider: "codex" }), { env: sealed, wrap: undefined, files: FILES });
+    const queue = { "sq.run": "1", "model-router.category": "orche" };
+    assert.deepEqual(await opened("orche", { provider: "codex", labels: queue, metadata: {} }), { env: sealed, wrap: undefined, files: FILES });
+    assert.ok((await opened("orche", { provider: "opencode" })).wrap);
+    // The same chat, given another category: Paseo opens it again with its own environment.
+    for (const provider of ["codex", "opencode"]) assert.deepEqual(await opened("dev", { provider }), { env: { OWN: "1" }, wrap: undefined, files: [] });
+    // Nobody would refuse it anything, so it does not open; the others do.
+    installedFrom(path.join(home, "nowhere"));
+    try {
+      for (const provider of ["claude", "opencode"]) await assert.rejects(opened("orche", { provider }), /not opened, as nothing would seal it/);
+      await opened("dev");
+    } finally {
+      installedFrom(INSTALLED);
+    }
+    // Counted as `orche` by default, and neither is one.
+    for (const other of [{ workspaceId: null, labels: {}, metadata: {} }, { purpose: "history" }]) assert.deepEqual(await opened("orche", { provider: "codex", ...other }), { env: { OWN: "1" }, wrap: undefined, files: [] });
   });
   it("the hint can be switched off, and the tools stay", async () => {
     const request = await start({ policy: { injectSystemPromptHint: false } }).open();
