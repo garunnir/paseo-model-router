@@ -86,12 +86,34 @@ const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
   search_files: "silent",
   list_files: "silent",
 };
-export const SILENT_TOOLS: readonly string[] = Object.keys(PASEO_TOOLS).filter((tool) => PASEO_TOOLS[tool] === "silent");
+
+/**
+ * What only reads in Atom, the user's knowledge base (the plugin `atom` attaches the server). A held chat gets these, approved
+ * beforehand like the silent ones above. Here the permitted are named: a new tool of Atom may write. `evaluate_cards` is left
+ * out because it sends cards to an outside service.
+ */
+const ATOM_READS: ReadonlySet<string> = new Set([
+  "get_card",
+  "get_backlinks",
+  "get_node",
+  "list_children",
+  "get_tree",
+  "compile_subtree",
+  "search_cards",
+  "get_card_neighbors",
+  "list_cards_to_check",
+]);
+
+export const SILENT_TOOLS: readonly { server: string; tool: string }[] = [
+  ...Object.keys(PASEO_TOOLS).filter((tool) => PASEO_TOOLS[tool] === "silent").map((tool) => ({ server: "paseo", tool })),
+  ...[...ATOM_READS].map((tool) => ({ server: "atom", tool })),
+];
 
 /** Of Paseo's `ToolCallDetail`, those that only read. */
 const READS = new Set(["read", "search", "fetch"]);
 
 function passes({ mcp, detail }: AgentPermissionRequest): boolean {
+  if (mcp?.server === "atom") return ATOM_READS.has(mcp.tool);
   if (mcp) return mcp.server === "paseo" && PASEO_TOOLS[mcp.tool] !== "refused";
   return detail !== undefined && READS.has(detail.type);
 }
