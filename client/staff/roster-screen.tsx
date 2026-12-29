@@ -16,6 +16,7 @@ import { rolesText } from "../labels.ts";
 import { useMonthRecords, useProfileRows, useSpend } from "../profile-queries.ts";
 import { canPickPicture } from "../web/portrait-file.ts";
 import { StaffCardView } from "./roster-card.tsx";
+import { TextButton } from "./buttons.tsx";
 import { UrgentBar } from "./urgent-bar.tsx";
 import { useRosterEdits } from "./use-roster-edits.ts";
 
@@ -48,6 +49,8 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
   });
 
   const nowMs = useMinute();
+  /** Off whenever the roster opens: the cards then only show. */
+  const [editing, setEditing] = useState(false);
   // What a press was answered with holds until the preview that was shown then is replaced.
   const [pressed, setPressed] = useState<{ urgent: UrgentState; over: PreviewSnapshot | undefined } | null>(null);
   const urgent = (pressed?.over === preview.shown ? pressed?.urgent : null) ?? preview.shown?.urgent ?? NOT_URGENT;
@@ -89,11 +92,6 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
 
   return (
     <ScrollView style={page} contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 16 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
-        {canPickPicture
-          ? "사진을 누르면 이미지를 올릴 수 있고, 별명과 특기는 눌러서 바로 고칩니다."
-          : "별명과 특기는 눌러서 고칩니다. 사진은 데스크톱 앱에서 올릴 수 있습니다."}
-      </Text>
       {preview.shown ? (
         <UrgentBar
           preview={preview.shown}
@@ -121,11 +119,23 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
           {`${monthLabel(month.month)} 기록 누락 ${month.gaps.length}건, 확정 보류: ${month.gaps.slice(0, 3).join(" · ")}`}
         </Text>
       ))}
-      {awards.length > 0 ? (
-        <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>
-          {`🏆 이달의 직원 — ${awards.map((award) => `${monthLabel(award.month)} ${award.name}`).join(" · ")}`}
-        </Text>
-      ) : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+          {awards.length > 0 ? (
+            <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>
+              {`🏆 이달의 직원 — ${awards.map((award) => `${monthLabel(award.month)} ${award.name}`).join(" · ")}`}
+            </Text>
+          ) : null}
+          {editing ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+              {canPickPicture
+                ? "사진을 누르면 이미지를 올릴 수 있고, 별명과 특기는 눌러서 바로 고칩니다."
+                : "별명과 특기는 눌러서 고칩니다. 사진은 데스크톱 앱에서 올릴 수 있습니다."}
+            </Text>
+          ) : null}
+        </View>
+        <TextButton label={editing ? "편집 완료" : "프로필 편집"} theme={theme} tone={editing ? "accent" : "quiet"} onPress={() => setEditing(!editing)} />
+      </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
         {cards.map((card) => {
           const own = rows.filter((row) => staffKey(row.profile.model) === card.key);
@@ -138,6 +148,7 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
               nowMs={nowMs}
               theme={theme}
               compact={layout.compact}
+              editing={editing}
               months={months.slice(-SHOWN_MONTHS)}
               award={latestAward?.key === card.key ? latestAward.month : null}
               rows={own}

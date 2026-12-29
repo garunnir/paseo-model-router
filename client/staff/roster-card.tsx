@@ -3,7 +3,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { type AgentRef, useAgent } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import type { SpendReport } from "../../shared/spend.ts";
@@ -23,12 +23,14 @@ const MAX_WORK_LINES = 4;
 const SLOT_LABEL: Record<PortraitSlot, string> = { portrait: "기본", restingPortrait: "쉬는 중", busyPortrait: "바쁨" };
 const STATE_LABEL: Record<StaffState["kind"], string> = { urgent: "긴급 바쁨 · 비상 투입", working: "바쁨", resting: "쉬는 중", plain: "기본" };
 
-export function StaffCardView({ card, state, nowMs, theme, compact, months, award, rows, spend, roles, work, onUpdate, onOpenAgent }: {
+export function StaffCardView({ card, state, nowMs, theme, compact, editing, months, award, rows, spend, roles, work, onUpdate, onOpenAgent }: {
   card: StaffCard;
   state: StaffState;
   nowMs: number;
   theme: PluginTheme;
   compact: boolean;
+  /** Whether the pictures, the nickname and the specialty can be changed; otherwise the card only shows. */
+  editing: boolean;
   months: readonly MonthRecord[];
   /** The month this employee won, when it is the latest award. */
   award: string | null;
@@ -44,11 +46,16 @@ export function StaffCardView({ card, state, nowMs, theme, compact, months, awar
   const [uploading, setUploading] = useState(false);
   /** Null = the picture goes by what the employee is doing. */
   const [viewed, setViewed] = useState<PortraitSlot | null>(null);
+  useEffect(() => {
+    if (!editing) setViewed(null);
+  }, [editing]);
   // The picture that is seen is the one that is changed or taken away.
-  const slot = viewed ?? slotFor(card, state.kind);
+  const slot = (editing ? viewed : null) ?? slotFor(card, state.kind);
   const urgent = state.kind === "urgent";
   const stateColor = { urgent: theme.colors.statusDanger, working: theme.colors.foreground, resting: theme.colors.statusSuccess, plain: theme.colors.foregroundMuted }[state.kind];
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
+  /** Lines the plain texts up with the text inside the fields. */
+  const inset = { paddingHorizontal: editing ? 8 : 0 };
 
   const upload = async () => {
     setUploading(true);
@@ -61,6 +68,30 @@ export function StaffCardView({ card, state, nowMs, theme, compact, months, awar
       setUploading(false);
     }
   };
+
+  const picture = (
+    <>
+      <Portrait face={{ ...card, portrait: card[slot] }} size={112} />
+      {award ? (
+        <View
+          accessibilityLabel={`${monthLabel(award)} 이달의 직원`}
+          style={{
+            position: "absolute",
+            top: -6,
+            right: -6,
+            paddingHorizontal: 7,
+            paddingVertical: 3,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            backgroundColor: theme.colors.surface0,
+          }}
+        >
+          <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "700" }}>{`🏆 ${Number(award.slice(5))}월`}</Text>
+        </View>
+      ) : null}
+    </>
+  );
 
   return (
     <View
@@ -85,81 +116,79 @@ export function StaffCardView({ card, state, nowMs, theme, compact, months, awar
           </>
         ) : null}
       </View>
-      <View accessibilityRole="radiogroup" accessibilityLabel={`${card.name} 사진`} style={{ flexDirection: "row", borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, overflow: "hidden" }}>
-        {[null, ...PORTRAIT_SLOTS].map((option) => (
-          <Pressable
-            key={option ?? "auto"}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: viewed === option }}
-            onPress={() => setViewed(option)}
-            style={{ flex: 1, alignItems: "center", paddingVertical: 5, backgroundColor: viewed === option ? theme.colors.surface2 : "transparent" }}
-          >
-            <Text style={{ color: viewed === option ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 12, fontWeight: viewed === option ? "600" : "400" }}>
-              {option ? SLOT_LABEL[option] : "자동"}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      {editing ? (
+        <View accessibilityRole="radiogroup" accessibilityLabel={`${card.name} 사진`} style={{ flexDirection: "row", borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, overflow: "hidden" }}>
+          {[null, ...PORTRAIT_SLOTS].map((option) => (
+            <Pressable
+              key={option ?? "auto"}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: viewed === option }}
+              onPress={() => setViewed(option)}
+              style={{ flex: 1, alignItems: "center", paddingVertical: 5, backgroundColor: viewed === option ? theme.colors.surface2 : "transparent" }}
+            >
+              <Text style={{ color: viewed === option ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 12, fontWeight: viewed === option ? "600" : "400" }}>
+                {option ? SLOT_LABEL[option] : "자동"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <View style={{ flexDirection: "row", gap: 14 }}>
         <View style={{ gap: 6, alignItems: "center" }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${card.name} ${SLOT_LABEL[slot]} 사진 올리기`}
-            disabled={!canPickPicture || uploading}
-            onPress={() => void upload()}
-            style={{ opacity: uploading ? 0.5 : 1 }}
-          >
-            <Portrait face={{ ...card, portrait: card[slot] }} size={112} />
-            {award ? (
-              <View
-                accessibilityLabel={`${monthLabel(award)} 이달의 직원`}
-                style={{
-                  position: "absolute",
-                  top: -6,
-                  right: -6,
-                  paddingHorizontal: 7,
-                  paddingVertical: 3,
-                  borderRadius: 10,
-                  borderWidth: 1,
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.surface0,
-                }}
+          {editing ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${card.name} ${SLOT_LABEL[slot]} 사진 올리기`}
+                disabled={!canPickPicture || uploading}
+                onPress={() => void upload()}
+                style={{ opacity: uploading ? 0.5 : 1 }}
               >
-                <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "700" }}>{`🏆 ${Number(award.slice(5))}월`}</Text>
-              </View>
-            ) : null}
-          </Pressable>
-          {card[slot] ? (
-            <Pressable accessibilityRole="button" hitSlop={6} onPress={() => void onUpdate({ [slot]: null })}>
-              <Text style={muted}>사진 지우기</Text>
-            </Pressable>
-          ) : canPickPicture ? (
-            <Text style={muted}>눌러서 사진 추가</Text>
+                {picture}
+              </Pressable>
+              {card[slot] ? (
+                <Pressable accessibilityRole="button" hitSlop={6} onPress={() => void onUpdate({ [slot]: null })}>
+                  <Text style={muted}>사진 지우기</Text>
+                </Pressable>
+              ) : canPickPicture ? (
+                <Text style={muted}>눌러서 사진 추가</Text>
+              ) : (
+                <Text style={muted}>사진 없음</Text>
+              )}
+            </>
           ) : (
-            <Text style={muted}>사진 없음</Text>
+            <View>{picture}</View>
           )}
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-          <EditableText
-            value={card.nickname}
-            placeholder="별명 짓기"
-            label={`${card.modelLabel} 별명`}
-            maxLength={24}
-            theme={theme}
-            size={17}
-            onSave={(nickname) => onUpdate({ nickname })}
-          />
-          <Text style={{ ...muted, paddingHorizontal: 8 }}>{card.modelLabel}</Text>
-          <EditableText
-            value={card.specialty}
-            placeholder="특기 적기"
-            label={`${card.name} 특기`}
-            maxLength={80}
-            theme={theme}
-            size={13}
-            onSave={(specialty) => onUpdate({ specialty })}
-          />
-          <Text style={{ ...muted, paddingHorizontal: 8 }}>
+          {editing ? (
+            <EditableText
+              value={card.nickname}
+              placeholder="별명 짓기"
+              label={`${card.modelLabel} 별명`}
+              maxLength={24}
+              theme={theme}
+              size={17}
+              onSave={(nickname) => onUpdate({ nickname })}
+            />
+          ) : (
+            <Text style={{ color: theme.colors.foreground, fontSize: 17, fontWeight: "700" }}>{card.name}</Text>
+          )}
+          <Text style={{ ...muted, ...inset }}>{card.modelLabel}</Text>
+          {editing ? (
+            <EditableText
+              value={card.specialty}
+              placeholder="특기 적기"
+              label={`${card.name} 특기`}
+              maxLength={80}
+              theme={theme}
+              size={13}
+              onSave={(specialty) => onUpdate({ specialty })}
+            />
+          ) : card.specialty ? (
+            <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{card.specialty}</Text>
+          ) : null}
+          <Text style={{ ...muted, ...inset }}>
             {roles ? `자동 배정: ${roles}` : "자동 배정 안 함"}
           </Text>
         </View>
