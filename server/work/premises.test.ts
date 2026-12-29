@@ -8,7 +8,7 @@ import path from "node:path";
 import { addAbortSignal, Readable } from "node:stream";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { testFolder } from "../test-folder.ts";
-import { checkPremises, havePremises, LIMITS, premisesAtPick } from "./premises.ts";
+import { checkEnd, checkPremises, havePremises, LIMITS, premisesAtPick } from "./premises.ts";
 
 const root = testFolder();
 const folder = path.join(root, "values");
@@ -62,15 +62,58 @@ describe("a measurement against its row", () => {
     assert.equal(refusal, undefined);
     assert.match(notes.join(), /Not measured yet: C\.ray max in m\. Tell the unit/);
   });
-  it("past a kill line is told at a write, on the line is not; the picks are not held for that", async () => {
+  it("past a kill line holds the picks for building and is told at a write; on the line does neither", async () => {
     today();
     const LINE = KILL.replace("300", "700");
     measured("u", [value("C.ray", 700)]);
-    assert.equal(await write(null, block(LINE)), "");
-    measured("u", [value("C.ray", 701)]);
-    assert.match(await write(null, block(LINE)), /kill line > 700 m max was passed, 701 m max \(u\.values\.json\)$/);
-    assert.deepEqual(await picks(block(LINE)), { notes: [] });
-    assert.match(await write(null, block(LINE.replace("> 700", "< 800"))), /kill line < 800 m/);
+    const LOW = LINE.replace("> 700", "< 700");
+    for (const line of [LINE, LOW]) {
+      assert.equal(await write(null, block(line)), "");
+      assert.deepEqual(await picks(block(line)), { notes: [] });
+    }
+    for (const [line, of, says] of [[LINE, 700.001, "> 700 m max was passed, 700.001 m"], [LOW, 699.999, "< 700 m max was passed, 699.999 m"]] as const) {
+      measured("u", [value("C.ray", of)]);
+      const passed = `C.ray: kill line ${says} max (u.values.json). Only the user lifts it, by moving or removing the line in a turn started by a message they typed; no cause or review does`;
+      const warning = `${passed}. Until then: no dev pick that builds`;
+      assert.equal(await write(null, block(line)), `\nPremise block:\n- ${warning}`);
+      // The refusal says once that nobody builds.
+      assert.deepEqual(await picks(block(line)), { refusal: `Nobody was picked: the premise block of your work page is unresolved, so no dev pick that builds. Read-only and orche picks pass.\n- ${passed}`, notes: [] });
+      assert.deepEqual(await premisesAtPick(block(line), true), { notes: [warning] });
+    }
+  });
+  it("past a kill line it stays so whatever cause, review or later value there is; another unit or statistic passes none", async () => {
+    today();
+    measured("u", [value("C.ray", 667)]);
+    measured("v", [value("C.ray", 1)]);
+    for (const rows of [[], [INSIDE], ["cause C.ray | open:u2"], [OUTSIDE, "review Assets/Camera/View.cs:87 | x"]]) assert.match((await picks(block(KILL, ...rows))).refusal ?? "", /kill line > 300 m max was passed, 667 m/);
+    const { refusal = "" } = await picks(block(KILL, RAY, OUTSIDE));
+    assert.match(refusal, /kill line[^]*Review due/);
+    for (const other of [{ valid: false }, { side: "now" }]) {
+      measured("u", [value("C.ray", 667, other)]);
+      assert.equal((await picks(block(KILL))).refusal, undefined);
+    }
+    for (const other of [{ unit: "km" }, { stat: "mean" }]) {
+      measured("u", [value("C.ray", 667, other)]);
+      const { refusal } = await picks(block(KILL));
+      assert.match(refusal ?? "", /Add `cause C\.ray/);
+      assert.doesNotMatch(refusal ?? "", /was passed/);
+    }
+  });
+  it("past a kill line it holds also beside a file or a row that cannot be read, and both are told", async () => {
+    today();
+    measured("u", [value("C.ray", 667)]);
+    measured("bad", "{");
+    assert.match(await write(block(KILL), block(KILL)), /was passed, 667 m.*Until then: no dev pick that builds\n- Values not read: bad\.values\.json/);
+    for (const [page, why] of [[block(KILL, RAY), /not checked: bad\.values\.json/], [block(KILL, "assume C.x"), /not checked: assume C\.x: no statistic/]] as const) {
+      const { refusal = "" } = await picks(page);
+      assert.match(refusal, /was passed, 667 m/);
+      // What stops nobody while something cannot be read is not given as a reason.
+      assert.doesNotMatch(refusal, /assumed/);
+      const { refusal: none, notes } = (await premisesAtPick(page, true))!;
+      assert.deepEqual([none, notes.length], [undefined, 2]);
+      assert.match(notes[0], /was passed, 667 m.*Until then: no dev pick that builds$/);
+      assert.match(notes[1], why);
+    }
   });
 });
 
@@ -152,7 +195,7 @@ describe("what is read of the folder a page names", () => {
     const opened = mock.method(fsPromises, "opendir").mock;
     syncBuiltinESMExports();
     try {
-      await assert.rejects(premisesAtPick(block(RAY), false), /was not read within 2 s/);
+      assert.match((await picks(block(RAY))).notes.join(), /not checked: .*was not read within 2 s/);
       answer();
       await new Promise((done) => setTimeout(done, 100));
       assert.equal(opened.callCount(), 0);
@@ -162,7 +205,7 @@ describe("what is read of the folder a page names", () => {
       syncBuiltinESMExports();
     }
   });
-  it("a folder that does not answer is no evidence at all: the check says so instead of refusing, and reads nothing after that", { timeout: 20_000 }, async () => {
+  it("a folder that does not answer is one that cannot be read: only the user moves a number, other writes go on, and nothing is read after that", { timeout: 20_000 }, async () => {
     for (const unit of ["u", "v", "w"]) measured(unit, [value("C.ray", 667)]);
     const alive = setInterval(() => {}, 100);
     let answer = () => {};
@@ -177,7 +220,9 @@ describe("what is read of the folder a page names", () => {
     });
     syncBuiltinESMExports();
     try {
-      await assert.rejects(checkPremises(block(RAY), block(RAY.replace("225", "667")), "me", byAgent), /was not read within 2 s$/);
+      const [moved, byThem, other] = await Promise.allSettled([write(block(RAY), block(RAY.replace("225", "667"))), write(block(RAY), block(RAY.replace("225", "667")), byUser), write(block(RAY), block(RAY, INSIDE))]);
+      assert.match(String((moved as PromiseRejectedResult).reason), /assume C\.ray: changed or removed/);
+      for (const written of [byThem, other]) assert.match((written as PromiseFulfilledResult<string>).value, /Values not read: .*was not read within 2 s/);
       answer();
       await new Promise((done) => setTimeout(done, 100));
       assert.ok(opened.length <= 1, String(opened));
@@ -194,7 +239,7 @@ describe("what is read of the folder a page names", () => {
     mock.method(fs, "createReadStream", (file: string, { signal }: { signal: AbortSignal }) => (opened.push(path.basename(file)), addAbortSignal(signal, new Readable({ read() {} }))));
     syncBuiltinESMExports();
     try {
-      await assert.rejects(premisesAtPick(block(RAY), false), /was not read within 2 s$/);
+      assert.match((await picks(block(RAY))).notes.join(), /not checked: .*was not read within 2 s$/);
       await new Promise((done) => setTimeout(done, 100));
       assert.deepEqual(opened, ["u.values.json"]);
     } finally {
@@ -269,6 +314,31 @@ describe("the user's rows", () => {
       rmSync(path.join(folder, "u.values.json"));
     }
     await passes(block(RAY, OUTSIDE, "review Assets/Camera/View.cs:87 | x"), block(RAY));
+  });
+  it("a page that has any of them is ended only by the user, measured or not; one without them by anyone", async () => {
+    const bare = (...rows: string[]) => ["```premise", ...rows, "```"].join("\n");
+    for (const [page, rows] of [
+      [bare(goal), "goal frame"], [bare(RAY), "assume C.ray"], [bare(KILL), "kill C.ray"], [bare(`values ${folder}`), "values"], [bare("scope Assets"), "scope"], [block(goal, KILL, INSIDE), "goal frame, kill C.ray, values, scope"],
+      // What can be read of a block that is broken counts.
+      [bare("kill C.x", goal), "goal frame"], [`\`\`\`premise\n${goal}`, "goal frame"],
+    ] as const) {
+      assert.equal(await checkEnd(page, byAgent), `nothing was deleted, the premise block has rows that are the user's: ${rows}. That takes a turn started by a message the user typed; an answer in a dialog is none`);
+      assert.equal(await checkEnd(page, byUser), null);
+    }
+    const nobody = async () => assert.fail("nobody needs to ask who started the turn");
+    for (const page of [bare(), bare(INSIDE), bare(OUTSIDE, "review Assets/Camera/View.cs:87 | x"), bare("kill C.x"), "no block"]) assert.equal(await checkEnd(page, nobody), null);
+  });
+  it("who started the turn has to be told: a lookup that fails or is late lets neither a change nor an end through", { timeout: 20_000 }, async () => {
+    const alive = setInterval(() => {}, 100);
+    try {
+      for (const [typed, why] of [[async () => { throw new Error("no timeline"); }, "no timeline"], [() => new Promise<never>(() => {}), "who started this turn was not told within 2 s"]] as const) {
+        const says = new RegExp(`an answer in a dialog is none \\(${why}: try again\\)$`);
+        const [ended] = await Promise.all([checkEnd(block(goal), typed), refuses("```premise\nscope a\n```", "no block", says, typed)]);
+        assert.match(ended ?? "", says);
+      }
+    } finally {
+      clearInterval(alive);
+    }
   });
 });
 

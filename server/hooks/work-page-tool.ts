@@ -1,7 +1,7 @@
 import { defineAgentTool } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { canBeHeld } from "../../shared/session-category.ts";
-import { checkPremises, havePremises, notChecked } from "../work/premises.ts";
+import { checkEnd, checkPremises, havePremises, notChecked } from "../work/premises.ts";
 import { endWorkPage, namedPage, PAGE_MAX_BYTES, readWorkPage, writeWorkPage } from "../work/work-pages.ts";
 import { REFUSED_HERE } from "../work/work-prompt.ts";
 import { latestTypedMessage } from "../memory/latest-typed.ts";
@@ -20,12 +20,18 @@ export function createWorkPageTool() {
     }),
     async execute({ action, text, revision, work }, { agent, paseo }) {
       const pageFor = (chat: Chat) => (work === undefined ? chat.page : namedPage(chat.project, work));
+      const typedByUser = async () => (await latestTypedMessage(paseo, agent.id)) !== null;
       try {
         if ((action === "write") !== (text !== undefined)) throw new Error("`text` goes with write, and only with it");
         if (action === "end") {
           const letsGo = await endWork(agent, paseo, async (chat) => {
             const page = pageFor(chat);
-            await endWorkPage(page, revision);
+            // Unlike a write, an end is refused when the check fails: nothing brings the page back.
+            const check = async (before: string | null) => {
+              const refusal = await checkEnd(before, typedByUser);
+              if (refusal) throw new Error(refusal);
+            };
+            await endWorkPage(page, revision, (before) => (havePremises(before) ? () => check(before) : null));
             return page;
           });
           if (!letsGo) return { text: "Page deleted." };
@@ -39,8 +45,6 @@ export function createWorkPageTool() {
         }
         let premises = "";
         const check = async (before: string | null) => {
-          // A turn that cannot be told is not the user's.
-          const typedByUser = async () => (await latestTypedMessage(paseo, agent.id).catch(() => null)) !== null;
           const { refusal, note } = await checkPremises(before, text ?? "", agent.id, typedByUser).catch((err) => ({ refusal: undefined, note: `\n${notChecked(String(err?.message))}` }));
           if (refusal) throw new Error(refusal);
           premises = note;

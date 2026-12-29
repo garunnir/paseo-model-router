@@ -1,8 +1,9 @@
 // The premises of a work: its goal, assumptions and kill lines, as rows of one optional block in its page, held against what the
 // measuring units wrote (`<unit>.values.json`). What it holds is the act, a `dev` pick that builds; of what is written it
-// refuses only what cannot be compared, and what is the user's to change. Nothing of a comparison is kept: it is made from the
-// files at each write and each pick. The block helps an orchestrator that wants to keep to it; whoever does not leaves it out,
-// so nothing here guards against that. The form of a row is told only when one is refused or missing.
+// refuses only what cannot be compared, and what is the user's to change, which the end of a page with such rows is too.
+// Nothing of a comparison is kept: it is made from the files at each write and each pick. The block helps an orchestrator that
+// wants to keep to it; whoever does not leaves it out, so nothing here guards against that. The form of a row is told only when
+// one is refused or missing.
 
 import { createReadStream } from "node:fs";
 import { lstat, opendir } from "node:fs/promises";
@@ -24,6 +25,7 @@ const FORM = {
 } as const;
 const QUESTIONS = "Who owns this value? Would removing the dependency be simpler than correcting the value? What other way leads to the goal?";
 const USERS = "That takes a turn started by a message the user typed; an answer in a dialog is none";
+const HELD = ". Until then: no dev pick that builds";
 
 type Amount = { value: number; unit: string };
 type Goal = { kind: "goal"; name: string; stat: string; today: number | null; limit: Amount };
@@ -209,9 +211,9 @@ async function readFolder(folder: string, signal: AbortSignal): Promise<Values> 
   return values;
 }
 
-/** Throws only when the folder does not answer in time, which says nothing of what is in it. What cannot be read is in the answer. */
+/** What cannot be read is in the answer, a folder that is late as well: that says nothing of what is in it. */
 const readValues = async (folder: string | null): Promise<Values> =>
-  folder === null ? noValues() : inTime(`${folder} was not read`, (signal) => readFolder(folder, signal));
+  folder === null ? noValues() : inTime(`${folder} was not read`, (signal) => readFolder(folder, signal)).catch((err: Error) => noValues(err.message));
 
 /** A path out of the repository, or one that goes up on its way, is in no scope. */
 function isInScope(at: string, scope: string[]): boolean {
@@ -224,6 +226,7 @@ function isInScope(at: string, scope: string[]): boolean {
 function survey(block: Block, { measured }: Values) {
   /** Rows that a measurement does not fit and that no cause explains. */
   const off: string[] = [];
+  /** Kill lines that a measurement passed. No other row undoes that, nor a value in another file. */
   const crossed: string[] = [];
   const unmeasured: Criterion[] = [];
   /** Causes outside the scope that nobody reviewed. */
@@ -240,7 +243,7 @@ function survey(block: Block, { measured }: Values) {
       const says = `${row.name}: ${row.kind === "assume" ? `assumed ${line} ${unit} ±${row.percent}%` : `kill line ${row.op} ${line} ${unit}`} ${row.stat}`;
       if (its.length === 0) unmeasured.push(row);
       if (misfits.length > 0 && !block.named.has(`cause ${row.name}`)) off.push(`${says}, measured ${told(misfits)}. Add \`cause ${row.name} | <path>:<line>\`, or \`open:<unit>\` for the line while a unit measures it`);
-      if (past.length > 0) crossed.push(`${says} was passed, ${told(past)}`);
+      if (past.length > 0) crossed.push(`${says} was passed, ${told(past)}. Only the user lifts it, by moving or removing the line in a turn started by a message they typed; no cause or review does`);
     } else if (row.kind === "cause" && row.at !== null && block.scope.length > 0 && !isInScope(row.at, block.scope) && !block.named.has(`review ${row.at}`)) {
       due.push(`Review due: the cause of ${row.name}, ${row.at}, is outside the scope. Hand it to a readOnly pick and ask: ${QUESTIONS} Then add \`review ${row.at} | <its agent ID>\``);
     }
@@ -254,7 +257,7 @@ function askValues(folder: string | null, rows: Criterion[]): string {
     `${JSON.stringify(example)}, one name for each statistic, side "now" for today's value`;
 }
 
-/** What a write changes of the rows that are the user's. */
+/** The rows that are the user's and that a write changes, or takes away. */
 function usersChanges(before: Block, after: Block, { measured, broken }: Values): string[] {
   const changes = rowsOf(before).filter((row) => {
     const next = after.named.get(keyOf(row));
@@ -263,19 +266,30 @@ function usersChanges(before: Block, after: Block, { measured, broken }: Values)
     return row.kind === "goal" || !next || broken.length > 0 || measured.some(({ side, name }) => side === "new" && name === row.name);
   }).map(keyOf);
   for (const key of ["values", "scope"] as const) if (before[key]?.length && !same(before[key], after[key])) changes.push(key);
-  return changes.map((what) => `${what}: changed or removed. ${USERS}`);
+  return changes;
+}
+
+/** Why these rows of the user's stay as they are, null when they need not. Who started the turn has to be known for that: an answer that is late or fails is none. */
+async function whyNot(users: string[], typedByUser: () => Promise<boolean>): Promise<string | null> {
+  if (users.length === 0) return null;
+  try {
+    return (await inTime("who started this turn was not told", typedByUser)) ? null : USERS;
+  } catch (err) {
+    return `${USERS} (${(err as Error).message}: try again)`;
+  }
 }
 
 /** What a gate that fails says; the tool then goes on as if there were no block. */
 export const notChecked = (why: string) => `The premise block was not checked: ${why}`;
 
-/** The page held against the one it replaces: why it is refused, or what the writer is to know, "" for nothing. Throws when the check cannot be made. */
+/** The page held against the one it replaces: why it is refused, or what the writer is to know, "" for nothing. */
 export async function checkPremises(beforePage: string | null, page: string, agent: string, typedByUser: () => Promise<boolean>): Promise<{ refusal?: string; note: string }> {
   const [before, after] = [readBlock(beforePage), readBlock(page)];
   const values = await readValues(after.values);
   const { off, crossed, unmeasured, due } = survey(after, values);
   const users = usersChanges(before, after, values);
-  const refused = [...after.problems, ...(users.length > 0 && !(await inTime("who started this turn was not told", typedByUser)) ? users : [])];
+  const why = await whyNot(users, typedByUser);
+  const refused = [...after.problems, ...(why ? users.map((what) => `${what}: changed or removed. ${why}`) : [])];
   const rows = rowsOf(after);
   // Only here: a page saved without a scope is no broken one, and what else it says still counts at a pick.
   const placed = rows.filter((row) => row.kind === "cause" && row.at !== null);
@@ -290,10 +304,10 @@ export async function checkPremises(beforePage: string | null, page: string, age
   if (refused.length > 0) return { refusal: `nothing was written, the premise block has ${refused.length} problem${refused.length > 1 ? "s" : ""}:\n- ${refused.join("\n- ")}`, note: "" };
 
   const unlisted = [...new Set(values.measured.map(({ name }) => name))].filter((name) => !rows.some((row) => row.name === name));
-  const held = values.broken.length === 0 ? ". Until then: no dev pick that builds" : "";
+  const held = values.broken.length === 0 ? HELD : "";
   const notes = [
     ...[...off, ...due].map((what) => `${what}${held}`),
-    ...crossed,
+    ...crossed.map((what) => `${what}${HELD}`),
     ...(values.broken.length > 0 ? [`Values not read: ${list(values.broken)}`] : []),
     ...(unmeasured.length > 0 ? [`Not measured yet: ${list(unmeasured.map(({ name }) => name))}`] : []),
     ...(unlisted.length > 0 ? [`Measured, but in no row: ${list(unlisted)}`] : []),
@@ -301,15 +315,24 @@ export async function checkPremises(beforePage: string | null, page: string, age
   return { note: notes.length > 0 ? `\nPremise block:\n- ${notes.join("\n- ")}` : "" };
 }
 
+/** Why a page may not be deleted, null when it may: the user's rows would go with it, measured or not. */
+export async function checkEnd(page: string | null, typedByUser: () => Promise<boolean>): Promise<string | null> {
+  const users = usersChanges(readBlock(page), readBlock(null), noValues());
+  const why = await whyNot(users, typedByUser);
+  return why && `nothing was deleted, the premise block has rows that are the user's: ${list(users)}. ${why}`;
+}
+
 /** What the block of a page means for a `dev` pick: why none that builds is made, and what goes with one that is. Null = no block. */
 export async function premisesAtPick(page: string, readsOnly: boolean): Promise<{ refusal?: string; notes: string[] } | null> {
   if (!havePremises(page)) return null;
   const block = readBlock(page);
   const values = await readValues(block.values);
-  // Whoever hands out work must not be stopped by a gate that does not work.
+  const { off, crossed, due, unmeasured } = survey(block, values);
+  // Whoever hands out work must not be stopped by a gate that does not work. A line that a value passed was passed, whatever cannot be read beside it.
   const broken = [...block.problems, ...values.broken];
-  if (broken.length > 0) return { notes: [notChecked(list(broken))] };
-  const { off, due, unmeasured } = survey(block, values);
-  if (off.length + due.length > 0 && !readsOnly) return { refusal: `Nobody was picked: the premise block of your work page is unresolved, so no dev pick that builds. Read-only and orche picks pass.\n- ${[...off, ...due].join("\n- ")}`, notes: [] };
-  return { notes: [...due, ...(unmeasured.length > 0 ? [askValues(block.values, unmeasured)] : [])] };
+  const held = broken.length > 0 ? crossed : [...crossed, ...off, ...due];
+  if (held.length > 0 && !readsOnly) return { refusal: `Nobody was picked: the premise block of your work page is unresolved, so no dev pick that builds. Read-only and orche picks pass.\n- ${held.join("\n- ")}`, notes: [] };
+  const passed = crossed.map((what) => `${what}${HELD}`);
+  if (broken.length > 0) return { notes: [...passed, notChecked(list(broken))] };
+  return { notes: [...passed, ...due, ...(unmeasured.length > 0 ? [askValues(block.values, unmeasured)] : [])] };
 }
