@@ -37,10 +37,10 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 - the shape of `policy.json` (`entries.dev[]`, `blockedProviders`): `Tools/paseo-livecheck` in Project_Pictureless reads the file
 - `<PASEO_HOME>/plugin-data/model-router/memory.json`: read-only migration archive. Never write it.
 - `<PASEO_HOME>/plugin-data/model-router/work-pages/` holds the workspace pages with their unpin marks, and the pages of named works (`<project hash>~<work, ~ for />.md`): ask the CLI for those, do not build the name. Keep the old ignored folder protected during live migration.
-- tools `pick_model` (the first in the list), `work_page`, `read_file`, `search_files` and `list_files` and their input; settings ids `policy`, `roster`; RPC names; timeline row kind `memory` version 1, kept in old chats; metadata keys and labels `model-router.*`; labels `mr`, `mr_work`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
+- tools `pick_model` (first among router tools), `work_page`, `read_file`, `search_files` and `list_files` and their input; settings ids `policy`, `roster`; RPC names; timeline row kind `memory` version 1, kept in old chats; metadata keys and labels `model-router.*`; labels `mr`, `mr_work`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
 
 ## Working here
 
 - `Z:\Work\Project\paseo-model-router` is live. The daemon loads it on `paseo plugin reload model-router`, but the queue runs `server/cli.ts` straight from disk: do larger work in a git worktree. A reload reopens every open chat before its next prompt. After the reload of a change to the hold, the seal or what mode a chat gets, run `npm run try-mode`: it tries the modes and the seal on real chats (costs quota, three isolated scenarios) and deletes them.
 - Check: `npm test` and `npm run typecheck`. Client tests cover pure functions only; look at the screens in Paseo.
-- Topic branch, then `merge: <topic> - <result>`, then `git push origin main`: the private GitHub repository is the only copy outside this disk (user 2026-12-23, push with every merge).
+- Topic branch, then `merge: <topic> - <result>`, then `git push origin main`: the GitHub remote is public (user 2026-12-23, push with every merge).
