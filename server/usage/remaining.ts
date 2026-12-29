@@ -2,9 +2,11 @@
 
 import { quotaPoolKey, selectWindowsForPool } from "../../shared/quota-pools.ts";
 import {
+  type LimitingWindows,
   type MatchedQuotaWindow,
   type NormalizedUsageProvider,
   type QuotaRemaining,
+  type QuotaWindowKind,
   quotaWindowKind,
 } from "../../shared/usage.ts";
 
@@ -13,12 +15,14 @@ export interface QuotaEvaluation {
   minRemainingPct: number | null;
   /** Lowest remaining % per window kind (null = no window of that kind). */
   remaining: QuotaRemaining;
+  limiting: LimitingWindows;
   windows: MatchedQuotaWindow[];
   fetchedAt: string | null;
   stale: boolean;
 }
 
 const NO_REMAINING: QuotaRemaining = { fiveHour: null, weekly: null };
+const NO_WINDOWS: LimitingWindows = { fiveHour: null, weekly: null };
 
 const STALE_MS = 30 * 60 * 1000;
 
@@ -35,6 +39,7 @@ export function matchQuotaPool(
       status: "unknown",
       minRemainingPct: null,
       remaining: NO_REMAINING,
+      limiting: NO_WINDOWS,
       windows: [],
       fetchedAt: null,
       stale: false,
@@ -49,6 +54,7 @@ export function matchQuotaPool(
       status: first.status,
       minRemainingPct: null,
       remaining: NO_REMAINING,
+      limiting: NO_WINDOWS,
       windows: [],
       fetchedAt: first.fetchedAt,
       stale: false,
@@ -68,15 +74,16 @@ export function matchQuotaPool(
         kind: quotaWindowKind(w),
         remainingPct: rounded,
         resetsAt: w.resetsAt,
+        durationSeconds: w.durationSeconds ?? null,
       });
     }
-    const lowest = (list: MatchedQuotaWindow[]) =>
-      list.length > 0 ? Math.min(...list.map((w) => w.remainingPct)) : null;
-    const minRemainingPct = lowest(matched);
-    const remaining = {
-      fiveHour: lowest(matched.filter((w) => w.kind === "fiveHour")),
-      weekly: lowest(matched.filter((w) => w.kind === "weekly")),
-    };
+    const lowest = (kind?: QuotaWindowKind) =>
+      matched
+        .filter((w) => !kind || w.kind === kind)
+        .reduce<MatchedQuotaWindow | null>((least, w) => (least && least.remainingPct <= w.remainingPct ? least : w), null);
+    const minRemainingPct = lowest()?.remainingPct ?? null;
+    const limiting = { fiveHour: lowest("fiveHour"), weekly: lowest("weekly") };
+    const remaining = { fiveHour: limiting.fiveHour?.remainingPct ?? null, weekly: limiting.weekly?.remainingPct ?? null };
     const fetchedMs = report.fetchedAt ? Date.parse(report.fetchedAt) : Number.NaN;
     const stale =
       report.refresh === "manual" && Number.isFinite(fetchedMs) && nowMs - fetchedMs > STALE_MS;
@@ -85,6 +92,7 @@ export function matchQuotaPool(
       status: matched.length > 0 ? "available" : "unknown",
       minRemainingPct,
       remaining,
+      limiting,
       windows: matched,
       fetchedAt: report.fetchedAt,
       stale,
@@ -103,6 +111,7 @@ export function matchQuotaPool(
       status: "unknown",
       minRemainingPct: null,
       remaining: NO_REMAINING,
+      limiting: NO_WINDOWS,
       windows: [],
       fetchedAt: null,
       stale: false,

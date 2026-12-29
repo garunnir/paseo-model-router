@@ -13,6 +13,8 @@ import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
+import { endWhenSpent } from "../urgent/mobilize.ts";
+import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { modeToCreate } from "../work/hold.ts";
 import { inTime, notChecked, premisesAtPick } from "../work/premises.ts";
 import { pageOf, projectId, usableWorkPage, workIsOpen } from "../work/work-pages.ts";
@@ -57,7 +59,7 @@ function createAgentInput({ provider, model, modeId, thinkingOptionId, options =
   return { provider: `${provider}/${model}`, ...(Object.keys(settings).length > 0 ? { settings } : {}), labels };
 }
 
-export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>) {
+export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>, urgent: UrgentStore) {
   return defineAgentTool({
     name: "pick_model",
     title: "Pick model",
@@ -119,6 +121,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
           isError: true,
         };
       }
+      const seen = await urgent.read();
       const [state, callerRefetch] = await Promise.all([
         fetchDaemonState(context.paseo, Boolean(input.refreshUsage)),
         context.paseo.agents
@@ -135,6 +138,8 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
       const staff = (await roster.read()) ?? EMPTY_ROSTER;
       const settings = await policy.read();
       if (!settings) return unreadable;
+      // Not waited for: nobody of a spent pool is put first anyway.
+      void endWhenSpent(urgent, seen, state, settings);
       const callerModel = callerRefetch?.agent.model ?? null;
       const cards = staffKeys(staff, state.profiles.map((p) => p.model)).map((key) => staffCard(staff, key));
       const member = input.staff ? findStaff(cards, input.staff) : null;
@@ -153,6 +158,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
         callerProvider: context.agent.provider,
         callerModel,
         author,
+        urgentPool: urgent.pool(),
         excludeProviders: input.excludeProviders,
         excludeModels: input.excludeModels,
         readOnly: Boolean(input.readOnly),

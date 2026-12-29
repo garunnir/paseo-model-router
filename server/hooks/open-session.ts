@@ -7,6 +7,7 @@ import type { Roster } from "../../shared/staff/roster.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { pendingSwitches } from "../pending-switch.ts";
 import { sessionParts, type SessionTool } from "../session-parts.ts";
+import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { isSealed, sealedLaunch } from "../work/seal.ts";
 import { createFileTools } from "./file-tools.ts";
 import { createPickModelTool } from "./pick-model-tool.ts";
@@ -18,9 +19,10 @@ export function addSessionOpening(
   server: PluginServerContext,
   policy: SettingsCache<RouterSettings>,
   roster: SettingsCache<Roster>,
+  urgent: UrgentStore,
 ): () => void {
   const tools: Record<SessionTool, OpenRequest["tools"][number]> = {
-    pick_model: createPickModelTool(policy, roster),
+    pick_model: createPickModelTool(policy, roster, urgent),
     work_page: createWorkPageTool(),
     ...createFileTools(),
   };

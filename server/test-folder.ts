@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { setOutside } from "./outside.ts";
+import { type Outside, setOutside } from "./outside.ts";
 
 const BASE = fileURLToPath(new URL("../.tmp", import.meta.url));
 
@@ -16,8 +16,8 @@ export function testFolder(): string {
   return dir;
 }
 
-/** Tells the code under test that all there is outside it is in a folder of the test's own. A process it asks for is refused and noted in `asked`. */
-export function testOutside(env: Record<string, string> = { OF: "the test" }): { home: string; asked: string[] } {
+/** Tells the code under test that all there is outside it is in a folder of the test's own. A process it asks for is noted in `asked` and refused, or answered by `run`. */
+export function testOutside(env: Record<string, string> = { OF: "the test" }, run?: Outside["run"]): { home: string; asked: string[] } {
   const home = testFolder();
   const asked: string[] = [];
   setOutside({
@@ -29,8 +29,9 @@ export function testOutside(env: Record<string, string> = { OF: "the test" }): {
     opencodeBin: "opencode",
     nodeBin: path.join(home, "node"),
     env,
-    run: async (command, args) => {
+    run: async (command, args, options) => {
       asked.push([command, ...args].join(" "));
+      if (run) return run(command, args, options);
       throw new Error(`a test starts no process: ${command}`);
     },
   });

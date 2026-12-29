@@ -10,15 +10,23 @@ import type { SpendReport } from "../../shared/spend.ts";
 import { monthLabel, type MonthRecord, scoreLine } from "../../shared/staff/award.ts";
 import type { StaffMember } from "../../shared/staff/roster.ts";
 import type { StaffCard } from "../../shared/staff/staff-card.ts";
+import { PORTRAIT_SLOTS, type PortraitSlot, slotFor, type StaffState } from "../../shared/staff/staff-state.ts";
+import { countdownText } from "../labels.ts";
 import { canPickPicture, pickPortrait } from "../web/portrait-file.ts";
 import { EditableText } from "./editable-text.tsx";
 import { Portrait } from "./portrait.tsx";
 import { QuotaLines } from "./quota-lines.tsx";
+import { SurplusChip } from "./urgent-bar.tsx";
 
 const MAX_WORK_LINES = 4;
 
-export function StaffCardView({ card, theme, compact, months, award, rows, spend, roles, work, onUpdate, onOpenAgent }: {
+const SLOT_LABEL: Record<PortraitSlot, string> = { portrait: "기본", restingPortrait: "쉬는 중", busyPortrait: "바쁨" };
+const STATE_LABEL: Record<StaffState["kind"], string> = { urgent: "긴급 바쁨 · 비상 투입", working: "바쁨", resting: "쉬는 중", plain: "기본" };
+
+export function StaffCardView({ card, state, nowMs, theme, compact, months, award, rows, spend, roles, work, onUpdate, onOpenAgent }: {
   card: StaffCard;
+  state: StaffState;
+  nowMs: number;
   theme: PluginTheme;
   compact: boolean;
   months: readonly MonthRecord[];
@@ -34,13 +42,19 @@ export function StaffCardView({ card, theme, compact, months, award, rows, spend
 }) {
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
+  /** Null = the picture goes by what the employee is doing. */
+  const [viewed, setViewed] = useState<PortraitSlot | null>(null);
+  // The picture that is seen is the one that is changed or taken away.
+  const slot = viewed ?? slotFor(card, state.kind);
+  const urgent = state.kind === "urgent";
+  const stateColor = { urgent: theme.colors.statusDanger, working: theme.colors.foreground, resting: theme.colors.statusSuccess, plain: theme.colors.foregroundMuted }[state.kind];
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
 
   const upload = async () => {
     setUploading(true);
     try {
-      const portrait = await pickPortrait();
-      if (portrait) await onUpdate({ portrait });
+      const picture = await pickPortrait();
+      if (picture) await onUpdate({ [slot]: picture });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "사진을 올리지 못했습니다.");
     } finally {
@@ -56,20 +70,46 @@ export function StaffCardView({ card, theme, compact, months, award, rows, spend
         gap: 12,
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: theme.colors.border,
+        borderColor: urgent ? theme.colors.statusDanger : theme.colors.border,
         backgroundColor: theme.colors.surface1,
+        overflow: "hidden",
       }}
     >
+      {urgent ? <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.colors.statusDanger, opacity: 0.1 }} /> : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 20 }}>
+        <Text style={{ color: stateColor, fontSize: 12, fontWeight: "700" }}>{`${urgent ? "🚨 " : ""}${STATE_LABEL[state.kind]}`}</Text>
+        {state.kind === "resting" ? (
+          <>
+            <SurplusChip headroomPct={state.surplus.headroomPct} theme={theme} />
+            <Text numberOfLines={1} style={{ ...muted, flex: 1, textAlign: "right" }}>{countdownText(state.surplus.resetsAt, nowMs)}</Text>
+          </>
+        ) : null}
+      </View>
+      <View accessibilityRole="radiogroup" accessibilityLabel={`${card.name} 사진`} style={{ flexDirection: "row", borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, overflow: "hidden" }}>
+        {[null, ...PORTRAIT_SLOTS].map((option) => (
+          <Pressable
+            key={option ?? "auto"}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: viewed === option }}
+            onPress={() => setViewed(option)}
+            style={{ flex: 1, alignItems: "center", paddingVertical: 5, backgroundColor: viewed === option ? theme.colors.surface2 : "transparent" }}
+          >
+            <Text style={{ color: viewed === option ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 12, fontWeight: viewed === option ? "600" : "400" }}>
+              {option ? SLOT_LABEL[option] : "자동"}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
       <View style={{ flexDirection: "row", gap: 14 }}>
         <View style={{ gap: 6, alignItems: "center" }}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${card.name} 사진 올리기`}
+            accessibilityLabel={`${card.name} ${SLOT_LABEL[slot]} 사진 올리기`}
             disabled={!canPickPicture || uploading}
             onPress={() => void upload()}
             style={{ opacity: uploading ? 0.5 : 1 }}
           >
-            <Portrait face={card} size={112} />
+            <Portrait face={{ ...card, portrait: card[slot] }} size={112} />
             {award ? (
               <View
                 accessibilityLabel={`${monthLabel(award)} 이달의 직원`}
@@ -89,13 +129,15 @@ export function StaffCardView({ card, theme, compact, months, award, rows, spend
               </View>
             ) : null}
           </Pressable>
-          {card.portrait ? (
-            <Pressable accessibilityRole="button" hitSlop={6} onPress={() => void onUpdate({ portrait: null })}>
+          {card[slot] ? (
+            <Pressable accessibilityRole="button" hitSlop={6} onPress={() => void onUpdate({ [slot]: null })}>
               <Text style={muted}>사진 지우기</Text>
             </Pressable>
           ) : canPickPicture ? (
             <Text style={muted}>눌러서 사진 추가</Text>
-          ) : null}
+          ) : (
+            <Text style={muted}>사진 없음</Text>
+          )}
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
           <EditableText

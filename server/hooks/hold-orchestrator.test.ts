@@ -1,6 +1,7 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
+import { NOBODY_URGENT } from "../routing/test-fixtures.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
@@ -675,7 +676,7 @@ describe("a chat that is moved off a quota at its floor", () => {
     const sent: any[] = [];
     const settings = { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [] };
     const server = { addHook: (_: string, hook: any) => ((turnAfter = hook), () => {}), notifications: { send: async () => {} } } as any;
-    addChatMove(server, createChatMove(server, { read: async () => settings } as any, async (input) => (sent.push(input), { status: "sent" })));
+    addChatMove(server, createChatMove(server, { read: async () => settings } as any, NOBODY_URGENT, async (input) => (sent.push(input), { status: "sent" })));
     const paseo = {
       config: { get: async () => ({ config: { agentProfiles: PROFILES.filter(({ provider }) => provider === "claude" || others.includes(provider)) } }) },
       providers: { listAvailable: async () => null, listUsage: async () => ({ providers: [usage("claude", "weekly", 1), usage("antigravity", "gemini-weekly", 80), usage("codex", "weekly", 80)] }) },

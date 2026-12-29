@@ -7,6 +7,18 @@ import { isUsable, type Verdict } from "../shared/verdict.ts";
 
 export const KIND_LABEL: Record<QuotaWindowKind, string> = { fiveHour: "5시간", weekly: "주간" };
 
+/** "+34%p 여유" */
+export const surplusText = (headroomPct: number) => `+${Math.floor(headroomPct)}%p 여유`;
+
+/** How long until a quota window starts again, in its two largest units; empty when that is unknown or past. */
+export function countdownText(resetsAt: string | null, nowMs: number): string {
+  const minutes = Math.ceil(((resetsAt ? Date.parse(resetsAt) : Number.NaN) - nowMs) / 60_000);
+  if (!(minutes > 0)) return "";
+  const [days, hours] = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24];
+  if (days > 0) return `${days}일${hours ? ` ${hours}시간` : ""} 뒤 초기화`;
+  return `${hours ? `${hours}시간 ` : ""}${minutes % 60}분 뒤 초기화`;
+}
+
 /** In the order the screens list them. */
 export const ROLE_LABEL: Record<ProfileRole, string> = {
   primary: "기본",

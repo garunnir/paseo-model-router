@@ -32,6 +32,7 @@ export interface PlanRerouteInput {
   unattended?: boolean;
   /** "orche" when the session being moved is the user's own chat. Default: what the model being left is there for. */
   category?: Category;
+  urgentPool?: string | null;
   nowMs?: number;
 }
 
@@ -91,6 +92,7 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     callerModel: reqModel,
     readOnly: input.readOnly,
     unattended: input.unattended,
+    urgentPool: input.urgentPool,
     nowMs: input.nowMs,
   });
 

@@ -11,6 +11,7 @@ import {
   routerSettings,
   staffRecordRpc,
   staffSpendRpc,
+  urgentChangedSubscription,
 } from "../shared/contracts.ts";
 import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
 import { changed, previewQuery, type ProfileRows, profileRows, savedAs } from "./preview-rows.ts";
@@ -29,6 +30,7 @@ export function useRoster(): Roster {
 export function useProfileRows(staleTime = 60_000): ProfileRows {
   const queryClient = useQueryClient();
   useSubscription(configWrittenSubscription, {}, () => changed(queryClient));
+  useSubscription(urgentChangedSubscription, {}, () => changed(queryClient));
   const fetchPreview = useRpc(previewRouteRpc);
   const policy = useSettings(routerSettings);
   const revision = "revision" in policy ? policy.revision : null;

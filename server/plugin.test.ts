@@ -10,11 +10,14 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists, type RouterSettings } from "../shared/policy.ts";
 import { PreviewSnapshotSchema } from "../shared/route.ts";
+import { NOT_URGENT, urgentRevision } from "../shared/urgent.ts";
 import { startBackgroundJobs } from "./background-jobs.ts";
 import { cliAnswer } from "./cli-answer.ts";
 import { outside } from "./outside.ts";
 import { startPlugin } from "./plugin.ts";
 import { outsideRepositories, testOutside } from "./test-folder.ts";
+import { endWhenSpent } from "./urgent/mobilize.ts";
+import { createUrgentStore, loadUrgent } from "./urgent/urgent-store.ts";
 import { projectId } from "./work/work-pages.ts";
 
 const { home, asked } = testOutside();
@@ -1109,6 +1112,56 @@ describe("after a turn", () => {
 });
 
 describe("screens", () => {
+  it("a mobilized pool goes first for every asker, only by a press made on what is seen, and ends by itself when it is spent", async () => {
+    const file = path.join(home, "plugin-data", "model-router", "urgent.json");
+    const world: World = {};
+    const plugin = start(world);
+    const saved = () => JSON.parse(readFileSync(file, "utf8"));
+    const press = (activePoolKey: string | null, expectedRevision: string) => plugin.call("urgent.set", { activePoolKey, expectedRevision });
+    const seen = async () => plugin.call("router.preview", {});
+    try {
+      assert.deepEqual((await seen()).urgent, NOT_URGENT);
+      assert.equal((await press("opencode", "none")).status, "refused");
+      const armed = await press("antigravity:gemini", "none");
+      assert.equal(armed.status, "set");
+      assert.deepEqual(saved(), armed.urgent);
+      // Pressed twice, and on a screen that has not heard of it.
+      assert.deepEqual((await press("antigravity:gemini", "none")).urgent, armed.urgent);
+      assert.equal((await press("claude", "none")).status, "conflict");
+
+      const preview = PreviewSnapshotSchema.parse(JSON.parse(JSON.stringify(await seen())));
+      assert.deepEqual([preview.urgent, preview.decisions.dev.primary.picks[0].profileId], [armed.urgent, "neon"]);
+      assert.equal(preview.poolWindows["antigravity:gemini"].weekly?.remainingPct, 80);
+      assert.equal((await plugin.pick({})).structuredContent.picks[0].profileId, "neon");
+      // The process of the queue reads the same file.
+      assert.equal((await loadUrgent(home)).activePoolKey, "antigravity:gemini");
+      // A plugin that starts again goes on with it.
+      assert.deepEqual((await start({}).call("router.preview", {})).urgent, armed.urgent);
+
+      // Its usage cannot be read: that says nothing about the pool.
+      const unread = start(world);
+      mock.method(unread.paseo.providers, "listUsage", async () => ({ providers: [] }));
+      assert.deepEqual((await unread.call("router.preview", {})).urgent, armed.urgent);
+      world.left = { gemini: 2 };
+      const spent = await seen();
+      assert.deepEqual([spent.urgent, spent.decisions.dev.primary.picks[0].profileId, saved()], [NOT_URGENT, "opus", NOT_URGENT]);
+    } finally {
+      rmSync(file, { force: true });
+    }
+  });
+  it("a usage read before a pool was mobilized anew does not end the new activation", async () => {
+    const store = createUrgentStore(path.join(home, "stale"));
+    await store.set("claude", "none");
+    const before = await store.read();
+    await store.set(null, urgentRevision(before));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await store.set("claude", "none");
+    const spent = { profiles: [], knownProviders: [], disabledProviders: new Set<string>(), usage: [] };
+    await endWhenSpent(store, before, spent, DEFAULT_ROUTER_SETTINGS);
+    assert.equal(store.pool(), "claude");
+    await endWhenSpent(store, await store.read(), spent, DEFAULT_ROUTER_SETTINGS);
+    assert.equal(store.pool(), null);
+  });
   it("a chat at work keeps its category, and the user is told why", async () => {
     const plugin = start({ agent: { status: "running", pendingPermissions: [] } });
     const answer = await plugin.call("category.set", { agentId: "a", category: "art" });

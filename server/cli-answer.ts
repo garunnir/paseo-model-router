@@ -9,6 +9,7 @@ import { readConfigFile } from "./paseo/config-file.ts";
 import { loadSettings } from "./paseo/policy-file.ts";
 import { selectModels } from "./routing/select-models.ts";
 import { fetchUsageViaCli } from "./usage/usage-via-cli.ts";
+import { loadUrgent } from "./urgent/urgent-store.ts";
 import { namedPages } from "./work/work-pages.ts";
 
 interface CliArgs {
@@ -133,6 +134,8 @@ export async function cliAnswer(argv: string[]): Promise<{ stdout: string; exitC
     excludeModels: args.excludeModels,
     unattended: args.unattended,
     readOnly: args.readOnly,
+    // Counts only for a profile this very reading of the usage finds above its floor.
+    urgentPool: (await loadUrgent(args.home)).activePoolKey,
   }));
 
   const payload = {

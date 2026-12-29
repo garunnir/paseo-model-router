@@ -7,6 +7,7 @@ import { PreviewSnapshotSchema } from "./route.ts";
 import { SpendReportSchema } from "./spend.ts";
 import { MonthRecordSchema } from "./staff/award.ts";
 import { ROSTER_VERSION, RosterSchema } from "./staff/roster.ts";
+import { UrgentStateSchema } from "./urgent.ts";
 
 export const staffRecordRpc = defineRpc({
   name: "staff.record",
@@ -50,6 +51,16 @@ export const pickerModelsSubscription = defineSubscription({
 
 /** Says that Paseo's config was written, so profiles and providers may have changed. */
 export const configWrittenSubscription = defineSubscription({ name: "config.written", input: z.object({}), event: z.object({}) });
+
+/** Mobilizes a quota pool, or none (null). `expectedRevision` = `urgentRevision` of the state the user saw. `urgent` = the state after it. */
+export const setUrgentRpc = defineRpc({
+  name: "urgent.set",
+  input: z.object({ activePoolKey: z.string().min(1).nullable(), expectedRevision: z.string() }),
+  output: z.object({ status: z.enum(["set", "conflict", "refused"]), urgent: UrgentStateSchema, reason: z.string().optional() }),
+});
+
+/** Says that a pool was mobilized or no longer is, by whomever. */
+export const urgentChangedSubscription = defineSubscription({ name: "urgent.changed", input: z.object({}), event: z.object({}) });
 
 /** Gives a chat at rest another category and reopens it. `refused`: nothing changed, `reason` tells the user why. */
 export const setCategoryRpc = defineRpc({

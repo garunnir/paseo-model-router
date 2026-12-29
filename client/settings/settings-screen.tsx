@@ -5,12 +5,13 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { previewRouteRpc, routerSettings } from "../../shared/contracts.ts";
 import type { Category, RouterSettings } from "../../shared/policy.ts";
+import { listQuotaPools } from "../../shared/quota-pools.ts";
 import { refreshUsage as refreshPreviewUsage } from "../preview-rows.ts";
 import { useProfileRows } from "../profile-queries.ts";
 import { AdvancedSection } from "./advanced-section.tsx";
 import { CategoryTabs } from "./category-tabs.tsx";
 import { FloorsSection } from "./floors-section.tsx";
-import { mutedText } from "./form-style.ts";
+import { FONT_BASE, mutedText } from "./form-style.ts";
 import type { PolicyForm } from "./policy-form.ts";
 import { PreviewSection } from "./preview-section.tsx";
 import { PrioritySection } from "./priority-section.tsx";
@@ -71,6 +72,9 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
     }
   };
 
+  const urgentPool = preview.shown?.urgent.activePoolKey ?? null;
+  const urgentLabel = listQuotaPools(preview.shown?.knownProviders ?? []).find((pool) => pool.key === urgentPool)?.label ?? urgentPool;
+
   const form: PolicyForm = {
     theme,
     values: settings.values,
@@ -85,6 +89,12 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
       style={page}
       contentContainerStyle={{ padding: layout.compact ? 14 : 24, gap: 20, paddingBottom: 40 }}
     >
+      {urgentPool ? (
+        <View accessibilityRole="alert" style={{ paddingHorizontal: 14, paddingVertical: 10, gap: 2, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.statusDanger, backgroundColor: theme.colors.surface1 }}>
+          <Text style={{ color: theme.colors.statusDanger, fontSize: FONT_BASE, fontWeight: "700" }}>{`긴급 투입 중 · ${urgentLabel}`}</Text>
+          <Text style={mutedText(theme)}>아래 우선순위보다 이 할당량 풀을 먼저 씁니다. 해제는 직원 명부에서 합니다.</Text>
+        </View>
+      ) : null}
       <CategoryTabs selected={category} onSelect={setCategory} theme={theme} />
       <PreviewSection {...form} category={category} failed={preview.failed} refreshing={refreshing} onRefresh={() => void refreshUsage()} />
       {/* A key per tab: an order waiting to be confirmed belongs to the tab it was dragged in. */}

@@ -23,6 +23,8 @@ export interface StaffCard {
   modelLabel: string;
   specialty: string;
   portrait: string | null;
+  restingPortrait: string | null;
+  busyPortrait: string | null;
 }
 
 export function staffCard(roster: Roster, key: string): StaffCard {
@@ -38,6 +40,8 @@ export function staffCard(roster: Roster, key: string): StaffCard {
     modelLabel: words.join(" ") + suffix,
     specialty: member?.specialty ?? DEFAULT_SPECIALTY[line] ?? "",
     portrait: member?.portrait ?? null,
+    restingPortrait: member?.restingPortrait ?? null,
+    busyPortrait: member?.busyPortrait ?? null,
   };
 }
 
@@ -51,7 +55,7 @@ export function nameTaken(roster: Roster, models: readonly (string | null)[], ke
 export function staffKeys(roster: Roster, models: readonly (string | null)[]): string[] {
   const keys = models.map(staffKey).filter((key): key is string => key !== null);
   const described = Object.entries(roster.staff)
-    .filter(([, member]) => member.nickname || member.portrait || member.specialty)
+    .filter(([, member]) => member.nickname || member.portrait || member.restingPortrait || member.busyPortrait || member.specialty)
     .map(([key]) => key);
   return [...new Set([...keys, ...described])];
 }

@@ -1,6 +1,7 @@
 // A save, the three seconds after it, and the chats that wait for their agents then.
 
 import assert from "node:assert/strict";
+import { NOBODY_URGENT } from "../routing/test-fixtures.ts";
 import { describe, it, type TestContext } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../shared/policy.ts";
 import { testOutside } from "../test-folder.ts";
@@ -61,7 +62,7 @@ function start(t: TestContext, chats: Chat[], { pageSize = 200, geminiLeft = 80 
   };
   const server = { addHook: (_: string, hook: any) => ((turnAfter = hook), () => {}), notifications: { send: async () => {} } } as any;
   const policy = { read: async () => saved } as any;
-  const moveChat = createChatMove(server, policy, async ({ agentId, profile, text }) => {
+  const moveChat = createChatMove(server, policy, NOBODY_URGENT, async ({ agentId, profile, text }) => {
     sent.push({ chat: agentId, to: profile.model!, text });
     sending += 1;
     await during.send?.(agentId);

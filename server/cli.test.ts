@@ -7,8 +7,10 @@ import { cliAnswer } from "./cli-answer.ts";
 import { outsideRepositories, testFolder, testOutside } from "./test-folder.ts";
 import { namedPage, pagesFolder, projectId } from "./work/work-pages.ts";
 
+/** What the paseo binary answers when it is asked for the usage. */
+const USAGE = { read: async (): Promise<{ stdout: string }> => { throw new Error("no usage in this test"); } };
 // Empty, and never the `--home` of a call: an answer from here would be of the defaults and no profile.
-testOutside();
+testOutside(undefined, async () => USAGE.read());
 
 test("CLI refuses broken policy envelopes and inaccessible paths before querying usage", async () => {
   const home = testFolder();
@@ -90,4 +92,35 @@ test("CLI: --work-pages lists the named works of the folder's project, by the qu
   fs.rmSync(folder, { recursive: true });
   fs.writeFileSync(folder, "a file where the folder should be");
   assert.equal((await ask(here, 1)).ok, false);
+});
+
+test("CLI: the mobilized pool goes first, and not when the usage read for this very answer has it at its floor", async (t) => {
+  const home = testFolder();
+  const write = (file: string, content: object) => {
+    fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+    fs.writeFileSync(path.join(home, file), JSON.stringify(content));
+  };
+  const profile = (id: string, provider: string, model: string) => ({ id, name: id, provider, model });
+  const agentProfiles = [profile("opus", "claude", "claude-opus-5-6"), profile("neon", "antigravity", "gemini-4-neon"), profile("agy", "antigravity", "claude-opus-5-5")];
+  write("config.json", { daemon: { agentProfiles } });
+  const rules = agentProfiles.map(({ id }) => ({ profileId: id, enabled: true, roles: ["primary"] }));
+  write("plugin-settings/model-router/policy.json", { version: 4, values: { ...DEFAULT_ROUTER_SETTINGS, entries: { dev: rules, art: [], writing: [], orche: [] } } });
+  const window = (id: string, remainingPct: number) => ({ id, label: id, remainingPct });
+  let gemini = 60;
+  t.mock.method(USAGE, "read", async () => ({
+    stdout: JSON.stringify([
+      { sourceId: "claude", report: { status: "available", windows: [window("weekly", 90)] } },
+      { sourceId: "antigravity", report: { status: "available", windows: [window("gemini-weekly", gemini), window("3p-weekly", 70)] } },
+    ]),
+  }));
+  const picked = async () => JSON.parse((await cliAnswer(["--home", home])).stdout).pick.profileId;
+  assert.equal(await picked(), "opus");
+  write("plugin-data/model-router/urgent.json", { activePoolKey: "antigravity:gemini", activatedAt: "2026-12-29T00:00:00.000Z" });
+  assert.equal(await picked(), "neon");
+  gemini = 3;
+  assert.equal(await picked(), "opus");
+  t.mock.method(console, "error", () => {});
+  write("plugin-data/model-router/urgent.json", { activePoolKey: 7 });
+  gemini = 60;
+  assert.equal(await picked(), "opus");
 });

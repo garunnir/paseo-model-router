@@ -8,9 +8,11 @@ import { fetchDaemonConfig, fetchUsage } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { unusableModel } from "../routing/profile-rows.ts";
 import { planReroute } from "../routing/reroute.ts";
+import { endWhenSpent } from "../urgent/mobilize.ts";
+import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { isAsking } from "../work/hold.ts";
 
-export function addCreateGuard(server: PluginServerContext, policy: SettingsCache<RouterSettings>): () => void {
+export function addCreateGuard(server: PluginServerContext, policy: SettingsCache<RouterSettings>, urgent: UrgentStore): () => void {
   return server.addHook("agent.create.before", async ({ request }, { paseo }) => {
     if (request.config.internal === true) return;
     if (request.metadata?.["model-router.bypass"] === true) return;
@@ -44,10 +46,12 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
     // The usage can take long, so it is waited for only when there is something to replace, or there may be.
     const own = { provider: request.config.provider, model: request.config.model ?? null };
     if (known.createGuardMode !== "auto-fallback" && !unusableModel(own, profiles, disabledProviders, known)) return;
+    const seen = await urgent.read();
     const usage = await fetchUsage(paseo, false);
     // Asked again after the wait: the user may have saved meanwhile, and nothing waits between this read and the answer.
     const settings = await guarding();
     if (!settings) return;
+    void endWhenSpent(urgent, seen, { ...config, usage }, settings);
     const readOnly = request.config.modeId === "plan";
     const plan = planReroute({
       profiles,
@@ -67,6 +71,7 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
       unattended: readOnly,
       // Only the user's choice: this hook is not shown the labels.
       category: chosenCategory(request.metadata) ?? undefined,
+      urgentPool: urgent.pool(),
     });
     if (plan.kind === "no-target" && plan.cause.kind !== "at-floor") {
       // As at the floor: refusing would leave the user without a new chat.

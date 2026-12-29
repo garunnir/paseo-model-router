@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { NOBODY_URGENT } from "../routing/test-fixtures.ts";
 import { describe, it } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../shared/policy.ts";
 import { testOutside } from "../test-folder.ts";
@@ -36,7 +37,7 @@ function start(send: (input: any) => Promise<any>, reads: object[] = []) {
       ref: () => ({ refresh: async () => (during.chatState?.(), { agent: { provider: "claude", status: "idle", model: "claude-opus-5-6", ...reads.shift() } }) }),
     },
   };
-  addChatMove(server as any, createChatMove(server as any, { read: async () => saved } as any, send));
+  addChatMove(server as any, createChatMove(server as any, { read: async () => saved } as any, NOBODY_URGENT, send));
   const agent = { id: "a", provider: "claude", workspaceId: "w" };
   const saves = (change: Partial<RouterSettings>) => void (saved = { ...saved, ...change });
   return { notes, during, saves, turnEnds: () => turnAfter({ agent, outcome: { kind: "completed" } }, { paseo }) as Promise<void> };

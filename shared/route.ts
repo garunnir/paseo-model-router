@@ -2,7 +2,8 @@
 
 import { z } from "zod";
 import { type Category, CategorySchema, DelegateRoleSchema, ProfileRoleSchema, ProfileRuleSchema, QuotaThresholdsSchema } from "./policy.ts";
-import { MatchedQuotaWindowSchema, QuotaRemainingSchema } from "./usage.ts";
+import { UrgentStateSchema } from "./urgent.ts";
+import { LimitingWindowsSchema, MatchedQuotaWindowSchema, QuotaRemainingSchema } from "./usage.ts";
 import { staffKey } from "./staff/staff-key.ts";
 import { type ChatModel, isSameModel, UnusableSchema, VerdictSchema } from "./verdict.ts";
 
@@ -64,6 +65,7 @@ export const EffectiveProfileRowSchema = z.object({
   rule: ProfileRuleSchema,
   verdict: VerdictSchema,
   remaining: QuotaRemainingSchema,
+  windows: LimitingWindowsSchema,
   thresholds: QuotaThresholdsSchema,
 });
 export type EffectiveProfileRow = z.infer<typeof EffectiveProfileRowSchema>;
@@ -107,6 +109,8 @@ export const PreviewSnapshotSchema = z.object({
   /** Each profile once, for picking by hand: usable when it is in any category. */
   effectiveRows: z.array(EffectiveProfileRowSchema),
   poolRemaining: z.record(z.string(), QuotaRemainingSchema).default({}),
+  poolWindows: z.record(z.string(), LimitingWindowsSchema),
+  urgent: UrgentStateSchema,
   decisions: z.record(CategorySchema, z.record(ProfileRoleSchema, RouteAnswerSchema)),
   /** Empty also while the user has running chats left alone (`midSessionSwitch`). */
   takeovers: z.array(TakeoverSchema).default([]),

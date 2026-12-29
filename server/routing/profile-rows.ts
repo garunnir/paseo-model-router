@@ -79,6 +79,7 @@ export function evaluateProfiles(
       rule,
       verdict: decided,
       remaining: { ...quota.remaining },
+      windows: quota.limiting,
       thresholds: resolveQuotaThresholds(provider, profile.model, settings),
       quota,
       floorReason: decided === "at-floor" && violation ? violation.reason : null,
