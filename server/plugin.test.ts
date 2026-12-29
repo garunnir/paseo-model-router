@@ -865,7 +865,7 @@ describe("the workspace page", () => {
         assert.match((await chat.pick({ readOnly: true })).text, /Who owns this value/);
       }
     });
-    it("a turn that a notice started is not the user's; when that is not told in time the write goes on, and says that nothing was checked", { timeout: 20_000 }, async () => {
+    it("a turn that a notice started is not the user's, nor is one of which that is not told in time; what is nobody's to guard is written all the same", { timeout: 20_000 }, async () => {
       passes(await write(block(...FRAME)));
       const moved = block(...FRAME).replace("0.588", "27.5");
       const said = { turnId: "t1", item: { type: "user_message", text: "바꿔", clientMessageId: "msg_1798000000000_a1b2c3" } };
@@ -874,13 +874,96 @@ describe("the workspace page", () => {
       // The deadline does not keep a process alive by itself.
       const alive = setInterval(() => {}, 100);
       try {
-        const late = await write(moved, { world: { messages: "never" } });
-        passes(late);
-        assert.match(late.text, /^Written, revision \w{12}\..*\nThe premise block was not checked: who started this turn was not told within 2 s$/);
+        const before = readFileSync(file("stairs"), "utf8");
+        for (const messages of ["never", "unreadable"] as const) {
+          const chat = await chatOf({ world: { messages } });
+          const revision = revisionIn(await chat.page({ action: "read" }));
+          const why = messages === "never" ? /goal install_frame.*\(who started this turn was not told within 2 s: try again\)/ : /goal install_frame.*\(no timeline: try again\)/;
+          for (const input of [{ action: "write", text: moved }, { action: "write", text: "no block" }, { action: "end" }]) refused(await chat.page({ ...input, revision }), why);
+          assert.equal(readFileSync(file("stairs"), "utf8"), before);
+        }
+        // What is thrown need not be an error, nor the message of one a text.
+        for (const thrown of [null, undefined, Object.assign(new Error(), { message: Object.create(null) })]) {
+          const chat = await chatOf({ world: { beforeMessages: () => Promise.reject(thrown) } });
+          const revision = revisionIn(await chat.page({ action: "read" }));
+          for (const input of [{ action: "write", text: moved }, { action: "write", text: "no block" }, { action: "end" }]) refused(await chat.page({ ...input, revision }), /goal install_frame.*That takes a turn/);
+          assert.equal(readFileSync(file("stairs"), "utf8"), before);
+        }
+        passes(await write(`${before}\nMore.`, { world: { messages: "never" } }));
       } finally {
         clearInterval(alive);
       }
-      passes(await write(block(...FRAME), { world: { timeline: [notice, { ...said, turnId: "t3" }] } }));
+      passes(await write(moved, { world: { timeline: [notice, { ...said, turnId: "t3" }] } }));
+    });
+    it("builds that no longer move the goal stop at a kill line on what the benchmark counts, until the user moves it (F, G2, H)", async () => {
+      /** As a benchmark would publish it: how many builds in a row brought no gain. */
+      const stalls = (side: string, value: number) => ({ name: "goal_stall", side, stat: "consecutive", value, unit: "runs", valid: true });
+      const mean = (name: string, side: string, value: number) => ({ name, side, stat: "mean", value, unit: "ms", valid: true });
+      const line = "kill goal_stall | consecutive | now 0 runs | stop > 0 runs | f1.values.json";
+      const page = (...rows: string[]) => block(...FRAME, line, ...rows);
+      const free = await (await chatOf({ workspaceId: "elsewhere" })).pick({});
+      // F gained: both means were FASTER.
+      measured("f1", mean("F.install", "now", 47.997), mean("F.install", "new", 40.894), mean("F.unload", "now", 47.485), mean("F.unload", "new", 42.359), stalls("now", 0), stalls("new", 0));
+      passes(await write(page(), { world: byAgent }));
+      const agent = await chatOf({ world: byAgent });
+      assert.deepEqual(await agent.pick({}), free);
+      // G2 did not: both were NO_DIFF. H is not handed out.
+      measured("g2", mean("G2.install", "now", 41.504), mean("G2.install", "new", 41.764), mean("G2.unload", "now", 43.367), mean("G2.unload", "new", 41.539), stalls("new", 1));
+      const STOPPED = /goal_stall: kill line > 0 runs consecutive was passed, 1 runs consecutive \(g2\.values\.json\)\. Only the user lifts it/;
+      for (const input of [{}, { role: "light" }, { role: "advisor" }]) {
+        const held = await agent.pick(input);
+        refused(held, STOPPED);
+        assert.equal(held.structuredContent, undefined);
+      }
+      // The cause can be looked for, and the work handed over, by whoever is told of the stop.
+      for (const input of [{ readOnly: true }, { role: "reader" }, { category: "orche" }]) {
+        const picked = await agent.pick(input);
+        passes(picked);
+        assert.match(picked.structuredContent.warnings.join(), STOPPED);
+        assert.match(picked.structuredContent.warnings.join(), /Until then: no dev pick that builds/);
+      }
+      // Nothing an agent writes lifts it, nor does a later gain in another file.
+      for (const rows of [["cause goal_stall | open:h1"], [`cause goal_stall | ${camera}`, `review ${camera} | reviewer`]]) {
+        const written = await write(page(...rows), { world: byAgent });
+        passes(written);
+        assert.match(written.text, STOPPED);
+        refused(await agent.pick({}), STOPPED);
+      }
+      passes(await write(page(), { world: byAgent }));
+      measured("h1", stalls("new", 0));
+      refused(await agent.pick({}), STOPPED);
+      const [before, raised] = [readFileSync(file("stairs"), "utf8"), page().replace("> 0 runs", "> 1 runs")];
+      for (const text of [raised, block(...FRAME), "no block"]) refused(await write(text, { world: byAgent }), /kill goal_stall: changed or removed/);
+      const revision = revisionIn(await agent.page({ action: "read" }));
+      const kept = await agent.page({ action: "end", revision });
+      assert.deepEqual(kept, { isError: true, text: "Not done: nothing was deleted, the premise block has rows that are the user's: goal install_frame, kill goal_stall, values, scope. That takes a turn started by a message the user typed; an answer in a dialog is none." });
+      assert.equal(readFileSync(file("stairs"), "utf8"), before);
+      // The user raises the line, and may end the page.
+      passes(await write(raised, { world: typed }));
+      assert.deepEqual(await agent.pick({}), free);
+      const user = await chatOf({ world: typed });
+      passes(await user.page({ action: "end", revision: revisionIn(await user.page({ action: "read" })) }));
+      assert.equal(existsSync(file("stairs")), false);
+    });
+    it("a page that names only causes and reviews is ended by an agent", async () => {
+      const chat = await chatOf({ world: byAgent });
+      const first = await chat.page({ action: "write", text: block("cause C.ray_max | open:c0d") });
+      passes(await chat.page({ action: "end", revision: revisionIn(first) }));
+      assert.equal(existsSync(file("stairs")), false);
+    });
+    it("a page that is changed while its end is checked is not deleted, and others are not kept waiting", async () => {
+      let answer = () => {};
+      let asked = () => {};
+      const isAsked = new Promise<void>((done) => (asked = done));
+      const chat = await chatOf({ world: { ...typed, beforeMessages: () => (asked(), new Promise<void>((done) => (answer = done))) } });
+      const first = revisionIn(await chat.page({ action: "write", text: block(...FRAME) }));
+      const slow = chat.page({ action: "end", revision: first });
+      await isAsked;
+      const meanwhile = block(...FRAME, RAY);
+      passes(await chat.page({ action: "write", text: meanwhile, revision: first }));
+      answer();
+      refused(await slow, /not the revision/);
+      assert.equal(readFileSync(file("stairs"), "utf8"), meanwhile);
     });
     it("a page that is changed while a check is under way is not written over", async () => {
       let answer = () => {};
@@ -896,7 +979,7 @@ describe("the workspace page", () => {
       refused(await slow, /not the revision/);
       assert.equal(readFileSync(file("stairs"), "utf8"), meanwhile);
     });
-    it("a gate that fails is as if there were no block, with a line that says so", async () => {
+    it("a gate that fails is as if there were no block, with a line that says so; only an end is refused", async () => {
       const chat = await chatOf();
       const first = await chat.page({ action: "write", text: block(...FRAME) });
       const { normalize } = path;
@@ -907,6 +990,8 @@ describe("the workspace page", () => {
       const picked = await chat.pick({});
       passes(picked);
       assert.match(picked.structuredContent.warnings.join(), /The premise block was not checked: out of order/);
+      refused(await chat.page({ action: "end", revision: revisionIn(second) }), /^Not done: out of order\.$/);
+      assert.ok(existsSync(file("stairs")));
     });
     it("a disk that does not answer holds up no write and no pick for long", { timeout: 20_000 }, async () => {
       measured("c0b", ray(667));
@@ -924,10 +1009,11 @@ describe("the workspace page", () => {
       try {
         never("lstat", (file) => file === values);
         const [written, picked] = await Promise.all([
-          named.page({ action: "write", text: block(...FRAME, RAY.replace("225", "667")), revision: revisionIn(first) }),
+          named.page({ action: "write", text: `${block(...FRAME, RAY)}\nMore.`, revision: revisionIn(first) }),
           named.pick({}),
         ]);
-        for (const result of [written, picked]) (passes(result), assert.match(result.text, /The premise block was not checked: .*premise-values was not read within 2 s/));
+        for (const [result, says] of [[written, "Values not read"], [picked, "The premise block was not checked"]] as const) (passes(result), assert.match(result.text, new RegExp(`${says}: .*premise-values was not read within 2 s`)));
+        refused(await named.page({ action: "write", text: block(...FRAME, RAY.replace("225", "667")), revision: revisionIn(written) }), /assume C\.ray_max: changed or removed/);
         // Nobody knows yet whether there is a block, so the answer is that of a chat without one.
         never("stat", (file) => file.endsWith(".git"));
         assert.deepEqual(await named.pick({}), free);

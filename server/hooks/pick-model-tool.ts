@@ -35,7 +35,7 @@ async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boo
       const key = pageOf(caller, caller.labels?.[WORK_LABEL] === undefined ? null : await projectId(cwd));
       return key && usableWorkPage(key);
     });
-    return page ? await premisesAtPick(page.text, readsOnly).catch((err) => ({ refusal: undefined, notes: [notChecked(String(err?.message))] })) : null;
+    return page ? await premisesAtPick(page.text, readsOnly).catch((err) => ({ refusal: undefined, notes: [notChecked(err)] })) : null;
   } catch (err) {
     console.error("[model-router] premises not checked at a pick:", err);
     return null;
@@ -112,7 +112,9 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
           .catch(() => null),
       ]);
       const caller = callerRefetch && { ...callerRefetch.agent, background: context.agent.background };
-      const premises = caller && input.category === "dev" ? await callersPremises(caller, context.agent.cwd, Boolean(input.readOnly) || input.role === "reader") : null;
+      // An orchestrator builds nothing itself, but whoever hands over is to know of a passed kill line.
+      const readsOnly = input.category === "orche" || Boolean(input.readOnly) || input.role === "reader";
+      const premises = caller && (input.category === "dev" || input.category === "orche") ? await callersPremises(caller, context.agent.cwd, readsOnly) : null;
       if (premises?.refusal) return { text: premises.refusal, isError: true };
       // The policy is read again last, after every wait: the answer is of the policy as saved when it is given.
       const staff = (await roster.read()) ?? EMPTY_ROSTER;

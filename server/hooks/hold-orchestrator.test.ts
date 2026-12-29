@@ -1,7 +1,7 @@
 // The hold on the orchestrator of a work, through its two hooks. Pages are read from a folder of the test's own.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
@@ -578,6 +578,22 @@ describe("what happens while a chat ends its work", () => {
       });
     }
   }
+});
+
+it("an end that is refused for the user's rows leaves the page, the hold and the mode as they are", async () => {
+  const file = path.join(pages, "stairs.md");
+  const text = "```premise\ngoal frame | mean | 1 ms\n```";
+  writeFileSync(file, text);
+  const chat = start({ labels: root, model: "claude-opus-5-6" });
+  const { isError, text: says } = await chat.ends();
+  assert.equal(isError, true);
+  assert.match(says, /nothing was deleted.*goal frame/);
+  assert.equal(await chat.asks(edit), "deny");
+  assert.equal(readFileSync(file, "utf8"), text);
+  // Gone by another hand in the same turn: had the refused end been noted, the chat would be raised now.
+  rmSync(file);
+  await chat.turnEnds();
+  assert.deepEqual([chat.modes, chat.live?.currentModeId], [[], "default"]);
 });
 
 describe("the page of a named work", () => {
