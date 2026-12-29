@@ -166,12 +166,10 @@ describe("what a held chat may do", () => {
     ["a plan", { kind: "plan", name: "ExitPlanMode" }, undefined],
     ["a change of mode", { kind: "mode", name: "x" }, undefined],
     ["anything else", { kind: "other", name: "x" }, undefined],
-    ["one file as a branch has it", shell("git show main:docs/결정_1.md"), "allow"],
-    ["the same of an older commit", shell("git show HEAD~2:CLAUDE.md"), "allow"],
-    ...[
-      "git show main:a.md; rm b", "git show main:a.md > b", "git show main:a.md | tee b", "git show main:a.md && rm b", "git show main:$(rm b)", "git show main:`rm b`",
-      "git show --output=b main:a.md", "git show main:a.md --output=b", "git show main:a.md\nrm b", "git show main:a.md\n", "git show main", "git -c x=y show main:a.md", "x; git show main:a.md",
-    ].map((command): [string, object, string] => [JSON.stringify(command), shell(command), "deny"]),
+    ["a command that only reads", shell("git show main:docs/결정_1.md"), "deny"],
+    ["a script in a page of Paseo's browser", { ...pick, mcp: { server: "paseo", tool: "browser_evaluate" } }, "deny"],
+    ["a click in it", { ...pick, mcp: { server: "paseo", tool: "browser_click" } }, "allow"],
+    ["a file read by the plugin's own tool", { ...pick, mcp: { server: "paseo", tool: "read_file" } }, "allow"],
   ];
   for (const [name, request, answer] of cases) {
     it(`${name}: ${answer ?? "the user answers"}`, async () => assert.equal(await start({ labels: root }).asks(request), answer));

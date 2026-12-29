@@ -24,6 +24,13 @@ setOutside({
     const npmExe = process.env.APPDATA && path.join(process.env.APPDATA, "npm/node_modules/@opencode/cli/bin/opencode.exe");
     return npmExe && existsSync(npmExe) ? npmExe : "opencode.exe";
   },
+  /** Not what runs this: in the daemon that is Paseo's program, which opens the app when a session's process starts it. */
+  get nodeBin() {
+    const name = process.platform === "win32" ? "node.exe" : "node";
+    const found = (process.env.PATH ?? "").split(path.delimiter).map((folder) => path.join(folder, name)).find((file) => path.isAbsolute(file) && existsSync(file));
+    if (!found) throw new Error("node is not on the PATH");
+    return found;
+  },
   env: process.env,
   run: execCommand,
 });

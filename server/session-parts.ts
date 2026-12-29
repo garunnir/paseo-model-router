@@ -9,6 +9,7 @@ import type { MemoryStore } from "./memory/memory-store.ts";
 import { modelRules } from "./model-rules.ts";
 import { categoryPart, promptParts } from "./session-prompts.ts";
 import { staffPrompt } from "./staff/staff-prompt.ts";
+import { isSealed } from "./work/seal.ts";
 import { workPrompt } from "./work/work-prompt.ts";
 
 export interface SessionPart {
@@ -23,7 +24,9 @@ export interface SessionPart {
   when?: { model: string };
 }
 
-export type SessionTool = "pick_model" | "remember_instruction" | "forget_instruction" | "work_page";
+/** Codex reads files with its shell alone, which a sealed session has not. */
+const FILE_TOOLS = ["read_file", "search_files", "list_files"] as const;
+export type SessionTool = "pick_model" | "remember_instruction" | "forget_instruction" | "work_page" | (typeof FILE_TOOLS)[number];
 
 /** Base tools by audience. The workspace page tool follows the category separately. */
 const TOOLS: Readonly<Record<Audience, readonly SessionTool[]>> = {
@@ -69,13 +72,16 @@ export function promptFiles(audience: Exclude<Audience, "none">, category: Categ
   return [...(root ? ["interactive.md"] : []), ...(delegation ? ["delegation.md"] : []), ...own];
 }
 
+/** `provider` is left out by who asks for a kind of session. */
+type OpenedSession = SessionFacts & { cwd: string; provider?: string };
+
 interface Given {
   parts: SessionPart[];
   tools: readonly SessionTool[];
 }
 
 /** `models` = the model the session opens with, when it is known; a caller that asks for a kind of session names all it wants the rules of. */
-export async function sessionParts(session: SessionFacts & { cwd: string }, models: readonly string[], from: PartSources): Promise<Given> {
+export async function sessionParts(session: OpenedSession, models: readonly string[], from: PartSources): Promise<Given> {
   const given = await partsOfKind(session, models, from);
   const text = await workPrompt(session);
   // Last, as it changes the most.
@@ -83,14 +89,15 @@ export async function sessionParts(session: SessionFacts & { cwd: string }, mode
 }
 
 /** The CLI previews these parts and tools without reading a page for its synthetic workspace. */
-export async function partsOfKind(session: SessionFacts & { cwd: string }, models: readonly string[], from: PartSources): Promise<Given> {
+export async function partsOfKind(session: OpenedSession, models: readonly string[], from: PartSources): Promise<Given> {
   if (session.purpose === "history") return { parts: [], tools: [] };
   // To every session of the model, queue workers, background helpers and those Paseo runs for itself included.
   const rules = (await Promise.all(models.map((model) => modelRules(model, from.dir)))).flat();
   const audience = sessionAudience(session);
   const category = sessionCategory(session);
   const own = toolsOf(audience, category);
-  const tools: readonly SessionTool[] = pageWorkspace(session) ? [...own, "work_page"] : own;
+  const readsFiles = isSealed(session) && session.provider?.toLowerCase() === "codex";
+  const tools: readonly SessionTool[] = [...own, ...(pageWorkspace(session) ? (["work_page"] as const) : []), ...(readsFiles ? FILE_TOOLS : [])];
   if (audience === "none") return { parts: rules, tools };
   const prompts = await promptParts(promptFiles(audience, category), from.dir);
   const handsOut = handsOutWork(audience, category);

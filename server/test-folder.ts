@@ -17,7 +17,7 @@ export function testFolder(): string {
 }
 
 /** Tells the code under test that all there is outside it is in a folder of the test's own. A process it asks for is refused and noted in `asked`. */
-export function testOutside(): { home: string; asked: string[] } {
+export function testOutside(env: Record<string, string> = { OF: "the test" }): { home: string; asked: string[] } {
   const home = testFolder();
   const asked: string[] = [];
   setOutside({
@@ -27,7 +27,8 @@ export function testOutside(): { home: string; asked: string[] } {
     usageRecorder: "recorder",
     paseoBin: "paseo",
     opencodeBin: "opencode",
-    env: { OF: "the test" },
+    nodeBin: path.join(home, "node"),
+    env,
     run: async (command, args) => {
       asked.push([command, ...args].join(" "));
       throw new Error(`a test starts no process: ${command}`);

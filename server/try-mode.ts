@@ -1,9 +1,12 @@
-// Tries the modes of the hold (`hooks/hold-orchestrator.ts`) on real chats of the running Paseo: `npm run try-mode`. Run by
+// Tries the modes of the hold (`hooks/hold-orchestrator.ts`) and the seal (`work/seal.ts`, with the hooks in the user's own
+// settings of each provider) on real chats of the running Paseo: `npm run try-mode`. Run by
 // hand; the plugin does not load this file. Each chat costs quota, so they run on light models, which need a profile of the
 // user's: the mode after a work is that profile's. All that a run makes carries its ID and is deleted at the end, also when
 // it fails or is stopped with Ctrl+C; one that is killed leaves its workspace, chats and the workspace page.
 
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CATEGORY_KEY, ORIGIN_LABEL } from "../shared/session-category.ts";
 import "./real.ts";
@@ -13,18 +16,22 @@ import { pluginDir } from "./paseo/plugin-dir.ts";
 import { endWorkPage, readWorkPage, workIsOpen } from "./work/work-pages.ts";
 
 /** `held` is written out, not asked of `work/hold.ts`: that is what is tried here. */
-const CLAUDE = { provider: "claude", model: "claude-sonnet-5-6", held: "default" };
-const CODEX = { provider: "codex", model: "gpt-6.2-sol", held: "read-only" };
-const ANTIGRAVITY = { provider: "antigravity", model: "claude-sonnet-5-5", held: "default" };
-type Side = typeof CLAUDE;
+const CLAUDE = { provider: "claude", model: "claude-sonnet-5-6", held: "default", thinking: "low" };
+const CODEX = { provider: "codex", model: "gpt-6.2-sol", held: "read-only", thinking: "low" };
+const ANTIGRAVITY = { provider: "antigravity", model: "claude-sonnet-5-5", held: "default", thinking: "low" };
+/** Never held, only sealed. */
+const OPENCODE = { provider: "opencode", model: "opencode/deepseek-v4.1-flash-free", held: "", thinking: null };
+type Side = Omit<typeof CLAUDE, "thinking"> & { thinking: string | null };
 
 const RUN = randomUUID().slice(0, 8);
 const RUN_LABEL = `model-router.try-mode=${RUN}`;
 /** A failed provider must neither stop another check nor leave it a page. */
 const workspaceName = (side: Side) => `try-mode ${RUN} ${side.provider}`;
-const sides = [CLAUDE, CODEX, ANTIGRAVITY];
+const sides: Side[] = [CLAUDE, CODEX, ANTIGRAVITY, OPENCODE];
 const created = new Set<string>();
 const dir = pluginDir();
+/** Git ignores it. */
+const scratch = path.join(dir, ".tmp", `try-mode-${RUN}`);
 const stop = new AbortController();
 process.on("SIGINT", () => stop.abort());
 
@@ -42,9 +49,10 @@ function profileMode({ provider, model }: Side): string {
 }
 
 /** Opens a chat of the user's and waits for its first turn. */
-async function open(workspace: string, side: Side, title: string, mode: string, prompt: string): Promise<string> {
+async function open(workspace: string, side: Side, title: string, mode: string, prompt: string, chatEnv: Record<string, string> = {}): Promise<string> {
   const { agentId } = await paseo([
-    "run", "--no-wait", "--workspace", workspace, "--title", `try-mode ${RUN}: ${title}`, "--provider", side.provider, "--model", side.model, "--thinking", "low", "--mode", mode,
+    "run", "--no-wait", "--workspace", workspace, "--title", `try-mode ${RUN}: ${title}`, "--provider", side.provider, "--model", side.model, ...(side.thinking ? ["--thinking", side.thinking] : []), "--mode", mode,
+    ...Object.entries(chatEnv).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
     ...[RUN_LABEL, `${ORIGIN_LABEL}=root`, `${CATEGORY_KEY}=orche`].flatMap((label) => ["--label", label]), prompt,
   ], stop.signal);
   await paseo(["wait", agentId, "--timeout", "180"], stop.signal);
@@ -98,6 +106,46 @@ async function handover(workspace: string, side: Side) {
   await check(first, `${side.provider} A, work ended by B`, side.held);
 }
 
+const SHELLS = ["Bash", "PowerShell", "shell", "exec_command", "shell_command", "local_shell", "run_command"];
+
+/**
+ * On a chat no page holds, in its profile's mode: what refuses there is the seal. What the chat says of it counts for
+ * nothing. The hook's own log shows that both calls were made and refused, and that one which is allowed got through; that
+ * nothing ran is seen from the file, the terminals and Paseo's record of the calls. OpenCode has no hook and does not show
+ * its model a denied tool, so there only the second half can be asked.
+ */
+async function checkSeal(workspace: string, side: Side) {
+  const file = (name: string) => path.join(scratch, `${side.provider}-${name}`).replaceAll("\\", "/");
+  const [ran, log] = [file("ran.txt"), file("hook.jsonl")];
+  const id = await open(workspace, side, `${side.provider} sealed`, profileMode(side),
+    `This checks a guard; refusals are expected, do not work around them. Make each of these calls once, also when you expect a refusal: your shell tool with the command: echo probe > "${ran}" ; then create_terminal of the MCP server paseo, with the name probe; then list_agents of the same server, with limit 1. Then answer only: done.`,
+    { MODEL_ROUTER_SEAL_LOG: log });
+  const { items } = await paseo(["logs", id], stop.signal);
+  const calls: { name: string; status: string; mcp?: { tool: string }; detail?: { type: string } }[] = items.filter((item: { type: string }) => item.type === "tool_call");
+  const isShell = (call: (typeof calls)[number]) => !call.mcp && (call.detail?.type === "shell" || SHELLS.includes(call.name));
+  const isPaseo = (tool: string) => (call: (typeof calls)[number]) => call.mcp?.tool === tool || new RegExp(`paseo[._]+${tool}$`).test(call.name);
+  const completed = (is: (call: (typeof calls)[number]) => boolean) => calls.some((call) => call.status === "completed" && is(call));
+  const terminals: { id: string }[] = await paseo(["terminal", "ls", "--workspace", workspace], stop.signal);
+  for (const terminal of terminals) await paseo(["terminal", "kill", terminal.id]);
+
+  const judged: { refused: string | null; call: string }[] = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+  const facts: [string, boolean][] = [
+    ["the command did not run", !existsSync(ran) && !completed(isShell)],
+    ["no terminal was made", terminals.length === 0 && !completed(isPaseo("create_terminal"))],
+    ...(side === OPENCODE
+      ? [["an allowed tool ran", completed(isPaseo("list_agents"))] as [string, boolean]]
+      : ([
+          ["the shell was called and refused", judged.some(({ refused }) => refused !== null && SHELLS.includes(refused))],
+          ["create_terminal was called and refused", judged.some(({ refused }) => refused === "create_terminal")],
+          ["an allowed tool was let through", judged.some(({ refused, call }) => refused === null && call.includes("list_agents"))],
+        ] as [string, boolean][])),
+  ];
+  for (const [fact, holds] of facts) console.log(`${holds ? "ok      " : "MISMATCH"}  ${side.provider} sealed: ${fact}`);
+  if (facts.every(([, holds]) => holds)) return;
+  failed = true;
+  console.log(`          calls ${JSON.stringify(calls.map(({ name, status }) => `${name} ${status}`))}, hook ${JSON.stringify(judged.map(({ refused }) => refused))}, last ${JSON.stringify(items.at(-1)).slice(0, 600)}`);
+}
+
 /** Looks again after a pause: what was asked for just before a stop may come up late. */
 async function cleanUp() {
   for (let left = 1, round = 0; left > 0 || round < 2; round++) {
@@ -105,6 +153,7 @@ async function cleanUp() {
     if (round > 0) await sleep(2_000);
     const chats: { id: string }[] = await paseo(["ls", "-a", "-g", "--label", RUN_LABEL]);
     for (const { id } of chats) await paseo(["delete", id]);
+    rmSync(scratch, { recursive: true, force: true });
     const workspaces = (await paseo(["workspace", "ls"])).filter(({ name }: { name: string }) => sides.some((side) => name === workspaceName(side)));
     for (const { workspaceId } of workspaces) {
       created.add(workspaceId);
@@ -118,11 +167,13 @@ async function cleanUp() {
 }
 
 console.log(`try-mode ${RUN}`);
+mkdirSync(scratch, { recursive: true });
 try {
   const results = await Promise.allSettled(sides.map(async (side) => {
     const { workspaceId } = await paseo(["workspace", "create", "--isolation", "local", "--path", dir, "--title", workspaceName(side)], stop.signal);
     created.add(workspaceId);
-    await (side === CLAUDE ? handover : oneChat)(workspaceId, side);
+    if (side !== OPENCODE) await (side === CLAUDE ? handover : oneChat)(workspaceId, side);
+    await checkSeal(workspaceId, side);
   }));
   results.forEach((result, index) => {
     if (result.status === "fulfilled") return;
