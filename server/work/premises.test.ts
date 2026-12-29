@@ -210,11 +210,11 @@ describe("what is read of the folder a page names", () => {
   it("a folder that does not answer is one that cannot be read: only the user moves a number, other writes go on, and nothing is read after that", { timeout: 20_000 }, async () => {
     for (const unit of ["u", "v", "w"]) measured(unit, [value("C.ray", 667)]);
     const alive = setInterval(() => {}, 100);
-    let answer = () => {};
+    const answers: (() => void)[] = [];
     const { opendir } = fsPromises;
     const opened: string[] = [];
     mock.method(fsPromises, "opendir", async (dir: string) => {
-      await new Promise<void>((done) => (answer = done));
+      await new Promise<void>((done) => answers.push(done));
       const entries = await opendir(dir);
       return (async function* () {
         for await (const entry of entries) (opened.push(entry.name), yield entry);
@@ -225,9 +225,11 @@ describe("what is read of the folder a page names", () => {
       const [moved, byThem, other] = await Promise.allSettled([write(block(RAY), block(RAY.replace("225", "667"))), write(block(RAY), block(RAY.replace("225", "667")), byUser), write(block(RAY), block(RAY, INSIDE))]);
       assert.match(String((moved as PromiseRejectedResult).reason), /assume C\.ray: changed or removed/);
       for (const written of [byThem, other]) assert.match((written as PromiseFulfilledResult<string>).value, /Values not read: .*was not read within 2 s/);
-      answer();
+      assert.equal(answers.length, 3);
+      for (const answer of answers) answer();
       await new Promise((done) => setTimeout(done, 100));
-      assert.ok(opened.length <= 1, String(opened));
+      // Each of the three reads stops at the first entry it is given.
+      assert.ok(opened.length <= answers.length, String(opened));
     } finally {
       clearInterval(alive);
       mock.restoreAll();

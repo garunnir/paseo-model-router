@@ -38,10 +38,10 @@ type Review = { kind: "review"; name: string; agent: string };
 type Row = Goal | Assume | Kill | Cause | Review;
 type Criterion = Assume | Kill;
 
-/** What was thrown, in words. Never throws itself: what is thrown need not be an error, and a refusal must not get lost over its reason. */
+/** What was thrown, in words. Never throws itself: what is thrown need not be an error, nor its message a text, and a refusal must not get lost over its reason. */
 function reasonOf(err: unknown): string {
   try {
-    return err instanceof Error ? err.message : String(err);
+    return String(err instanceof Error ? err.message : err);
   } catch {
     return "no reason given";
   }

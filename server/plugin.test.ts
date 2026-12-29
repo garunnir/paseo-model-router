@@ -882,8 +882,8 @@ describe("the workspace page", () => {
           for (const input of [{ action: "write", text: moved }, { action: "write", text: "no block" }, { action: "end" }]) refused(await chat.page({ ...input, revision }), why);
           assert.equal(readFileSync(file("stairs"), "utf8"), before);
         }
-        // What is thrown need not be an error.
-        for (const thrown of [null, undefined]) {
+        // What is thrown need not be an error, nor the message of one a text.
+        for (const thrown of [null, undefined, Object.assign(new Error(), { message: Object.create(null) })]) {
           const chat = await chatOf({ world: { beforeMessages: () => Promise.reject(thrown) } });
           const revision = revisionIn(await chat.page({ action: "read" }));
           for (const input of [{ action: "write", text: moved }, { action: "write", text: "no block" }, { action: "end" }]) refused(await chat.page({ ...input, revision }), /goal install_frame.*That takes a turn/);
