@@ -24,7 +24,7 @@ describe("the text a session is given", () => {
   it("every paragraph of the standing rules is in its file, and in no other", () => {
     const HEADS = {
       "interactive.md": ["Scheduling", "Standing memory", "**What investigation can settle", "When the user corrects you or you find your own error"],
-      "delegation.md": ["**Verify the plan before execution**"],
+      "delegation.md": ["**Hand over the goal, not the method**", "**Plan first when a wrong start is costly**"],
       "dev.md": ["Shift Left every correction", "When a defect or gap is found", "**When a rule violation is found**"],
     };
     const texts = Object.keys(HEADS).map((file) => [file, readFileSync(path.join(ROOT, "prompts", file), "utf8")] as const);
