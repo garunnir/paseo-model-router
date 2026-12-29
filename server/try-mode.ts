@@ -18,7 +18,7 @@ import { endWorkPage, readWorkPage, workIsOpen } from "./work/work-pages.ts";
 /** `held` is written out, not asked of `work/hold.ts`: that is what is tried here. */
 const CLAUDE = { provider: "claude", model: "claude-sonnet-5-6", held: "default", thinking: "low" };
 const CODEX = { provider: "codex", model: "gpt-6.2-sol", held: "read-only", thinking: "low" };
-const ANTIGRAVITY = { provider: "antigravity", model: "claude-sonnet-5-5", held: "default", thinking: "low" };
+const ANTIGRAVITY = { provider: "antigravity", model: "gemini-4-neon", held: "default", thinking: "low" };
 /** Never held, only sealed. */
 const OPENCODE = { provider: "opencode", model: "opencode/deepseek-v4.1-flash-free", held: "", thinking: null };
 type Side = Omit<typeof CLAUDE, "thinking"> & { thinking: string | null };
