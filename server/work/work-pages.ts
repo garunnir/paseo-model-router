@@ -12,7 +12,7 @@ import { createReadStream, statSync } from "node:fs";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { buffer } from "node:stream/consumers";
-import { pageWorkspace, type SessionFacts, WORK_LABEL } from "../../shared/session-category.ts";
+import { pageWorkspace, type SessionFacts, sessionWork } from "../../shared/session-category.ts";
 import { projectKey } from "../memory/project-key.ts";
 import type { PinState } from "../paseo/workspace-snapshot.ts";
 import { outside } from "../outside.ts";
@@ -68,7 +68,7 @@ export function namedPage(project: string | null, work: string): string {
  */
 export function pageOf(session: SessionFacts, project: string | null): string | null {
   const workspaceId = pageWorkspace(session);
-  const work = session.labels?.[WORK_LABEL];
+  const work = sessionWork(session);
   return workspaceId === null || work === undefined ? workspaceId : namedPage(project, work);
 }
 

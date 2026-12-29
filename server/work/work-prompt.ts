@@ -1,4 +1,4 @@
-import { canBeHeld, type SessionFacts, WORK_LABEL } from "../../shared/session-category.ts";
+import { canBeHeld, type SessionFacts, sessionWork } from "../../shared/session-category.ts";
 import { pageOf, projectId, usableWorkPage } from "./work-pages.ts";
 
 /** For the providers that do not pass on why a request was refused. */
@@ -10,7 +10,7 @@ export async function workPrompt(session: SessionFacts & { cwd: string }): Promi
     const key = pageOf(session, await projectId(session.cwd));
     const page = key && (await usableWorkPage(key));
     if (!page) return null;
-    const work = session.labels?.[WORK_LABEL];
+    const work = sessionWork(session);
     const duty = canBeHeld(session)
       ? `Leave implementation and verification to other sessions. When handing over, update the overview and pass any context a non-orche session needs in its prompt. ${REFUSED_HERE}`
       : "This session runs unattended and is not held to delegating. Update the overview before you finish, and pass any context a non-orche session needs in its prompt.";

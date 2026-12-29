@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CATEGORIES, type Category } from "./policy.ts";
-import { atRest, AUDIENCE_LABEL, type Audience, canBeHeld, delegationLabels, type SessionFacts, sessionAudience, sessionCategory, sessionOf } from "./session-category.ts";
+import { atRest, AUDIENCE_LABEL, type Audience, canBeHeld, delegationLabels, hasBrokenLabel, labeledReadOnly, type SessionFacts, sessionAudience, sessionCategory, sessionOf, sessionWork } from "./session-category.ts";
 
 const parent = { "paseo.parent-agent-id": "p" };
 const queue = { "sq.run": "20261223-2111" };
@@ -33,6 +33,53 @@ describe("who a session answers to, and its category when nobody said one", () =
   for (const [name, session, audience, expected] of cases) {
     it(name, () => assert.deepEqual([sessionAudience(session), sessionCategory(session)], [audience, expected]));
   }
+});
+
+// The same rows are in the other plugin that reads these labels: `shared/session-category.test.ts` of paseo-model-router and
+// `Tools/paseo-session-queue/server/session-parts.test.ts` of Project_Pictureless. Change both.
+const PARENT_ONLY = { "paseo.parent-agent-id": "p" };
+const OLD_READER = { "model-router.category": "art", "model-router.origin": "delegated", "model-router.readOnly": "true", "model-router.reader": "true" };
+const LABEL_CASES: [name: string, facts: { labels: Record<string, string>; metadata?: Record<string, unknown>; background?: boolean; workspaceId?: null }, audience: string, category: string][] = [
+  ...["dev", "art", "writing", "orche"].flatMap((category) =>
+    ["root", "delegated", "reviewer", "reader"].map((kind): [string, { labels: Record<string, string> }, string, string] => [`mr ${category}:${kind}`, { labels: { mr: `${category}:${kind}` } }, kind, category]),
+  ),
+  ["mr beats the parent", { labels: { ...PARENT_ONLY, mr: "orche:root" } }, "root", "orche"],
+  ["mr is taken whole: older labels add no reading", { labels: { ...OLD_READER, mr: "dev:delegated" } }, "delegated", "dev"],
+  ["nor take it away", { labels: { "model-router.origin": "root", "model-router.readOnly": "false", mr: "dev:reader" } }, "reader", "dev"],
+  ["the user's choice beats the category of mr, not its kind", { labels: { mr: "dev:reader" }, metadata: { "model-router.category": "art" } }, "reader", "art"],
+  ["an unknown choice leaves mr", { labels: { mr: "writing:delegated" }, metadata: { "model-router.category": "music" } }, "delegated", "writing"],
+  ["a queue session stays one", { labels: { "sq.run": "r", mr: "dev:reader" } }, "queue", "dev"],
+  ["a background helper stays one", { background: true, labels: { mr: "art:reader" } }, "helper", "art"],
+  ["one Paseo runs for itself stays one", { workspaceId: null, labels: { mr: "dev:reader" } }, "none", "dev"],
+  ...["", "dev", "dev:", ":reader", "Dev:reader", "dev:Reader", "dev:reader ", " dev:reader", "dev:boss", "music:reader", "dev:reader:x", "dev:reader:", "dev/reader", "none", "dev:queue", "dev:constructor"].flatMap((mr): [string, { labels: Record<string, string> }, string, string][] => [
+    [`broken mr "${mr}" leaves the older labels`, { labels: { ...OLD_READER, mr } }, "reader", "art"],
+    [`broken mr "${mr}" leaves the default`, { labels: { ...PARENT_ONLY, mr } }, "delegated", "dev"],
+  ]),
+];
+
+describe("the label mr", () => {
+  for (const [name, facts, audience, expected] of LABEL_CASES) {
+    it(name, () => assert.deepEqual([sessionAudience(facts), sessionCategory(facts)], [audience, expected]));
+  }
+  it("only a reviewer or a reader by it is labeled read-only, whatever older labels say", () => {
+    const read = (mr: string) => labeledReadOnly({ labels: { ...readOnly, mr } });
+    assert.deepEqual(["dev:reviewer", "dev:reader", "dev:delegated", "orche:root", "dev:boss"].map(read), [true, true, false, false, true]);
+  });
+  it("one that is no text counts as absent", () => {
+    for (const mr of [null, 7, {}, ["dev:reader"]]) {
+      const facts = { labels: { ...OLD_READER, mr } } as unknown as SessionFacts;
+      assert.deepEqual([sessionAudience(facts), sessionCategory(facts)], ["reader", "art"]);
+    }
+  });
+  it("one that says nothing is told from none", () => {
+    const labels: Record<string, string>[] = [{ mr: "dev" }, { mr: "" }, { mr: "dev:reader" }, {}];
+    assert.deepEqual(labels.map((one) => hasBrokenLabel({ labels: one })), [true, true, false, false]);
+  });
+});
+
+it("the work a label names: the new key before the old, also when it is empty", () => {
+  const old = { "model-router.work": "old" };
+  assert.deepEqual([{ ...old, mr_work: "new" }, { ...old, mr_work: "" }, old, {}].map((labels: Record<string, string>) => sessionWork({ labels })), ["new", "", "old", undefined]);
 });
 
 describe("a category somebody said", () => {

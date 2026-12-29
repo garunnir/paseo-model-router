@@ -52,7 +52,7 @@ export interface PartSources {
 }
 
 const HINT =
-  "Model Router is active: before creating or delegating to another agent (subagent, advisor, arena, handover, schedule), call `pick_model` to obtain the policy- and quota-approved provider, model, and mode instead of choosing manually. Pass the `labels` it returns to `create_agent`, unchanged unless a rule names the change: they tell the new session what kind of work it has and whether it answers to you or to the user (`create_schedule` takes none).";
+  "Model Router is active: before creating or delegating to another agent (subagent, advisor, arena, handover, schedule), call `pick_model` to obtain the policy- and quota-approved provider, model, and mode instead of choosing manually. Call `create_agent` with the `create_agent` input of the pick, unchanged unless a rule names the change, plus `title` and `initialPrompt`: its `labels` tell the new session what kind of work it has and whether it answers to you or to the user. Leave out `background`, which hides the agent from the user, and `subscribe`: you are told when an agent attached to you ends (`create_schedule` takes only the `provider`).";
 
 /** Development alone has text of its own. What holds for another category is what the user had remembered for it (standing memory). */
 const DEV_FILES = ["dev.md"];
