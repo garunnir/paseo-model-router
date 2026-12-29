@@ -589,13 +589,11 @@ it("an end that is refused for the user's rows leaves the page, the hold and the
   assert.equal(isError, true);
   assert.match(says, /nothing was deleted.*goal frame/);
   assert.equal(await chat.asks(edit), "deny");
-  await chat.turnEnds();
-  assert.deepEqual([chat.modes, chat.live?.currentModeId, readFileSync(file, "utf8")], [[], "default", text]);
-  // Nothing is left over that would raise the chat once the page is gone.
+  assert.equal(readFileSync(file, "utf8"), text);
+  // Gone by another hand in the same turn: had the refused end been noted, the chat would be raised now.
   rmSync(file);
-  await chat.begins();
   await chat.turnEnds();
-  assert.deepEqual(chat.modes, []);
+  assert.deepEqual([chat.modes, chat.live?.currentModeId], [[], "default"]);
 });
 
 describe("the page of a named work", () => {

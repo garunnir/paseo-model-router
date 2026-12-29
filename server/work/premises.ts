@@ -38,6 +38,14 @@ type Review = { kind: "review"; name: string; agent: string };
 type Row = Goal | Assume | Kill | Cause | Review;
 type Criterion = Assume | Kill;
 
+/** What was thrown, in words. Never throws itself: what is thrown need not be an error, and a refusal must not get lost over its reason. */
+function reasonOf(err: unknown): string {
+  try {
+    return err instanceof Error ? err.message : String(err);
+  } catch {
+    return "no reason given";
+  }
+}
 const slashed = (file: string) => file.replaceAll("\\", "/").replace(/^(\.\/)+/, "");
 const keyOf = ({ kind, name }: { kind: string; name: string }) => `${kind} ${name}`;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -97,7 +105,7 @@ const READ: Readonly<Record<Row["kind"], (name: string, fields: string[], lacks:
   },
 };
 
-/** `named` = the rows by kind and name, in the order of the page; null = one that cannot be read. */
+/** `named` = the rows by kind and name, in the order of the page; null = one that cannot be read. Of a row that is there twice the first that can be read counts. */
 type Block = { values: string | null; scope: string[]; named: Map<string, Row | null>; problems: string[] };
 const rowsOf = ({ named }: Block): Row[] => [...named.values()].filter((row) => row !== null);
 
@@ -148,7 +156,7 @@ function readBlock(page: string | null): Block {
       const row = READ[kind as Row["kind"]](name, fields, lacks);
       if (block.named.has(keyOf(row))) block.problems.push(`${keyOf(row)}: there twice`);
       else if (lacks.length > 0) block.problems.push(`${keyOf(row)}: no ${lacks.join(", no ")}. Form: \`${FORM[row.kind]}\``);
-      block.named.set(keyOf(row), lacks.length > 0 ? null : row);
+      block.named.set(keyOf(row), block.named.get(keyOf(row)) ?? (lacks.length > 0 ? null : row));
     } else block.problems.push(`"${line.slice(0, 60)}" is no row. Rows start with ${Object.keys(FORM).join(", ")}`);
   }
   return block;
@@ -174,7 +182,7 @@ export async function inTime<T>(what: string, work: (signal: AbortSignal) => Pro
 
 async function readFolder(folder: string, signal: AbortSignal): Promise<Values> {
   const values = noValues();
-  const because = (err: unknown) => (err instanceof z.ZodError ? `${err.issues[0].path.join(".")}: ${err.issues[0].message}` : String((err as Error).message)).slice(0, 200);
+  const because = (err: unknown) => (err instanceof z.ZodError ? `${err.issues[0].path.join(".")}: ${err.issues[0].message}` : reasonOf(err)).slice(0, 200);
   let entries = 0;
   let rows = 0;
   try {
@@ -213,7 +221,7 @@ async function readFolder(folder: string, signal: AbortSignal): Promise<Values> 
 
 /** What cannot be read is in the answer, a folder that is late as well: that says nothing of what is in it. */
 const readValues = async (folder: string | null): Promise<Values> =>
-  folder === null ? noValues() : inTime(`${folder} was not read`, (signal) => readFolder(folder, signal)).catch((err: Error) => noValues(err.message));
+  folder === null ? noValues() : inTime(`${folder} was not read`, (signal) => readFolder(folder, signal)).catch((err) => noValues(reasonOf(err)));
 
 /** A path out of the repository, or one that goes up on its way, is in no scope. */
 function isInScope(at: string, scope: string[]): boolean {
@@ -275,12 +283,12 @@ async function whyNot(users: string[], typedByUser: () => Promise<boolean>): Pro
   try {
     return (await inTime("who started this turn was not told", typedByUser)) ? null : USERS;
   } catch (err) {
-    return `${USERS} (${(err as Error).message}: try again)`;
+    return `${USERS} (${reasonOf(err)}: try again)`;
   }
 }
 
 /** What a gate that fails says; the tool then goes on as if there were no block. */
-export const notChecked = (why: string) => `The premise block was not checked: ${why}`;
+export const notChecked = (why: unknown) => `The premise block was not checked: ${reasonOf(why)}`;
 
 /** The page held against the one it replaces: why it is refused, or what the writer is to know, "" for nothing. */
 export async function checkPremises(beforePage: string | null, page: string, agent: string, typedByUser: () => Promise<boolean>): Promise<{ refusal?: string; note: string }> {

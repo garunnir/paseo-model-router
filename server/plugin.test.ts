@@ -882,6 +882,13 @@ describe("the workspace page", () => {
           for (const input of [{ action: "write", text: moved }, { action: "write", text: "no block" }, { action: "end" }]) refused(await chat.page({ ...input, revision }), why);
           assert.equal(readFileSync(file("stairs"), "utf8"), before);
         }
+        // What is thrown need not be an error.
+        for (const thrown of [null, undefined]) {
+          const chat = await chatOf({ world: { beforeMessages: () => Promise.reject(thrown) } });
+          const revision = revisionIn(await chat.page({ action: "read" }));
+          for (const input of [{ action: "write", text: moved }, { action: "write", text: "no block" }, { action: "end" }]) refused(await chat.page({ ...input, revision }), /goal install_frame.*That takes a turn/);
+          assert.equal(readFileSync(file("stairs"), "utf8"), before);
+        }
         passes(await write(`${before}\nMore.`, { world: { messages: "never" } }));
       } finally {
         clearInterval(alive);

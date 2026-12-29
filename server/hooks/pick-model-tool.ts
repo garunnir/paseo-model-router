@@ -35,7 +35,7 @@ async function callersPremises(caller: SessionFacts, cwd: string, readsOnly: boo
       const key = pageOf(caller, caller.labels?.[WORK_LABEL] === undefined ? null : await projectId(cwd));
       return key && usableWorkPage(key);
     });
-    return page ? await premisesAtPick(page.text, readsOnly).catch((err) => ({ refusal: undefined, notes: [notChecked(String(err?.message))] })) : null;
+    return page ? await premisesAtPick(page.text, readsOnly).catch((err) => ({ refusal: undefined, notes: [notChecked(err)] })) : null;
   } catch (err) {
     console.error("[model-router] premises not checked at a pick:", err);
     return null;

@@ -102,9 +102,11 @@ describe("a measurement against its row", () => {
   it("past a kill line it holds also beside a file or a row that cannot be read, and both are told", async () => {
     today();
     measured("u", [value("C.ray", 667)]);
-    measured("bad", "{");
-    assert.match(await write(block(KILL), block(KILL)), /was passed, 667 m.*Until then: no dev pick that builds\n- Values not read: bad\.values\.json/);
-    for (const [page, why] of [[block(KILL, RAY), /not checked: bad\.values\.json/], [block(KILL, "assume C.x"), /not checked: assume C\.x: no statistic/]] as const) {
+    const bad = path.join(folder, "bad.values.json");
+    for (const [page, why, isBroken] of [[block(KILL, RAY), /not checked: bad\.values\.json/, true], [block(KILL, RAY, "assume C.x"), /not checked: assume C\.x: no statistic/, false]] as const) {
+      if (isBroken) measured("bad", "{");
+      else rmSync(bad);
+      if (isBroken) assert.match(await write(block(KILL), block(KILL)), /was passed, 667 m.*Until then: no dev pick that builds\n- Values not read: bad\.values\.json/);
       const { refusal = "" } = await picks(page);
       assert.match(refusal, /was passed, 667 m/);
       // What stops nobody while something cannot be read is not given as a reason.
@@ -328,10 +330,28 @@ describe("the user's rows", () => {
     const nobody = async () => assert.fail("nobody needs to ask who started the turn");
     for (const page of [bare(), bare(INSIDE), bare(OUTSIDE, "review Assets/Camera/View.cs:87 | x"), bare("kill C.x"), "no block"]) assert.equal(await checkEnd(page, nobody), null);
   });
+  it("a row that is there twice counts as the one that can be read, in either order: for an end and past a kill line", async () => {
+    today();
+    measured("u", [value("C.ray", 667)]);
+    const bare = (...rows: string[]) => ["```premise", ...rows, "```"].join("\n");
+    for (const [row, broken] of [[goal, "goal frame"], [RAY, "assume C.ray | max"], [KILL, "kill C.ray | max"]]) {
+      for (const rows of [[row, broken], [broken, row], [broken, row, broken]]) {
+        assert.match((await checkEnd(bare(...rows), byAgent)) ?? "", /^nothing was deleted, .*: (goal frame|assume C\.ray|kill C\.ray)\. That/, rows.join(" / "));
+        await refuses(block(...rows), block(), /: changed or removed/);
+        await refuses(null, block(...rows), /there twice/);
+      }
+    }
+    for (const rows of [[KILL, "kill C.ray | max"], ["kill C.ray | max", KILL]]) {
+      assert.match((await picks(block(...rows))).refusal ?? "", /was passed, 667 m/);
+      const { notes } = (await premisesAtPick(block(...rows), true))!;
+      assert.match(notes.join("\n"), /was passed, 667 m[^]*not checked: .*kill C\.ray: there twice/);
+    }
+  });
   it("who started the turn has to be told: a lookup that fails or is late lets neither a change nor an end through", { timeout: 20_000 }, async () => {
     const alive = setInterval(() => {}, 100);
     try {
-      for (const [typed, why] of [[async () => { throw new Error("no timeline"); }, "no timeline"], [() => new Promise<never>(() => {}), "who started this turn was not told within 2 s"]] as const) {
+      const fails = (err: unknown) => () => Promise.reject(err);
+      for (const [typed, why] of [[fails(new Error("no timeline")), "no timeline"], [fails(null), "null"], [fails(undefined), "undefined"], [fails("gone"), "gone"], [fails(Object.create(null)), "no reason given"], [() => new Promise<never>(() => {}), "who started this turn was not told within 2 s"]] as const) {
         const says = new RegExp(`an answer in a dialog is none \\(${why}: try again\\)$`);
         const [ended] = await Promise.all([checkEnd(block(goal), typed), refuses("```premise\nscope a\n```", "no block", says, typed)]);
         assert.match(ended ?? "", says);

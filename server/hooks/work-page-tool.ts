@@ -45,7 +45,7 @@ export function createWorkPageTool() {
         }
         let premises = "";
         const check = async (before: string | null) => {
-          const { refusal, note } = await checkPremises(before, text ?? "", agent.id, typedByUser).catch((err) => ({ refusal: undefined, note: `\n${notChecked(String(err?.message))}` }));
+          const { refusal, note } = await checkPremises(before, text ?? "", agent.id, typedByUser).catch((err) => ({ refusal: undefined, note: `\n${notChecked(err)}` }));
           if (refusal) throw new Error(refusal);
           premises = note;
         };
