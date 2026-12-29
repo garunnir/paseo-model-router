@@ -53,6 +53,8 @@ export const MatchedQuotaWindowSchema = z.object({
   kind: QuotaWindowKindSchema,
   remainingPct: z.number(),
   resetsAt: z.string().nullable(),
+  /** Null = Paseo does not say. */
+  durationSeconds: z.number().nullable(),
 });
 export type MatchedQuotaWindow = z.infer<typeof MatchedQuotaWindowSchema>;
 
@@ -61,3 +63,10 @@ export const QuotaRemainingSchema = z.object({
   weekly: z.number().nullable(),
 });
 export type QuotaRemaining = z.infer<typeof QuotaRemainingSchema>;
+
+/** Per kind the window with the least left, which is the one that limits; null = no window of that kind. */
+export const LimitingWindowsSchema = z.object({
+  fiveHour: MatchedQuotaWindowSchema.nullable(),
+  weekly: MatchedQuotaWindowSchema.nullable(),
+});
+export type LimitingWindows = z.infer<typeof LimitingWindowsSchema>;

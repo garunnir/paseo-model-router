@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, type RouterSettings } from "../../shared/policy.ts";
 import { matchQuotaWindows } from "../usage/remaining.ts";
-import { computePoolRemaining, evaluateQuotaThreshold } from "./quota-floors.ts";
+import { computePoolWindows, evaluateQuotaThreshold, remainingOf } from "./quota-floors.ts";
 import { makeCliUsage, NOW } from "./test-fixtures.ts";
 
 test("5h and weekly floors are independent: a high 5h floor does not touch weekly windows", () => {
@@ -58,7 +58,7 @@ test("pool override inherits the global default for the kind it leaves unset", (
   assert.ok(claudeViolation?.reason.includes("weekly quota <= 20%"));
 });
 
-test("computePoolRemaining splits 5h and weekly per pool; 30-day windows count as weekly", () => {
+test("computePoolWindows splits 5h and weekly per pool; 30-day windows count as weekly", () => {
   const usage = makeCliUsage({
     agy3p5h: 40,
     agy3pWk: 12,
@@ -67,12 +67,14 @@ test("computePoolRemaining splits 5h and weekly per pool; 30-day windows count a
     claude5h: 70,
     claudeWk: 3,
   });
-  const map = computePoolRemaining(
+  const windows = computePoolWindows(
     ["antigravity", "claude", "codex", "opencode"],
     usage,
     DEFAULT_ROUTER_SETTINGS,
     NOW,
   );
+  const map = Object.fromEntries(Object.entries(windows).map(([key, pool]) => [key, remainingOf(pool)]));
+  assert.equal(windows.claude.weekly?.id, "weekly");
   assert.deepEqual(map["antigravity:3p"], { fiveHour: 40, weekly: 12 });
   assert.deepEqual(map["antigravity:gemini"], { fiveHour: 100, weekly: 81.5 });
   assert.deepEqual(map.claude, { fiveHour: 70, weekly: 3 });

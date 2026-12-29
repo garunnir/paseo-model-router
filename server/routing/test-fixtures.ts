@@ -1,5 +1,8 @@
+import assert from "node:assert/strict";
 import { CATEGORIES, type Category, type ProfileRole, type RuleLists } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
+import { NOT_URGENT } from "../../shared/urgent.ts";
+import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { normalizeUsageReports } from "../usage/normalize.ts";
 
 export const PROFILES: RouterProfile[] = [
@@ -111,3 +114,11 @@ export const listsOf = (roles: Record<string, RolesByCategory>): RuleLists =>
       Object.entries(roles).map(([profileId, own]) => ({ profileId, enabled: !!own[category], roles: own[category] ?? ["primary"] })),
     ]),
   ) as RuleLists;
+
+/** For what is asked to route while no quota pool is mobilized. */
+export const NOBODY_URGENT: UrgentStore = {
+  read: async () => NOT_URGENT,
+  pool: () => null,
+  set: async () => assert.fail("nothing is mobilized here"),
+  subscribe: () => () => {},
+};

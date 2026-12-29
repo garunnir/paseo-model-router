@@ -14,6 +14,7 @@ export function listTakeovers(state: {
   disabledProviders: ReadonlySet<string>;
   usage: readonly NormalizedUsageProvider[];
   settings: RouterSettings;
+  urgentPool?: string | null;
   nowMs?: number;
 }): Takeover[] {
   const { profiles, disabledProviders, settings } = state;

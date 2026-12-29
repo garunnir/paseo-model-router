@@ -2,7 +2,7 @@
 
 import type { QuotaThresholds, RouterSettings } from "../../shared/policy.ts";
 import { listQuotaPools, quotaPoolKey } from "../../shared/quota-pools.ts";
-import type { NormalizedUsageProvider, QuotaRemaining, QuotaWindowKind } from "../../shared/usage.ts";
+import type { LimitingWindows, NormalizedUsageProvider, QuotaRemaining, QuotaWindowKind } from "../../shared/usage.ts";
 import { matchQuotaPool, type QuotaEvaluation } from "../usage/remaining.ts";
 
 /** Effective floors for one pool: pool override per kind, else the global default. */
@@ -70,17 +70,20 @@ export function formatWindowsSummary(quota: QuotaEvaluation): string {
   return quota.windows.map((w) => `${w.id}=${w.remainingPct}%`).join(", ");
 }
 
-export function computePoolRemaining(
+export function computePoolWindows(
   knownProviders: readonly string[],
   usage: readonly NormalizedUsageProvider[],
   settings: RouterSettings,
   nowMs?: number,
-): Record<string, QuotaRemaining> {
-  const result: Record<string, QuotaRemaining> = {};
+): Record<string, LimitingWindows> {
+  const result: Record<string, LimitingWindows> = {};
   for (const pool of listQuotaPools(knownProviders, settings.quotaThresholdsByPool)) {
-    const quota = matchQuotaPool(pool.key, usage, nowMs);
-    result[pool.key] =
-      quota.status === "available" ? { ...quota.remaining } : { fiveHour: null, weekly: null };
+    result[pool.key] = matchQuotaPool(pool.key, usage, nowMs).limiting;
   }
   return result;
 }
+
+export const remainingOf = ({ fiveHour, weekly }: LimitingWindows): QuotaRemaining => ({
+  fiveHour: fiveHour?.remainingPct ?? null,
+  weekly: weekly?.remainingPct ?? null,
+});

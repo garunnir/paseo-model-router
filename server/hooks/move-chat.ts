@@ -10,6 +10,8 @@ import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
 import { planReroute, type RerouteCause } from "../routing/reroute.ts";
+import { endWhenSpent } from "../urgent/mobilize.ts";
+import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { projectId } from "../work/work-pages.ts";
 import { isHeld } from "./hold-orchestrator.ts";
 
@@ -37,6 +39,7 @@ const textOf = ({ kind, summary }: RerouteCause) => CAUSE_TEXT[kind] ?? summary;
 export function createChatMove(
   server: Pick<PluginServerContext, "notifications">,
   policy: SettingsCache<RouterSettings>,
+  urgent: UrgentStore,
   send: typeof sendWithProfile = sendWithProfile,
 ): MoveChat {
   const handingOver = new Set<string>();
@@ -96,15 +99,23 @@ export function createChatMove(
             readOnly: chat.currentModeId === "plan" || labeledReadOnly(chat),
             asks: isHeld({ ...chat, background: agent.background }, project),
             category: sessionCategory(chat),
+            urgentPool: urgent.pool(),
           })
         );
       };
 
-      let state = await fetchDaemonState(paseo, refreshed);
+      const fetchState = async (refresh: boolean) => {
+        const seen = await urgent.read();
+        const state = await fetchDaemonState(paseo, refresh);
+        const settings = await moving();
+        if (settings) void endWhenSpent(urgent, seen, state, settings);
+        return state;
+      };
+      let state = await fetchState(refreshed);
       let plan = await planFrom(state, live);
       if (plan && plan.kind !== "ok" && !refreshed && canRefresh()) {
         lastUsageRefreshMs = Date.now();
-        state = await fetchDaemonState(paseo, true);
+        state = await fetchState(true);
         plan = await planFrom(state, live);
       }
       if (!plan) return;

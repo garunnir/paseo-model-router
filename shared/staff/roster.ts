@@ -4,13 +4,18 @@ import { z } from "zod";
 
 export const PORTRAIT_PATTERN = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 
+/** Square picture as a data URL, scaled down before saving (client/web/portrait-file.ts). */
+const PortraitSchema = z.string().max(400_000).regex(PORTRAIT_PATTERN).nullable().default(null);
+
 export const StaffMemberSchema = z.object({
   /** Empty = not named yet; the line name is shown instead. */
   nickname: z.string().trim().max(24).default(""),
   /** Undefined = the draft in DEFAULT_SPECIALTY. */
   specialty: z.string().trim().max(80).optional(),
-  /** Square picture as a data URL, scaled down before saving (client/web.ts). */
-  portrait: z.string().max(400_000).regex(PORTRAIT_PATTERN).nullable().default(null),
+  /** The usual picture; it stands in for either of the other two. */
+  portrait: PortraitSchema,
+  restingPortrait: PortraitSchema,
+  busyPortrait: PortraitSchema,
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 

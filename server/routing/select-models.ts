@@ -2,6 +2,7 @@
 
 import { CATEGORIES, type Category, type DelegateRole, type RouterSettings } from "../../shared/policy.ts";
 import type { RouteDecision, RoutePick, RouterProfile, RouteSkipped } from "../../shared/route.ts";
+import { quotaPoolKey } from "../../shared/quota-pools.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { evaluateAllCategories, type EvaluatedProfile } from "./profile-rows.ts";
 import { modelFamily, readOnlyModeForProvider, unattendedModeForProvider } from "./provider-traits.ts";
@@ -27,6 +28,8 @@ export interface SelectModelsInput {
   unattended?: boolean;
   /** Role reader is read-only without it. */
   readOnly?: boolean;
+  /** The mobilized quota pool: its models that may work go before the priority order, never before category, role or review. */
+  urgentPool?: string | null;
   nowMs?: number;
 }
 
@@ -38,6 +41,8 @@ interface Candidate extends EvaluatedProfile {
   priorityIndex: number;
   /** The category first, then the role within it; 0 = has the role asked for. */
   roleRank: number;
+  /** Of the mobilized pool, and with quota known to be left. */
+  urgent: boolean;
   family: string;
 }
 
@@ -107,6 +112,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       categoryRank: at,
       priorityIndex: index,
       roleRank: at * 2 + (role === "diverse" || rule.roles.includes(role) ? 0 : 1),
+      urgent: row.verdict === "ok" && !!input.urgentPool && quotaPoolKey(profile.provider, profile.model) === input.urgentPool,
       family: modelFamily(profile.provider, profile.model),
     };
     if (reason === null) return void eligible.push(candidate);
@@ -147,7 +153,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
         }
       }
 
-      return a.priorityIndex - b.priorityIndex;
+      return Number(b.urgent) - Number(a.urgent) || a.priorityIndex - b.priorityIndex;
     });
     return copy;
   };
@@ -163,6 +169,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
         ? `min ${c.quota.minRemainingPct}% (${formatWindowsSummary(c.quota)})`
         : `usage ${c.quota.status}`;
     const roleNote = c.roleRank > 0 ? `, fallback outside ${category}/${role}` : "";
+    const urgentNote = c.urgent ? ", first while its quota pool is mobilized by the user" : "";
     const emergNote = emergencyFallback ? " [emergency fallback: all candidates <= threshold]" : "";
     return {
       profileId: c.profile.id,
@@ -175,7 +182,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       minRemainingPct: c.quota.minRemainingPct,
       remaining: { ...c.quota.remaining },
       matchedWindows: c.quota.windows,
-      reason: `${quotaText}${roleNote}${emergNote}`,
+      reason: `${quotaText}${roleNote}${urgentNote}${emergNote}`,
       outsideRole: c.roleRank > 0,
       emergencyFallback,
     };

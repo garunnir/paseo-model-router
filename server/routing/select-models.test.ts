@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CATEGORIES, DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../shared/policy.ts";
 import type { RouterProfile } from "../../shared/route.ts";
+import { planReroute } from "./reroute.ts";
 import { selectModels } from "./select-models.ts";
 import { listsOf, makeCliUsage, NOW, PROFILES, type RolesByCategory } from "./test-fixtures.ts";
 
@@ -470,4 +471,33 @@ test("diverse uses up the category asked for before it goes on in development", 
   // One of each family of orche, then its second Claude, and only then development.
   assert.deepEqual(ask(2), ["agy_claude", "agy_carbon"]);
   assert.deepEqual(ask(4), ["agy_claude", "agy_carbon", "direct_claude", "agy_neon"]);
+});
+
+test("a mobilized pool goes before the priority order, and before nothing else", () => {
+  const usage = makeCliUsage({ agy3p5h: 90, agy3pWk: 90, agyGem5h: 90, agyGemWk: 90, claude5h: 90, claudeWk: 90 });
+  const entries = listsOf({
+    direct_claude: { dev: ["primary", "advisor"] },
+    agy_claude: { dev: ["primary", "advisor"] },
+    agy_neon: { dev: ["primary", "advisor"] },
+    agy_carbon: { dev: ["advisor"], art: ["primary"] },
+    codex_luna: { dev: ["primary"] },
+    opencode_neon: { dev: ["primary"] },
+  });
+  const settings = { ...DEFAULT_ROUTER_SETTINGS, unknownUsagePolicy: "allow" as const, entries };
+  const ask = (change: Partial<Parameters<typeof selectModels>[0]>) =>
+    selectModels({ profiles: PROFILES, usage, settings, count: 5, nowMs: NOW, ...change }).picks.map((pick) => pick.profileId);
+  assert.deepEqual(ask({}), ["direct_claude", "agy_claude", "agy_neon", "opencode_neon", "agy_carbon"]);
+  // The one without the role asked for stays behind those that have it.
+  assert.deepEqual(ask({ urgentPool: "antigravity:gemini" }), ["agy_neon", "direct_claude", "agy_claude", "opencode_neon", "agy_carbon"]);
+  assert.equal(ask({ urgentPool: "antigravity:3p" })[0], "agy_claude");
+  // Blocked, of unknown usage, off in the category, at the floor: put first by nothing.
+  for (const urgentPool of ["codex", "opencode"]) assert.deepEqual(ask({ urgentPool }), ask({}));
+  assert.deepEqual(ask({ urgentPool: "claude", category: "art" }), ["agy_carbon"]);
+  const spent = makeCliUsage({ agy3p5h: 90, agy3pWk: 90, agyGem5h: 90, agyGemWk: 2, claude5h: 90, claudeWk: 90 });
+  assert.deepEqual(ask({ urgentPool: "antigravity:gemini", usage: spent }), ask({ usage: spent }));
+  // A review still goes to another family than the author's.
+  assert.equal(ask({ role: "advisor", author: { provider: "claude", model: "claude-opus-5-5" }, urgentPool: "claude" })[0], "agy_neon");
+  const chat = { profiles: PROFILES, usage, provider: "codex", model: "gpt-6-luna", floor: false, requireOtherPool: false, nowMs: NOW };
+  const plan = planReroute({ ...chat, settings, urgentPool: "antigravity:gemini" });
+  assert.equal(plan.kind === "move" && plan.target.profileId, "agy_neon");
 });

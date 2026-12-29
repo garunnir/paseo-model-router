@@ -17,7 +17,7 @@ interface Held {
 }
 
 interface Told {
-  /** Changes we were told of: the policy saved (as this client hears of it), Paseo's config written, the usage fetched again. */
+  /** Changes we were told of: the policy saved (as this client hears of it), Paseo's config written, a pool mobilized or not any more, the usage fetched again. */
   changes: number;
   /** The saved policy as this client holds it. */
   revision: string | null;

@@ -1,6 +1,7 @@
 // What the guard does with a model nobody may work with. Its other cases, with the whole plugin around it: `plugin.test.ts`.
 
 import assert from "node:assert/strict";
+import { NOBODY_URGENT } from "../routing/test-fixtures.ts";
 import { describe, it, type TestContext } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, type Category, type RouterSettings, ruleLists } from "../../shared/policy.ts";
 import { addCreateGuard } from "./create-guard.ts";
@@ -26,7 +27,7 @@ function start(policy: Partial<RouterSettings>, { disabled = [], claudeLeft = 80
   let saved: RouterSettings | null = { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [], createGuardMode: "block-only", ...policy };
   const during: { config?: () => void; usage?: () => void } = {};
   let usageReads = 0;
-  addCreateGuard({ addHook: (_: string, added: any) => ((hook = added), () => {}) } as any, { read: async () => saved } as any);
+  addCreateGuard({ addHook: (_: string, added: any) => ((hook = added), () => {}) } as any, { read: async () => saved } as any, NOBODY_URGENT);
   const paseo = {
     config: { get: async () => (during.config?.(), { config: { agentProfiles: PROFILES, providers: Object.fromEntries(disabled.map((id) => [id, { enabled: false }])) } }) },
     providers: {

@@ -7,8 +7,10 @@ import {
   routerSettings,
   sendToStaffRpc,
   setCategoryRpc,
+  setUrgentRpc,
   staffRecordRpc,
   staffSpendRpc,
+  urgentChangedSubscription,
 } from "../shared/contracts.ts";
 import { isUsable } from "../shared/verdict.ts";
 import { addCreateGuard } from "./hooks/create-guard.ts";
@@ -28,6 +30,8 @@ import { startPickerSync } from "./picker/picker-sync.ts";
 import { previewRoute } from "./preview.ts";
 import { evaluateAllCategories, rowsForAnyWork } from "./routing/profile-rows.ts";
 import { readMonths } from "./staff/month-record.ts";
+import { setUrgent, watchUrgent } from "./urgent/mobilize.ts";
+import { createUrgentStore } from "./urgent/urgent-store.ts";
 import { spendReport } from "./usage/opencode-spend.ts";
 
 /** All of the plugin but the work that only needs a clock (`background-jobs.ts`). Returns stop(). */
@@ -35,8 +39,9 @@ export function startPlugin(server: PluginServerContext) {
   const policyStore = server.registerSettings(routerSettings);
   const policy = createSettingsCache(policyStore);
   const roster = createSettingsCache(server.registerSettings(rosterSettings));
+  const urgent = createUrgentStore(outside().paseoHome);
 
-  server.handle(previewRouteRpc, (input, { paseo }) => previewRoute(policy, paseo, Boolean(input.refresh)));
+  server.handle(previewRouteRpc, (input, { paseo }) => previewRoute(policy, urgent, paseo, Boolean(input.refresh)));
   server.handle(sendToStaffRpc, async ({ agentId, profileId, text, messageId }, { paseo }) => {
     const saved = async () => {
       const settings = await policy.read();
@@ -52,6 +57,10 @@ export function startPlugin(server: PluginServerContext) {
     return sendWithProfile({ paseo, agentId, profile: row.profile, text, messageId });
   });
 
+  server.handle(setUrgentRpc, (input, { paseo }) => setUrgent({ urgent, policy, paseo }, input));
+  server.handle(urgentChangedSubscription, (_input, { push, signal }) => {
+    signal.addEventListener("abort", urgent.subscribe(() => void push({}).catch(() => {})), { once: true });
+  });
   server.handle(setCategoryRpc, ({ agentId, category }, { paseo }) => setCategory(paseo, agentId, category));
   server.handle(staffRecordRpc, () => readMonths());
   server.handle(staffSpendRpc, async (_input, { paseo }) => spendReport((await paseo.config.get()).config.agentProfiles ?? [], outside().run));
@@ -69,11 +78,11 @@ export function startPlugin(server: PluginServerContext) {
     signal.addEventListener("abort", pickerSync.subscribe((models) => void push({ models }).catch(() => {})), { once: true });
   });
 
-  const moveChat = createChatMove(server, policy);
+  const moveChat = createChatMove(server, policy, urgent);
   const stops = [
-    addSessionOpening(server, policy, roster),
+    addSessionOpening(server, policy, roster, urgent),
     // The order of these four counts: a reroute may have changed the model, the provider, its mode and its options.
-    addCreateGuard(server, policy),
+    addCreateGuard(server, policy, urgent),
     server.addHook("agent.create.before", async ({ request }) => {
       if (request.config.internal === true || !request.config.model) return;
       return { ...request, metadata: { ...(request.metadata ?? {}), "model-router.createdModel": request.config.model } };
@@ -86,6 +95,8 @@ export function startPlugin(server: PluginServerContext) {
     addWaitingMove(policyStore, policy, moveChat),
     policyStore.subscribe(() => pickerSync.changed()),
     stopConfigWatch,
+    // It needs the policy and the store above, so it is not among the background jobs.
+    watchUrgent(urgent, policy),
     pickerSync.stop,
     policy.stop,
     roster.stop,

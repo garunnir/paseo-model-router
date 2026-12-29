@@ -2,6 +2,7 @@
 
 import { type PluginScreenProps, useAgents, useSettings } from "@getpaseo/plugin/client";
 import { Loading, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { rosterSettings } from "../../shared/contracts.ts";
 import { CATEGORIES } from "../../shared/policy.ts";
@@ -9,14 +10,27 @@ import type { PreviewSnapshot } from "../../shared/route.ts";
 import { monthLabel, winnerOf } from "../../shared/staff/award.ts";
 import { staffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
+import { staffState } from "../../shared/staff/staff-state.ts";
+import { NOT_URGENT, type UrgentState } from "../../shared/urgent.ts";
 import { rolesText } from "../labels.ts";
 import { useMonthRecords, useProfileRows, useSpend } from "../profile-queries.ts";
 import { canPickPicture } from "../web/portrait-file.ts";
 import { StaffCardView } from "./roster-card.tsx";
+import { UrgentBar } from "./urgent-bar.tsx";
 import { useRosterEdits } from "./use-roster-edits.ts";
 
 /** The running month, and the one before it until the 8th closes it. */
 const SHOWN_MONTHS = 2;
+
+/** The one clock of the screen, for every countdown on it. */
+function useMinute(): number {
+  const [nowMs, setNowMs] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return nowMs;
+}
 
 const rowsOf = (rows: PreviewSnapshot["rows"], key: string) =>
   Object.fromEntries(CATEGORIES.map((c) => [c, rows[c].filter((row) => staffKey(row.profile.model) === key)])) as PreviewSnapshot["rows"];
@@ -32,6 +46,11 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
     orderBy: ["lastActivityAt", "desc"],
     groupBy: (agent) => staffKey(agent.model) ?? [],
   });
+
+  const nowMs = useMinute();
+  // What a press was answered with holds until the preview that was shown then is replaced.
+  const [pressed, setPressed] = useState<{ urgent: UrgentState; over: PreviewSnapshot | undefined } | null>(null);
+  const urgent = (pressed?.over === preview.shown ? pressed?.urgent : null) ?? preview.shown?.urgent ?? NOT_URGENT;
 
   const update = useRosterEdits(settings, preview.shown?.effectiveRows.map((row) => row.profile.model));
 
@@ -75,6 +94,16 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
           ? "사진을 누르면 이미지를 올릴 수 있고, 별명과 특기는 눌러서 바로 고칩니다."
           : "별명과 특기는 눌러서 고칩니다. 사진은 데스크톱 앱에서 올릴 수 있습니다."}
       </Text>
+      {preview.shown ? (
+        <UrgentBar
+          preview={preview.shown}
+          urgent={urgent}
+          onAnswer={(answer) => setPressed({ urgent: answer, over: preview.shown })}
+          nowMs={nowMs}
+          theme={theme}
+          compact={layout.compact}
+        />
+      ) : null}
       {preview.failed ? (
         <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>할당량을 불러오지 못했습니다.</Text>
       ) : null}
@@ -98,22 +127,28 @@ export function RosterScreen({ theme, layout, host, navigation }: PluginScreenPr
         </Text>
       ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
-        {cards.map((card) => (
-          <StaffCardView
-            key={card.key}
-            card={card}
-            theme={theme}
-            compact={layout.compact}
-            months={months.slice(-SHOWN_MONTHS)}
-            award={latestAward?.key === card.key ? latestAward.month : null}
-            rows={rows.filter((row) => staffKey(row.profile.model) === card.key)}
-            spend={spend.data}
-            roles={preview.shown ? rolesText(rowsOf(preview.shown.rows, card.key)) : ""}
-            work={working.find((group) => group.key === card.key)?.items ?? []}
-            onUpdate={(patch) => update(card.key, patch)}
-            onOpenAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : null}
-          />
-        ))}
+        {cards.map((card) => {
+          const own = rows.filter((row) => staffKey(row.profile.model) === card.key);
+          const work = working.find((group) => group.key === card.key)?.items ?? [];
+          return (
+            <StaffCardView
+              key={card.key}
+              card={card}
+              state={staffState(own, work.length > 0, urgent, nowMs)}
+              nowMs={nowMs}
+              theme={theme}
+              compact={layout.compact}
+              months={months.slice(-SHOWN_MONTHS)}
+              award={latestAward?.key === card.key ? latestAward.month : null}
+              rows={own}
+              spend={spend.data}
+              roles={preview.shown ? rolesText(rowsOf(preview.shown.rows, card.key)) : ""}
+              work={work}
+              onUpdate={(patch) => update(card.key, patch)}
+              onOpenAgent={navigation ? (agentId) => navigation.openAgent({ agentId }) : null}
+            />
+          );
+        })}
       </View>
     </ScrollView>
   );
