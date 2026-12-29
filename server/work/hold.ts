@@ -44,6 +44,7 @@ const REFUSED =
  * Silent: what an orchestrator calls all the time. Every session not created read-only gets these unasked, so nothing that
  * outlives the session, such as a schedule.
  */
+export const KNOWLEDGE_READS = ["knowledge_tree", "knowledge_compile", "knowledge_get", "knowledge_search", "knowledge_backlinks", "knowledge_to_check"] as const;
 const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
   create_terminal: "refused",
   send_terminal_keys: "refused",
@@ -55,6 +56,7 @@ const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
   // As a whole: a Codex request does not say what the tool is called with.
   update_agent: "refused",
 
+  ...Object.fromEntries(KNOWLEDGE_READS.map((name) => [name, "silent" as const])),
   pick_model: "silent",
   work_page: "silent",
   create_agent: "silent",
@@ -88,29 +90,14 @@ const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
 };
 export const SILENT_TOOLS: readonly string[] = Object.keys(PASEO_TOOLS).filter((tool) => PASEO_TOOLS[tool] === "silent");
 
-/**
- * What only reads in Atom, the user's knowledge base (the plugin `atom` attaches the server). A held chat gets these.
- * Here the permitted are named: a new tool of Atom may write. `evaluate_cards` is left out because it sends cards to an
- * outside service. They cannot be silent: Paseo refuses to create an agent with an approval for a server that is not in the
- * same request, and this one comes only when the session opens.
- */
-const ATOM_READS: ReadonlySet<string> = new Set([
-  "get_card",
-  "get_backlinks",
-  "get_node",
-  "list_children",
-  "get_tree",
-  "compile_subtree",
-  "search_cards",
-  "get_card_neighbors",
-  "list_cards_to_check",
-]);
 
 /** Of Paseo's `ToolCallDetail`, those that only read. */
 const READS = new Set(["read", "search", "fetch"]);
 
 function passes({ mcp, detail }: AgentPermissionRequest): boolean {
-  if (mcp?.server === "atom") return ATOM_READS.has(mcp.tool);
+  if (mcp?.server === "paseo" && mcp.tool.startsWith("knowledge_"))
+    return mcp.tool === "knowledge_propose" || PASEO_TOOLS[mcp.tool] === "silent";
+  // remember_instruction and forget_instruction enforce typed-turn checks in Atom.
   if (mcp) return mcp.server === "paseo" && PASEO_TOOLS[mcp.tool] !== "refused";
   return detail !== undefined && READS.has(detail.type);
 }

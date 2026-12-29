@@ -10,7 +10,7 @@ import { Pressable, Text, type View } from "react-native";
 import { setCategoryRpc } from "../../shared/contracts.ts";
 import { CATEGORIES, type Category } from "../../shared/policy.ts";
 import { atRest, CATEGORY_KEY, CATEGORY_LABEL, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
-import { Choice } from "../memory/buttons.tsx";
+import { Choice } from "./buttons.tsx";
 import { isInToolbar } from "../web/staff-button.ts";
 import { showsStaffButton } from "./staff-picker.tsx";
 import { useComposerSession } from "./use-composer-session.ts";

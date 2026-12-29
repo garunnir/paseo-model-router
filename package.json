@@ -12,8 +12,6 @@
     "index.server.ts",
     "index.server.tsx",
     "client/",
-    "prompts/",
-    "rules/",
     "seal/",
     "server/",
     "shared/"

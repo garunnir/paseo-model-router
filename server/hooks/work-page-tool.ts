@@ -4,7 +4,7 @@ import { canBeHeld } from "../../shared/session-category.ts";
 import { checkEnd, checkPremises, havePremises, notChecked } from "../work/premises.ts";
 import { endWorkPage, namedPage, PAGE_MAX_BYTES, readWorkPage, writeWorkPage } from "../work/work-pages.ts";
 import { REFUSED_HERE } from "../work/work-prompt.ts";
-import { latestTypedMessage } from "../memory/latest-typed.ts";
+import { isLatestTyped } from "../work/latest-typed.ts";
 import { type Chat, endWork, pageCaller } from "./hold-orchestrator.ts";
 
 export function createWorkPageTool() {
@@ -20,7 +20,7 @@ export function createWorkPageTool() {
     }),
     async execute({ action, text, revision, work }, { agent, paseo }) {
       const pageFor = (chat: Chat) => (work === undefined ? chat.page : namedPage(chat.project, work));
-      const typedByUser = async () => (await latestTypedMessage(paseo, agent.id)) !== null;
+      const typedByUser = async () => isLatestTyped(paseo, agent.id);
       try {
         if ((action === "write") !== (text !== undefined)) throw new Error("`text` goes with write, and only with it");
         if (action === "end") {

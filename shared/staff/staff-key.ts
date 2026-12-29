@@ -1,4 +1,4 @@
-// One employee per model version, whatever the provider. Versions are apart because each gets its own rules/<model>.md.
+// One employee per model version, whatever the provider. Versions are apart because each gets its own model card in Atom.
 
 /** "anthropic/claude-opus-5-5-fast" and "claude-opus-5-5" are both "claude-opus-5-5"; "gpt-6.3-astra" is "gpt-astra-6-3", "deepseek-v4.1-flash" is "deepseek-flash-4-1". */
 export function staffKey(model: string | null | undefined): string | null {
