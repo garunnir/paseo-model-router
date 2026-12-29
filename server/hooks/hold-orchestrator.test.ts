@@ -169,6 +169,16 @@ describe("what a held chat may do", () => {
     ["a command that only reads", shell("git show main:docs/결정_1.md"), "deny"],
     ["a script in a page of Paseo's browser", { ...pick, mcp: { server: "paseo", tool: "browser_evaluate" } }, "deny"],
     ["a click in it", { ...pick, mcp: { server: "paseo", tool: "browser_click" } }, "allow"],
+    ["a card read in Atom", { ...pick, mcp: { server: "atom", tool: "get_card" } }, "allow"],
+    ["a search there", { ...pick, mcp: { server: "atom", tool: "search_cards" } }, "allow"],
+    ["the list of cards due for a check", { ...pick, mcp: { server: "atom", tool: "list_cards_to_check" } }, "allow"],
+    ["a card written there", { ...pick, mcp: { server: "atom", tool: "create_card" } }, "deny"],
+    ["several changes there at once", { ...pick, mcp: { server: "atom", tool: "batch_op" } }, "deny"],
+    ["a card marked as checked", { ...pick, mcp: { server: "atom", tool: "check_card" } }, "deny"],
+    ["a move asked for there", { ...pick, mcp: { server: "atom", tool: "request_node_move" } }, "deny"],
+    ["cards sent out to be judged", { ...pick, mcp: { server: "atom", tool: "evaluate_cards" } }, "deny"],
+    ["a tool Atom gets later", { ...pick, mcp: { server: "atom", tool: "x" } }, "deny"],
+    ["a tool of another server with the name of one of Atom's", { ...pick, mcp: { server: "unity-mcp", tool: "get_card" } }, "deny"],
     ["a file read by the plugin's own tool", { ...pick, mcp: { server: "paseo", tool: "read_file" } }, "allow"],
   ];
   for (const [name, request, answer] of cases) {
