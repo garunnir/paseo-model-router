@@ -21,6 +21,7 @@ import { addOrchestratorHold } from "./hooks/hold-orchestrator.ts";
 import { addSessionOpening } from "./hooks/open-session.ts";
 import { setCategory } from "./hooks/set-category.ts";
 import { withSilentTools } from "./hooks/silent-tools.ts";
+import { answerPlugins } from "./for-plugins.ts";
 import { outside } from "./outside.ts";
 import { watchConfig } from "./paseo/config-watch.ts";
 import { fetchDaemonState } from "./paseo/daemon-state.ts";
@@ -33,6 +34,7 @@ import { readMonths } from "./staff/month-record.ts";
 import { setUrgent, watchUrgent } from "./urgent/mobilize.ts";
 import { createUrgentStore } from "./urgent/urgent-store.ts";
 import { spendReport } from "./usage/opencode-spend.ts";
+import { createSharedUsage } from "./usage/shared-usage.ts";
 
 /** All of the plugin but the work that only needs a clock (`background-jobs.ts`). Returns stop(). */
 export function startPlugin(server: PluginServerContext) {
@@ -40,8 +42,10 @@ export function startPlugin(server: PluginServerContext) {
   const policy = createSettingsCache(policyStore);
   const roster = createSettingsCache(server.registerSettings(rosterSettings));
   const urgent = createUrgentStore(outside().paseoHome);
+  const usage = createSharedUsage();
 
-  server.handle(previewRouteRpc, (input, { paseo }) => previewRoute(policy, urgent, paseo, Boolean(input.refresh)));
+  answerPlugins(server, usage);
+  server.handle(previewRouteRpc, (input, { paseo }) => previewRoute(policy, urgent, usage, paseo, Boolean(input.refresh)));
   server.handle(sendToStaffRpc, async ({ agentId, profileId, text, messageId }, { paseo }) => {
     const saved = async () => {
       const settings = await policy.read();

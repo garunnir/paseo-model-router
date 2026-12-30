@@ -4,7 +4,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
 import { chosenCategory } from "../../shared/session-category.ts";
-import { fetchDaemonConfig, fetchUsage } from "../paseo/daemon-state.ts";
+import { fetchDaemonConfig, readUsage, usageOrNone } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { unusableModel } from "../routing/profile-rows.ts";
 import { isQuotaCause, planReroute } from "../routing/reroute.ts";
@@ -47,7 +47,7 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
     const own = { provider: request.config.provider, model: request.config.model ?? null };
     if (known.createGuardMode !== "auto-fallback" && !unusableModel(own, profiles, disabledProviders, known)) return;
     const seen = await urgent.read();
-    const usage = await fetchUsage(paseo, false);
+    const usage = await usageOrNone(readUsage(paseo, false));
     // Asked again after the wait: the user may have saved meanwhile, and nothing waits between this read and the answer.
     const settings = await guarding();
     if (!settings) return;

@@ -54,33 +54,37 @@ export async function fetchDaemonConfig(paseo: PaseoApi): Promise<DaemonConfig> 
   return { profiles, knownProviders: Array.from(providerSet).sort(), disabledProviders };
 }
 
-export async function fetchUsage(paseo: PaseoApi, refreshUsage: boolean): Promise<NormalizedUsageProvider[]> {
-  let usage: NormalizedUsageProvider[] = [];
-  if (refreshUsage) {
-    try {
-      const res = await outside().run(outside().paseoBin, ["usage", "--json", "--refresh"], {
-        timeout: 15_000,
-      });
-      if (res.stdout.trim().startsWith("[")) {
-        usage = normalizeUsageReports(JSON.parse(res.stdout));
-      }
-    } catch {
-      // Fall back to daemon cached usage below.
-    }
-  }
+export interface UsageReading {
+  usage: NormalizedUsageProvider[];
+  /** The providers were asked anew for it, else these are the daemon's last figures. */
+  refreshed: boolean;
+}
 
-  if (usage.length === 0) {
-    try {
-      const usageResp = await paseo.providers.listUsage();
-      usage = normalizeUsageReports(usageResp);
-    } catch (err) {
-      console.error("[model-router] failed to read provider usage:", err);
-    }
-  }
+let refreshing: Promise<NormalizedUsageProvider[]> | undefined;
+/** Asks every provider anew, which takes seconds: who asks meanwhile gets the same answer. Empty = it failed. */
+function refreshedUsage(): Promise<NormalizedUsageProvider[]> {
+  refreshing ??= outside().run(outside().paseoBin, ["usage", "--json", "--refresh"], { timeout: 15_000 })
+    .then(({ stdout }) => (stdout.trim().startsWith("[") ? normalizeUsageReports(JSON.parse(stdout)) : []))
+    .catch(() => [])
+    .finally(() => { refreshing = undefined; });
+  return refreshing;
+}
 
-  return usage;
+/** Rejects when the daemon does not say. A refresh that failed is answered with the daemon's last figures. */
+export async function readUsage(paseo: PaseoApi, refresh: boolean): Promise<UsageReading> {
+  const usage = refresh ? await refreshedUsage() : [];
+  if (usage.length > 0) return { usage, refreshed: true };
+  return { usage: normalizeUsageReports(await paseo.providers.listUsage()), refreshed: false };
+}
+
+/** The same for those who go on without: empty when the daemon does not say. */
+export function usageOrNone(reading: Promise<UsageReading>): Promise<NormalizedUsageProvider[]> {
+  return reading.then(({ usage }) => usage, (err) => {
+    console.error("[model-router] failed to read provider usage:", err);
+    return [];
+  });
 }
 
 export async function fetchDaemonState(paseo: PaseoApi, refreshUsage: boolean = false): Promise<DaemonState> {
-  return { ...(await fetchDaemonConfig(paseo)), usage: await fetchUsage(paseo, refreshUsage) };
+  return { ...(await fetchDaemonConfig(paseo)), usage: await usageOrNone(readUsage(paseo, refreshUsage)) };
 }

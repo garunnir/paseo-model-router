@@ -2,12 +2,14 @@
 
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
+import { LaunchSchema, PasCandidateSchema } from "./for-plugins.ts";
 import { CategorySchema, ROUTER_SETTINGS_VERSION, RouterSettingsSchema } from "./policy.ts";
 import { PreviewSnapshotSchema } from "./route.ts";
 import { SpendReportSchema } from "./spend.ts";
 import { MonthRecordSchema } from "./staff/award.ts";
 import { ROSTER_VERSION, RosterSchema } from "./staff/roster.ts";
 import { UrgentStateSchema } from "./urgent.ts";
+import { NormalizedUsageProviderSchema } from "./usage.ts";
 
 export const staffRecordRpc = defineRpc({
   name: "staff.record",
@@ -76,4 +78,50 @@ export const sendToStaffRpc = defineRpc({
   input: z.object({ agentId: z.string(), profileId: z.string(), text: z.string().trim().min(1), messageId: z.string().min(1) }),
   /** `queued`: waits for the running turn to end. `refused`: the daemon answered no; a thrown error leaves it open. */
   output: z.object({ status: z.enum(["sent", "queued", "refused"]), error: z.string().optional() }),
+});
+
+// For other plugins, by `DaemonClient.invokePluginRpc("model-router", name, input)`: do not rename. An error (no policy, no
+// config, no usage to be read) rejects; an empty answer means that nobody will do. `refresh` = have the providers asked anew.
+const refresh = z.boolean().optional();
+
+/** The model for the resident assistant's own chat. `warnings` say why there is none. */
+export const pickAssistantRpc = defineRpc({
+  name: "pick.assistant",
+  input: z.object({ refresh }),
+  output: z.object({ launch: LaunchSchema.nullable(), warnings: z.array(z.string()) }),
+});
+
+/** Who reviews what `reviewOf` (`provider/model`) made, read-only. `independent` = of another model family than the maker. */
+export const pickReviewerRpc = defineRpc({
+  name: "pick.reviewer",
+  input: z.object({ reviewOf: z.string().min(1), refresh }),
+  output: z.object({ launch: LaunchSchema.nullable(), independent: z.boolean() }),
+});
+
+/** Who goes on with work whose models (`spent`, as `provider/model`) refused it. `labels` = those of its session, which the new one keeps. `reviewOf` = it reviews what this model made. */
+export const pickFallbackRpc = defineRpc({
+  name: "pick.fallback",
+  input: z.object({ labels: z.record(z.string(), z.string()), spent: z.array(z.string().min(1)), reviewOf: z.string().min(1).optional(), refresh }),
+  output: z.object({ launch: LaunchSchema.nullable() }),
+});
+
+/** Every profile for the resident assistant's chat in the router's order, with its quota as reported. */
+export const pickCandidatesRpc = defineRpc({
+  name: "pick.candidates",
+  input: z.object({ refresh }),
+  output: z.object({ candidates: z.array(PasCandidateSchema) }),
+});
+
+/** The models for a development chat that opens with a draft, best first: the next one is for when a session cannot be made with the one before. */
+export const pickDraftRpc = defineRpc({
+  name: "pick.draft",
+  input: z.object({ refresh }),
+  output: z.object({ launches: z.array(LaunchSchema), warnings: z.array(z.string()) }),
+});
+
+/** The usage of every provider, at most 10 s old. `refreshed` = the providers were asked anew for it; false after `refresh: true` = that failed, and these are Paseo's last figures. */
+export const readUsageRpc = defineRpc({
+  name: "usage.read",
+  input: z.object({ refresh }),
+  output: z.object({ refreshed: z.boolean(), providers: z.array(NormalizedUsageProviderSchema) }),
 });
