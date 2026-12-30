@@ -278,6 +278,60 @@ describe("every way a command names where it writes", () => {
     "sed -i -es/a/b/ Z:/x",
     "sed -i s/a/b/ Z:/x",
   ]) it(`run on C:, writes to Z: ${command}`, () => assert.equal(writes(command, "C:\\t"), false));
+  // Paths that look like switches, text in quotes that looks like syntax, and blocks that begin without a space.
+  for (const command of [
+    "cp -r /etc <to>",
+    "cp /etc /usr <to>",
+    "cp -r /c <to>",
+    "mv /tmp <to>",
+    "cp -a /z <to>",
+    "robocopy /etc <to>",
+    "copy Z:\\a <to> /Y",
+    "copy /Y Z:\\a <to>",
+    "xcopy Z:\\a <to> /E /I /EXCLUDE:Z:\\l",
+    "xcopy //E //Y Z:/a <to>",
+    "move /-Y Z:\\a <to>",
+    "robocopy Z:\\a <to> /MIR /R:1 /W:1 /MT:8 /XD x",
+    "robocopy Z:\\a Z:\\b /SAVE:<to>",
+    "Set-Content -Path <to> -Value '-WhatIf'",
+    "Set-Content <to> '-WhatIf'",
+    "Set-Content -Value \"-WhatIf\" -Path <to>",
+    "Add-Content <to> -Value '-wi'",
+    "New-Item <to> -Value '-WhatIf'",
+    "'-WhatIf' | Out-File <to>",
+    "Out-File <to> -InputObject '-WhatIf'",
+    "Set-Content <to> -Value a, '-WhatIf'",
+    "Set-Content <to> x -WhatIf:$false",
+    "Set-Content -Value '-Path' <to>",
+    "Set-Content -Value '-Path' -LiteralPath <to>",
+    "Set-Content -Value 'a,' <to>",
+    "Out-File -InputObject 'a,' <to>",
+    "touch <to> -WhatIf",
+    "curl -o <to> -H -WhatIf url",
+    "powershell -Command \"Set-Content <to> '-WhatIf'\"",
+    "foreach($f in $x){Copy-Item $f <to>}",
+    "if(!(Test-Path Z:/q)){mkdir <to>}",
+    "ls | %{cp $_ <to>}",
+    "try{New-Item <to>}catch{}",
+    "foreach ($f in $x) {Copy-Item $f <to>}",
+  ]) it(command, () => {
+    assert.equal(writes(command.replaceAll("<to>", "C:/temp-test/x")), true, "on C:");
+    assert.equal(writes(command.replaceAll("<to>", "Z:/Work/x")), false, "on Z:");
+  });
+  for (const command of [
+    "Set-Content -Path C:/x -Value a -WhatIf",
+    "New-Item C:/x -WhatIf:$true",
+    "Copy-Item Z:/a C:/x -WhatIf",
+    "mkdir C:/x -wi",
+    "xcopy Z:\\a C:\\b /L",
+    "robocopy Z:\\a C:\\b /L",
+    "cp /etc/hosts Z:/x",
+    "cp -r /usr Z:/x",
+    "mkdir -p {a,b}",
+    "git show HEAD@{1}",
+    "cat /etc/hosts /usr/x",
+    "Set-Content Z:/x 'mkdir C:/y, '",
+  ]) it(`writes nothing to C: ${command}`, () => assert.equal(writes(command), false));
   it("curl -O writes where it runs", () => {
     assert.deepEqual([writes("curl -LO url", "C:\\t"), writes("curl -LO url"), writes("curl -o- url", "C:\\t")], [true, false, false]);
   });
