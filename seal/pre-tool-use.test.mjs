@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, it } from "node:test";
@@ -34,6 +35,56 @@ function ask(provider, input, mark = "1", more = {}) {
 const call = (tool_name) => ({ tool_name, tool_input: { command: "git show main:a.md" } });
 const agy = (name, args = {}) => ({ toolCall: { name, args } });
 const agyMcp = (ServerName, ToolName) => agy("call_mcp_tool", { ServerName, ToolName });
+
+describe("boot drive writes without a seal or PAS scope", { concurrency: 6 }, () => {
+  const c = "C:\\temp-test\\foo.txt";
+  const z = "Z:\\Work\\foo.txt";
+  const junction = path.join(homedir(), ".paseo");
+  const onZ = /^c:/i.test(junction) && existsSync(junction) && /^z:/i.test(realpathSync.native(junction));
+  const input = (tool_name, tool_input) => ({ tool_name, tool_input });
+  const denies = async (provider, payload) => assert.match(await ask(provider, payload, null), /C:.*boot drive.*Z:/);
+  for (const [name, key] of [["Write", "file_path"], ["Edit", "file_path"], ["NotebookEdit", "notebook_path"],
+    ["write_file", "path"], ["edit_file", "file_path"]]) {
+    it(name, () => denies("claude", input(name, { [key]: c })));
+  }
+  for (const name of ["write_to_file", "replace_file_content", "multi_replace_file_content"]) {
+    it(name, () => denies("antigravity", agy(name, { TargetFile: c })));
+  }
+  for (const header of ["Add File", "Update File", "Delete File", "Move to"]) {
+    it(header, () => denies("codex", input("apply_patch", { command: "*** Begin Patch\r\n*** Update File: " + z + "\r\n*** " + header + ": " + c + "\r\n*** End Patch" })));
+  }
+  it("uses the call cwd and checks only patch headers", async () => {
+    await denies("codex", { cwd: "C:\\temp-test", ...input("apply_patch", { input: "*** Add File: foo.txt" }) });
+    assert.equal(await ask("codex", input("apply_patch", "*** Add File: " + z + "\n+*** Move to: " + c), null), null);
+  });
+  it("allows new descendants of a real junction to Z", { skip: !onZ }, async () => {
+    assert.equal(await ask("claude", input("Write", { file_path: junction + "\\new\\child" }), null), null);
+  });
+  it("allows only descendants of temp folders", async () => {
+    const env = { TEMP: "C:\\scratch", TMP: "C:\\other" };
+    for (const file_path of [z, "C:\\scratch\\a", "c:/OTHER/a", "%TEMP%\\foo", tmpdir() + "\\foo"])
+      assert.equal(await ask("claude", input("Edit", { file_path }), null, env), null);
+    assert.match(await ask("claude", input("Write", { file_path: "C:\\scratch2\\a" }), null, env), /boot-drive/);
+  });
+  for (const command of [
+    'powershell -Command "mkdir C:/test"', "New-Item -ItemType Directory C:/test", "Out-File -Encoding UTF8 C:/test",
+    'echo x >"C:\\test folder\\x"', "echo x >>" + c, "x | Out-File -FilePath " + c, "Set-Content -Path " + c + " x",
+    "Add-Content " + c + " x", "x | tee " + c, "New-Item -ItemType File -Path " + c, "mkdir C:/test", "md /c/test",
+    "Copy-Item -Destination " + c + " -Path " + z, "cp " + z + " " + c, "copy " + z + " " + c + " /Y",
+    "robocopy Z:\\Work C:\\test *.txt", "Move-Item " + z + " " + c, "mv " + z + " " + c, "move " + z + " " + c,
+    "Invoke-WebRequest url -OutFile " + c, "curl -o " + c + " url", "git clone repo C:\\test",
+    "git worktree add -b topic C:\\test main", "Expand-Archive a.zip -DestinationPath C:\\test", "tar -xf a.tar -C C:\\test",
+  ]) it(command, () => denies("claude", input("PowerShell", { command })));
+  for (const name of ["Bash", "shell", "shell_command", "local_shell", "exec_command"]) {
+    it(name, () => denies("codex", input(name, name === "exec_command" ? { cmd: "mkdir " + c } : { command: ["pwsh", "-Command", "mkdir " + c] })));
+  }
+  it("run_command", () => denies("antigravity", agy("run_command", { CommandLine: "mkdir " + c })));
+  for (const command of ["cat " + c, "Get-Content " + c + " | Out-File " + z, "cp " + c + " " + z,
+    "C:\\Windows\\System32\\where.exe node", '& "C:\\Program Files\\tool.exe" ' + c, 'echo "x > ' + c + '"', "git clone C:\\repo Z:\\copy"])
+    it(command, async () => assert.equal(await ask("claude", input("Bash", { command }), null), null));
+  for (const name of ["Read", "read_file", "Grep", "Glob"])
+    it(name, async () => assert.equal(await ask("claude", input(name, { file_path: c }), null), null));
+});
 
 const REFUSED = [
   ...["Bash", "PowerShell", "Monitor", "mcp__paseo__create_terminal", "mcp__paseo__send_terminal_keys", "mcp__paseo__start_workspace_script", "mcp__paseo__update_agent", "mcp__paseo__browser_evaluate"].map((name) => ["claude", call(name), name]),

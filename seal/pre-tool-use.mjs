@@ -1,10 +1,11 @@
 // The seal on orchestrators, as Claude Code, Codex and Antigravity run it before each tool call: `node pre-tool-use.mjs
-// <claude|codex|antigravity>`, named in the user's own settings of each (AGENTS.md). It says nothing about a session without
-// the mark that `server/work/seal.ts` puts in its environment. What is refused is in `server/work/sealed-tools.json`, which
+// <claude|codex|antigravity>`, named in the user's own settings of each (AGENTS.md). The boot drive guard runs in every
+// session. The separate orchestrator seal uses `server/work/sealed-tools.json`, which
 // OpenCode is given as permissions instead. In a marked session, a call it cannot read is refused.
 // The same hook holds a worker of the PAS plugin back while its card waits for the user's answer (`waiting` below).
 
 import { appendFileSync, readFileSync } from "node:fs";
+import { bootWrite } from "./boot-drive.mjs";
 
 const isAntigravity = process.argv[2] === "antigravity";
 
@@ -87,6 +88,18 @@ if (tool === null && process.env.PAS_QUESTION_SCOPE) {
     tool = `unreadable, ${err instanceof Error ? err.message : err}`;
   }
   reason = `[pas-question: ${tool}] ${why}`;
+}
+if (tool === null) {
+  let call;
+  try {
+    call = JSON.parse(input);
+  } catch {
+    // Keep the existing handling of unreadable calls outside the seal and PAS.
+  }
+  if (bootWrite(call)) {
+    tool = "boot-drive";
+    reason = "[boot-drive] C: is the boot drive. Write to Z: instead.";
+  }
 }
 if (isAntigravity) {
   console.log(JSON.stringify(tool === null ? {} : { decision: "deny", reason }));
