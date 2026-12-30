@@ -48,17 +48,42 @@ test("mobilized comes before at work, at work before rest, and only a profile th
   assert.equal(best.kind === "resting" && Math.round(best.surplus.headroomPct), 81);
 });
 
-test("a roster saved before the pictures of a state is whole, and the usual picture stands in for a missing one", () => {
-  const usual = "data:image/webp;base64,AAAA";
-  const busy = "data:image/webp;base64,BBBB";
+test("v1 keeps the working picture and falls back directly to the usual picture for missing states", () => {
+  const portrait = "data:image/webp;base64,AAAA";
+  const busyPortrait = "data:image/webp;base64,BBBB";
   assert.equal(ROSTER_VERSION, 1);
-  const roster = RosterSchema.parse({ staff: { "claude-opus-5-6": { nickname: "오푸스", portrait: usual }, "claude-opus-5-5": { busyPortrait: busy }, "claude-opus-5-1": {} } });
-  assert.deepEqual(roster.staff["claude-opus-5-6"], { nickname: "오푸스", portrait: usual, restingPortrait: null, busyPortrait: null });
-  const old = staffCard(roster, "claude-opus-5-6");
-  assert.deepEqual([slotFor(old, "urgent"), slotFor(old, "resting"), slotFor(old, "plain")], ["portrait", "portrait", "portrait"]);
+  const roster = RosterSchema.parse({ staff: {
+    "claude-opus-5-6": { nickname: "오푸스", portrait },
+    "claude-opus-5-5": { busyPortrait },
+    "claude-opus-5-1": {},
+  } });
+  assert.deepEqual(roster.staff["claude-opus-5-6"], { nickname: "오푸스", portrait, restingPortrait: null, busyPortrait: null, urgentPortrait: null });
+  const usual = staffCard(roster, "claude-opus-5-6");
+  for (const kind of ["urgent", "working", "resting", "plain"] as const) {
+    assert.equal(slotFor(usual, kind), "portrait");
+  }
   const card = staffCard(roster, "claude-opus-5-5");
-  assert.deepEqual([slotFor(card, "urgent"), slotFor(card, "working"), slotFor(card, "resting")], ["busyPortrait", "busyPortrait", "portrait"]);
-  // Who has only such a picture is still an employee.
+  assert.equal(card[slotFor(card, "working")], busyPortrait);
+  assert.equal(card[slotFor(card, "urgent")], null);
   assert.deepEqual(staffKeys(roster, []), ["claude-opus-5-6", "claude-opus-5-5"]);
   assert.throws(() => RosterSchema.parse({ staff: { a: { restingPortrait: "https://example.com/a.png" } } }));
+});
+
+test("each roster state selects its own picture and an urgent picture alone keeps an employee listed", () => {
+  const pictures = {
+    portrait: "data:image/webp;base64,AAAA",
+    restingPortrait: "data:image/webp;base64,BBBB",
+    busyPortrait: "data:image/webp;base64,CCCC",
+    urgentPortrait: "data:image/webp;base64,DDDD",
+  };
+  const roster = RosterSchema.parse({ staff: {
+    "claude-opus-5-6": pictures,
+    "claude-opus-5-5": { urgentPortrait: pictures.urgentPortrait },
+  } });
+  assert.deepEqual(staffKeys(roster, []), ["claude-opus-5-6", "claude-opus-5-5"]);
+  const card = staffCard(roster, "claude-opus-5-6");
+  assert.equal(card[slotFor(card, "urgent")], pictures.urgentPortrait);
+  assert.equal(card[slotFor(card, "working")], pictures.busyPortrait);
+  assert.equal(card[slotFor(card, "resting")], pictures.restingPortrait);
+  assert.equal(card[slotFor(card, "plain")], pictures.portrait);
 });

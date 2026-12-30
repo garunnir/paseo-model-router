@@ -7,7 +7,7 @@ import { type Surplus, weeklySurplus } from "../surplus.ts";
 import type { StaffCard } from "./staff-card.ts";
 
 /** The pictures of an employee, by their field in the roster. */
-export const PORTRAIT_SLOTS = ["portrait", "restingPortrait", "busyPortrait"] as const;
+export const PORTRAIT_SLOTS = ["portrait", "restingPortrait", "busyPortrait", "urgentPortrait"] as const;
 export type PortraitSlot = (typeof PORTRAIT_SLOTS)[number];
 
 /** The first that applies, in this order: mobilized, at work, with quota to spare before its reset, none of these. */
@@ -29,7 +29,7 @@ export function staffState(
 }
 
 const SLOT_OF: Record<StaffState["kind"], PortraitSlot> = {
-  urgent: "busyPortrait",
+  urgent: "urgentPortrait",
   working: "busyPortrait",
   resting: "restingPortrait",
   plain: "portrait",
