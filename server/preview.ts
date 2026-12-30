@@ -3,7 +3,7 @@
 import type { PaseoApi } from "@getpaseo/client";
 import { CATEGORIES, type Category, type ProfileRole, ProfileRoleSchema, type RouterSettings } from "../shared/policy.ts";
 import { type EffectiveProfileRow, type PreviewSnapshot, type RouteAnswer, toAnswer } from "../shared/route.ts";
-import { fetchDaemonState } from "./paseo/daemon-state.ts";
+import { fetchDaemonConfig, fetchUsage } from "./paseo/daemon-state.ts";
 import type { SettingsCache } from "./paseo/settings-cache.ts";
 import { evaluateAllCategories, type EvaluatedProfile, rowsForAnyWork } from "./routing/profile-rows.ts";
 import { computePoolWindows, remainingOf } from "./routing/quota-floors.ts";
@@ -11,6 +11,27 @@ import { selectModels } from "./routing/select-models.ts";
 import { listTakeovers } from "./routing/takeovers.ts";
 import { endWhenSpent } from "./urgent/mobilize.ts";
 import type { UrgentStore } from "./urgent/urgent-store.ts";
+
+// A preview is a display snapshot. Actual dispatch and urgent decisions use fresh facts.
+type Usage = Awaited<ReturnType<typeof fetchUsage>>;
+type Sample = { good?: Usage; until: number; pending?: Promise<Usage>; refreshing?: boolean };
+const samples = new WeakMap<object, Sample>();
+export function previewUsage(owner: object, paseo: PaseoApi, refresh: boolean, live = false) {
+  const sample: Sample = samples.get(owner) ?? {until:0};
+  samples.set(owner,sample);
+  if (sample.pending && (!refresh || sample.refreshing)) return sample.pending;
+  if (!refresh && !live && sample.good && Date.now() < sample.until) return Promise.resolve(sample.good);
+  sample.refreshing = refresh;
+  const request = fetchUsage(paseo,refresh).then(usage => {
+    if (sample.pending === request && usage.length) {
+      sample.good = usage;
+      sample.until = Date.now() + 10_000;
+    }
+    return usage;
+  }).finally(() => { if (sample.pending === request) sample.pending = undefined; });
+  sample.pending = request;
+  return request;
+}
 
 export async function previewRoute(
   policy: SettingsCache<RouterSettings>,
@@ -22,7 +43,8 @@ export async function previewRoute(
   if (!saved) throw new Error("라우터 설정을 읽지 못했습니다.");
   const settings = saved.values;
   const seen = await urgent.read();
-  const state = await fetchDaemonState(paseo, refresh);
+  const [config,usage] = await Promise.all([fetchDaemonConfig(paseo), previewUsage(policy,paseo,refresh,seen.activePoolKey !== null)]);
+  const state = {...config, usage};
   await endWhenSpent(urgent, seen, state, settings);
   const mobilized = await urgent.read();
   const nowMs = Date.now();
