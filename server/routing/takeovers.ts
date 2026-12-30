@@ -6,7 +6,7 @@ import type { RouterProfile, Takeover } from "../../shared/route.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { type ChatModel, isSameModel } from "../../shared/verdict.ts";
-import { planReroute } from "./reroute.ts";
+import { isQuotaCause, planReroute } from "./reroute.ts";
 
 export function listTakeovers(state: {
   profiles: readonly RouterProfile[];
@@ -32,7 +32,7 @@ export function listTakeovers(state: {
   const providers = [...new Set([...settings.blockedProviders.map((id) => id.toLowerCase()), ...disabledProviders])];
   const wholeProviders = providers.flatMap((provider): Takeover[] => {
     const made = plan({ provider, model: null }, "dev");
-    if (made.kind === "ok" || made.cause.kind === "at-floor") return [];
+    if (made.kind === "ok" || isQuotaCause(made.cause.kind)) return [];
     const takers = byCategory((category) => ({
       sameStaff: Object.fromEntries(
         profiles.flatMap(({ model }) => {
@@ -51,7 +51,7 @@ export function listTakeovers(state: {
   );
   const singleModels = models.flatMap(({ provider, model }): Takeover[] => {
     const made = plan({ provider, model }, "dev");
-    if (made.kind === "ok" || made.cause.kind === "at-floor") return [];
+    if (made.kind === "ok" || isQuotaCause(made.cause.kind)) return [];
     const takers = byCategory((category) => ({ sameStaff: {}, anyone: taker({ provider, model }, category)?.id ?? null }));
     return [{ provider, model, cause: made.cause.kind, takers }];
   });

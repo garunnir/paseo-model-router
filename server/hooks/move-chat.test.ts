@@ -5,7 +5,8 @@ import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../s
 import { testOutside } from "../test-folder.ts";
 import { addChatMove, createChatMove } from "./move-chat.ts";
 
-testOutside();
+/** A forced reading of the usage is refused here, and what the daemon has at hand is taken. */
+const { asked } = testOutside();
 
 const PROFILES = [
   { id: "opus", name: "Opus", provider: "claude", model: "claude-opus-5-6", modeId: "auto" },
@@ -42,6 +43,77 @@ function start(send: (input: any) => Promise<any>, reads: object[] = []) {
   const saves = (change: Partial<RouterSettings>) => void (saved = { ...saved, ...change });
   return { notes, during, saves, turnEnds: () => turnAfter({ agent, outcome: { kind: "completed" } }, { paseo }) as Promise<void> };
 }
+
+/** A chat no usage puts at a floor, on whichever provider it was sent to last. */
+function startAbove(chat: { provider: string; model: string }, profiles: object[], usages: object[]) {
+  const before = asked.length;
+  let turnAfter: any;
+  const sent: any[] = [];
+  const notes: { title: string; body: string }[] = [];
+  const server = {
+    addHook: (_name: string, hook: any) => ((turnAfter = hook), () => {}),
+    notifications: { send: async (note: any) => void notes.push(note) },
+  };
+  const paseo = {
+    config: { get: async () => ({ config: { agentProfiles: profiles } }) },
+    providers: { listAvailable: async () => null, listUsage: async () => ({ providers: usages }) },
+    agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle", ...chat } }) }) },
+  };
+  const settings: RouterSettings = { ...DEFAULT_ROUTER_SETTINGS, blockedProviders: [], unknownUsagePolicy: "allow" };
+  const send = async (input: any) => {
+    sent.push(input);
+    chat = { provider: input.profile.provider, model: input.profile.model };
+    return { status: "sent" as const };
+  };
+  addChatMove(server as any, createChatMove(server as any, { read: async () => settings } as any, NOBODY_URGENT, send));
+  const ends = (outcome: object) => turnAfter({ agent: { id: "a", provider: chat.provider, workspaceId: "w" }, outcome }, { paseo }) as Promise<void>;
+  return { sent, notes, refreshes: () => asked.length - before, completes: () => ends({ kind: "completed" }), fails: (message: string, code?: string) => ends({ kind: "failed", error: { message, code } }) };
+}
+const LIMIT = "You've hit your limit · resets 3pm";
+
+describe("a turn that failed at the provider's limit", () => {
+  const NEON = { provider: "antigravity", model: "gemini-4-neon" };
+  const above = [usage("claude", "weekly", 80), usage("antigravity", "gemini-weekly", 60)];
+
+  it("reads the usage anew inside the 5 minutes and moves the chat, also when that still names no floor or nothing at all", async () => {
+    for (const usages of [above, [above[0]]]) {
+      const chat = startAbove(NEON, PROFILES.slice(0, 2), usages);
+      await chat.completes();
+      await chat.completes();
+      assert.deepEqual([chat.refreshes(), chat.sent.length], [1, 0]);
+      await chat.fails("RESOURCE_EXHAUSTED: Individual quota reached");
+      assert.equal(chat.refreshes(), 2);
+      assert.deepEqual(chat.sent.map(({ agentId, profile }) => [agentId, profile.provider, profile.model]), [["a", "claude", "claude-opus-5-6"]]);
+      assert.match(chat.sent[0].text, /its provider refused the last turn \(usage limit reached\)/);
+      assert.match(chat.notes[0].body, /사용 한도에 걸림/);
+    }
+  });
+  it("takes another pool of the same provider, never another model of the same pool", async () => {
+    const sonnet = { id: "sonnet", name: "Sonnet", provider: "claude", model: "claude-sonnet-5-6", modeId: "auto" };
+    const chat = startAbove({ provider: "claude", model: "claude-opus-5-6" }, [PROFILES[0], sonnet, PROFILES[1]], above);
+    await chat.fails(LIMIT);
+    assert.deepEqual(chat.sent.map(({ profile }) => profile.model), ["gemini-4-neon"]);
+  });
+  it("stays for any other failure", async () => {
+    const chat = startAbove(NEON, PROFILES.slice(0, 2), above);
+    for (const message of ["read ECONNRESET", "SyntaxError: Unexpected token at line 429", "Context limit reached"]) await chat.fails(message);
+    assert.deepEqual([chat.sent, chat.notes], [[], []]);
+  });
+  it("says once that nobody can take over", async () => {
+    const chat = startAbove(NEON, [PROFILES[1]], above);
+    for (let turn = 0; turn < 3; turn += 1) await chat.fails("Too many requests", "429");
+    assert.deepEqual([chat.sent, chat.notes.map(({ title }) => title)], [[], ["Model Router: 넘겨줄 모델 없음"]]);
+  });
+  it("is not passed to and fro between two pools that both refuse, and may go back once a turn went through", async () => {
+    const chat = startAbove(NEON, PROFILES.slice(0, 2), above);
+    await chat.fails(LIMIT);
+    await chat.fails(LIMIT);
+    assert.deepEqual([chat.sent.length, chat.notes.map(({ title }) => title)], [1, ["Model Router: 모델 전환", "Model Router: 넘겨줄 모델 없음"]]);
+    await chat.completes();
+    await chat.fails(LIMIT);
+    assert.deepEqual(chat.sent.map(({ profile }) => profile.provider), ["claude", "antigravity"]);
+  });
+});
 
 describe("moving a chat", () => {
   it("sends the whole profile with a message that says why, then tells the user", async () => {

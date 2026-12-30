@@ -7,7 +7,7 @@ import { chosenCategory } from "../../shared/session-category.ts";
 import { fetchDaemonConfig, fetchUsage } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { unusableModel } from "../routing/profile-rows.ts";
-import { planReroute } from "../routing/reroute.ts";
+import { isQuotaCause, planReroute } from "../routing/reroute.ts";
 import { endWhenSpent } from "../urgent/mobilize.ts";
 import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { isAsking } from "../work/hold.ts";
@@ -73,7 +73,7 @@ export function addCreateGuard(server: PluginServerContext, policy: SettingsCach
       category: chosenCategory(request.metadata) ?? undefined,
       urgentPool: urgent.pool(),
     });
-    if (plan.kind === "no-target" && plan.cause.kind !== "at-floor") {
+    if (plan.kind === "no-target" && !isQuotaCause(plan.cause.kind)) {
       // As at the floor: refusing would leave the user without a new chat.
       console.error(`[model-router] nobody can take over from ${own.provider}/${own.model ?? "default"} (${plan.cause.summary}): this agent is created as asked.`);
     }

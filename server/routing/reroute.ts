@@ -21,8 +21,11 @@ export interface PlanRerouteInput {
   model: string | null | undefined;
   /** Whether the quota floor is a reason to leave the model. That nobody may work with it always is. */
   floor: boolean;
-  /** At the floor alone: true for mid-session handover (must leave the exhausted quota pool). */
+  /** For want of quota alone: true for mid-session handover (must leave the exhausted quota pool). */
   requireOtherPool: boolean;
+  /** The pools that have just refused this chat for want of quota, whatever the usage says: its own is left like one at the
+   * floor, and none of them takes it over. */
+  refusedPools?: ReadonlySet<string>;
   /** True when the caller requires an explicit model ID (e.g. Paseo SDK `provider/model`). */
   requireModel?: boolean;
   readOnly?: boolean;
@@ -38,9 +41,12 @@ export interface PlanRerouteInput {
 
 /** Why the model has to be left; `summary` = in a few words, for agents and for the record. */
 export interface RerouteCause {
-  kind: Unusable | "at-floor";
+  kind: Unusable | QuotaCause;
   summary: string;
 }
+/** `limit-hit`: the provider refused a turn, though the usage names no floor. */
+type QuotaCause = "at-floor" | "limit-hit";
+export const isQuotaCause = (kind: RerouteCause["kind"]): kind is QuotaCause => kind === "at-floor" || kind === "limit-hit";
 
 const UNUSABLE_SUMMARY: Record<Unusable, string> = {
   off: "switched off in Model Router",
@@ -70,7 +76,8 @@ function causeOf(input: PlanRerouteInput): RerouteCause | null {
   if (!input.floor) return null;
   const id = provider.toLowerCase();
   const violation = evaluateQuotaThreshold(matchQuotaWindows(id, model, input.usage, input.nowMs), id, model, settings);
-  return violation && { kind: "at-floor", summary: violation.summary };
+  if (violation) return { kind: "at-floor", summary: violation.summary };
+  return input.refusedPools?.has(quotaPoolKey(id, model)) ? { kind: "limit-hit", summary: "usage limit reached" } : null;
 }
 
 /** Pure reroute decision shared by the guard at creation, the moves of a chat and what the composer puts on by itself. */
@@ -103,9 +110,9 @@ export function planReroute(input: PlanRerouteInput): ReroutePlan {
     // Never silently escalate a read-only (`plan`) session into a writable mode on automatic reroute.
     if (decision.readOnly && p.modeId !== "plan") return false;
     if (input.asks && !canAsk(p.provider)) return false;
-    if (cause.kind === "at-floor" && input.requireOtherPool) {
-      return quotaPoolKey(p.provider, p.model) !== currentPool;
-    }
+    const pool = quotaPoolKey(p.provider, p.model);
+    if (input.refusedPools?.has(pool)) return false;
+    if (isQuotaCause(cause.kind) && input.requireOtherPool) return pool !== currentPool;
     return !isSameModel(p, { provider: reqProvider, model: reqModel });
   });
   // The same employee on another provider before anybody else.
