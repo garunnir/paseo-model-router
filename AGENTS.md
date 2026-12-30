@@ -45,7 +45,7 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 - `<PASEO_HOME>/plugin-data/model-router/urgent.json`: `{ activePoolKey, activatedAt }`, read by the CLI too
 - tools `pick_model` (first among router tools), `work_page`, `read_file`, `search_files` and `list_files` and their input; settings ids `policy`, `roster`; RPC names; timeline row kind `memory` version 1, kept in old chats; metadata keys and labels `model-router.*`; labels `mr`, `mr_work`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
 
-- Boot drive protection in `seal/boot-drive.mjs` runs after the seal and PAS allow a call, even without either mark. Keep the file and command matchers active in all three local registrations above. Codex has a separate file matcher to preserve trust in the command hook. It checks direct file targets, patch headers and recognizable shell destinations, allowing temp folders and resolving junctions. OpenCode and writes hidden inside scripts are outside this guard.
+- Boot drive protection in `seal/boot-drive.mjs` runs after the seal and PAS allow a call, even without either mark. Keep the file and command matchers active in all three local registrations above. Codex has a separate file matcher (`config.toml:pre_tool_use:1:0`) to preserve trust in the command hook; it needs a trust of its own. It checks direct file targets, patch headers and recognizable shell destinations, allowing temp folders and resolving junctions. OpenCode and writes hidden inside scripts are outside this guard.
 
 ## Working here
 

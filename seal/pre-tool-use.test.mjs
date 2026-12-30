@@ -82,6 +82,16 @@ describe("boot drive writes without a seal or PAS scope", { concurrency: 6 }, ()
   for (const command of ["cat " + c, "Get-Content " + c + " | Out-File " + z, "cp " + c + " " + z,
     "C:\\Windows\\System32\\where.exe node", '& "C:\\Program Files\\tool.exe" ' + c, 'echo "x > ' + c + '"', "git clone C:\\repo Z:\\copy"])
     it(command, async () => assert.equal(await ask("claude", input("Bash", { command }), null), null));
+  const at = (command, cwd = "Z:\\Work") => ({ cwd, ...input("Bash", { command }) });
+  const env = { TEMP: "Z:\\Temp", TMP: "Z:\\Temp", LOCALAPPDATA: "C:\\local" };
+  for (const command of ["cd C:/temp-test && echo x > foo", "Set-Location C:\\temp-test; mkdir foo", "git -C C:\\repo worktree add ../foo",
+    'cat > "$LOCALAPPDATA/a" <<E\nhi\nE', "mkdir $env:LOCALAPPDATA\\a", "if (!(Test-Path C:\\x)) { New-Item C:\\x }", "if [ ! -d C:/x ]; then mkdir C:/x; fi",
+    "$null = New-Item C:\\x", "curl -sSLo C:\\x url", "Copy-Item Z:\\a C:\\b -ErrorAction Stop", "cp a \\\n C:/x", "cat > Z:/a <<E\nhi\nE\nmkdir C:/x",
+    "apply_patch <<'E'\n*** Begin Patch\n*** Add File: C:\\x\n+a\n*** End Patch\nE",
+  ]) it(`refuses ${JSON.stringify(command)}`, async () => assert.match(await ask("claude", at(command), null, env), /boot-drive/));
+  for (const [command, cwd] of [["cd Z:/Work && mkdir foo", "C:\\temp-test"], ["cd - && mkdir foo"], ["cd $there && mkdir foo", "C:\\temp-test"], ["Set-Content $path x"],
+    ["cat > Z:/a.md <<'E'\nmkdir C:\\x\nE"], ["echo x > /tmp/a", "C:\\temp-test"], ["ls 2>/dev/stderr", "C:\\temp-test"], ["ls 2>&1 | tail -5", "C:\\temp-test"],
+  ]) it(`allows ${JSON.stringify(command)}`, async () => assert.equal(await ask("claude", at(command, cwd), null, env), null));
   for (const name of ["Read", "read_file", "Grep", "Glob"])
     it(name, async () => assert.equal(await ask("claude", input(name, { file_path: c }), null), null));
 });
