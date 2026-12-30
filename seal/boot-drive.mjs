@@ -15,9 +15,13 @@ function physical(file) {
   }
 }
 
+/** What stood in quotes, so that it is not taken for syntax: `"`, a `-` that begins a word, and a comma. `plain` gives the text back. */
+const HELD = "\u0001", DASH = "\u0002", COMMA = "\u0003";
+const plain = (text) => text.replaceAll(HELD, '"').replaceAll(DASH, "-").replaceAll(COMMA, ",");
+
 /** The path as Node reads it; null = it hangs on a variable only the shell knows. A bare `$name` counts only when shells set it. */
 function absolute(target, cwd) {
-  const expanded = target
+  const expanded = plain(target)
     .replace(/^(?:%(\w+)%|\$\{?env:(\w+)\}?|\$\{?(HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP)\}?|~)(?=[\\/]|$)/i, (token, cmd, ps, bare) => {
       const name = (cmd || ps || bare || "HOME").toUpperCase();
       return (name === "HOME" ? homedir() : process.env[name]) || token;
@@ -50,6 +54,13 @@ const CMDLET_VALUES = ["credential", "destination", "destinationpath", "encoding
 const takesValue = (arg = "") => /^-(?:ea|ev|infa|iv|ob|ov|wa|wv)$/i.test(arg) ||
   (/^-[a-z]{3}/i.test(arg) && CMDLET_VALUES.some((name) => name.startsWith(arg.slice(1).toLowerCase())));
 
+/** The switches of copy, move and xcopy, and of robocopy, by their own `/?`. Any other word with a slash is a path, as `/etc` in Bash. */
+const COPY_SWITCH = /^\/{1,2}(?:-?[a-z]|d:[\d-]+|exclude:.*|compress|sparse|noclone)$/i;
+const ROBOCOPY_SWITCH = new RegExp("^/{1,2}(?:[a-z]|256|zb|efsraw|sec|copyall|nocopy|secfix|timfix|purge|mir|move?|create|fat|pf|sj|sl|nodcopy|nooffload|compress|noclone|" +
+  "xf|xd|xc|xn|xo|xx|xl|is|it|im|fft|dst|xjd?|xjf|reg|tbd|lfsm|ts|fp|bytes|ns|nc|nfl|ndl|np|eta|tee|njh|njs|unicode|quit|nosd|nodd|if|mt|(?:[a-z]+|a[+-]|log\\+|unilog\\+):.*)$", "i");
+/** What takes `-WhatIf`, by name and alias. */
+const HAS_WHATIF = /^(?:(?:out|copy|move)-(?:file|item)|(?:set|add)-content|new-item|expand-archive|sc|ac|ni|cpi?|copy|mi|mv|move|mkdir|md)$/;
+
 /** The targets one command writes to, each with the folder it runs in. `at.cwd` follows `cd`; null = unknown. */
 function* destinations(words, at) {
   if (words[0] === "case") words = words.slice(3);
@@ -62,7 +73,7 @@ function* destinations(words, at) {
   let { cwd } = at;
   const cmd = path.basename(program.replace(/^(?:\[void\])?\(+/i, "")).toLowerCase().replace(/\.exe$/, "");
   // Asked what it would do, a cmdlet, robocopy and xcopy write nothing but a log.
-  const isTrial = args.some((arg) => /^-(?:whatif|wi)$/i.test(arg) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
+  const isTrial = args.some((arg) => (HAS_WHATIF.test(cmd) && /^-(?:whatif|wi)(?::\$true)?$/i.test(arg)) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
   if (isTrial && cmd !== "robocopy") return;
   /** A long name as given, or cut short as GNU takes it; `--output` and `--cookie` of curl are names of their own. */
   const isLong = (given, known) => known === given || (/^--[a-z-]{3}/.test(given) && !/^--(?:output|cookie)$/.test(given) && known.startsWith(given));
@@ -95,7 +106,7 @@ function* destinations(words, at) {
     }
     case "powershell": case "pwsh": case "cmd": case "bash": case "sh": {
       const index = args.findIndex((arg) => /^(?:-command|-c|-lc|\/{1,2}c)$/i.test(arg));
-      if (index >= 0) yield* shell(args.slice(index + 1).join(" "), cwd);
+      if (index >= 0) yield* shell(plain(args.slice(index + 1).join(" ")), cwd);
       break;
     }
     case "out-file": case "tee-object": case "set-content": case "add-content": case "new-item": case "sc": case "ac": case "ni":
@@ -117,13 +128,14 @@ function* destinations(words, at) {
       break;
     case "copy-item": case "move-item": case "cp": case "mv": case "copy": case "move": case "xcopy":
     case "cpi": case "mi": {
-      const paths = operands("abdfHilLnPprRsuvxTZ", "S", "--suffix").filter((arg) => !/^\/{1,2}[a-z-]+$/i.test(arg));
+      let paths = operands("abdfHilLnPprRsuvxTZ", "S", "--suffix");
+      if (/^(?:copy|move|xcopy)$/.test(cmd)) paths = paths.filter((arg) => !COPY_SWITCH.test(arg));
       yield* first(values("-destination", "--target-directory"), args.some(takesValue) ? [] : letter("t", "abdfHilLnPprRsuvxZ"), [(isSourceNamed ? paths[0] : paths.slice(1).at(-1)) ?? "."]);
       break;
     }
     case "robocopy":
-      if (!isTrial) yield to(positional.filter((arg) => !/^\/{1,2}[a-z]+\d*(?:[:+].*)?$/i.test(arg))[1]);
-      yield* args.map((arg) => to(/^\/{1,2}(?:uni)?log\+?:(.+)$/i.exec(arg)?.[1]));
+      if (!isTrial) yield to(positional.filter((arg) => !ROBOCOPY_SWITCH.test(arg))[1]);
+      yield* args.map((arg) => to(/^\/{1,2}(?:(?:uni)?log\+?|save):(.+)$/i.exec(arg)?.[1]));
       break;
     case "invoke-webrequest": case "invoke-restmethod": case "iwr": case "irm":
       yield* values("-outfile").map(to);
@@ -179,11 +191,9 @@ const TOKENS = new RegExp([
  * Puts HELD for each \" and `" inside double quotes, so that a quote always ends its text below. In "C:\dir\" it does end it, and
  * where nothing closes the text it stays as it is. One pass, whatever the input: a slow hook would let the call through.
  */
-const HELD = "\u0001";
 const holdQuotes = (code) => code.replace(
   /(?<![^\s;&|])#[^\n]*|@'\r?\n[\s\S]*?\n'@|'[^']*'|"[A-Za-z]:\\[^"\n]*"|"(?:[^"\\`]|[\\`][\s\S]?)*(?:"|$)/g,
   (text) => (/^"(?![A-Za-z]:\\[^"\n]*"$)[\s\S]*"$/.test(text) ? text.replace(/[\\`]"(?!$)/g, HELD) : text));
-const giveQuotes = (text) => text.replaceAll(HELD, '"');
 
 // Inspect recognizable commands, never execute or expand script code.
 function* shell(command, cwd) {
@@ -201,12 +211,17 @@ function* shell(command, cwd) {
     } else if (/^(?:[\d*&]?>|\d?<)/.test(token)) {
       redirect = token.includes(">") ? "write" : "read";
     } else {
+      // A block may begin without a space: `{mkdir x}`, `foreach(...){mkdir x}`. `{a,b}` and `@{u}` are none.
+      const [, , first] = redirect ? [] : /^([%?]|\w*|[^{]*\))\{(?=[A-Za-z])([^{},]+)$/s.exec(token) ?? [];
       // Commands in it run too, in double quotes only those of `$()`.
       const inner = token.replace(/'[^']*'/g, "''").replace(new RegExp(`"[^"]*"`, "g"), (text) => (text.match(new RegExp(`\\$${GROUP}`, "g")) ?? []).join(" "));
-      for (const [group] of inner.matchAll(new RegExp(GROUP, "g"))) yield* shell(giveQuotes(group.slice(1, -1)), at.cwd);
-      const value = giveQuotes(token.replace(/(['"])(.*?)\1/gs, "$2"));
+      for (const [group] of inner.matchAll(new RegExp(GROUP, "g"))) yield* shell(plain(group.slice(1, -1)), at.cwd);
+      const value = token.replace(/(['"])(.*?)\1/gs, (_, quote, text) => text.replaceAll(",", COMMA)).replace(/^-/, /^['"]/.test(token) ? DASH : "-");
       if (redirect === "write") yield { target: value, cwd: at.cwd };
-      else if (!redirect) words.push(value);
+      else if (first) {
+        yield* destinations(words, at);
+        words = [first];
+      } else if (!redirect) words.push(value);
       redirect = null;
     }
   }
