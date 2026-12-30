@@ -12,6 +12,7 @@ type Agent = NonNullable<Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]
 /** Why the chat cannot be reopened now, null when it can. */
 function refusal(agent: Agent | null): string | null {
   if (!agent || agent.archivedAt) return "보관되었거나 없는 대화입니다.";
+  if (agent.labels?.pas === "main") return "상주 비서는 오케스트레이터 역할로 고정됩니다.";
   if (sessionAudience(agent) === "queue") return "연속 세션이 돌리는 대화라 역할을 바꿀 수 없습니다.";
   if (isWorking(agent) || agent.activeTurn) {
     return "작업 중에는 역할을 바꿀 수 없습니다. 답이 끝난 뒤 다시 골라 주세요.";

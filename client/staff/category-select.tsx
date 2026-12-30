@@ -26,7 +26,7 @@ export function CategorySelect({ theme, layout }: PluginComposerItemProps) {
   const button = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const [inSheet, setInSheet] = useState(false);
-  const offered = sessionAudience(session) !== "queue";
+  const offered = agent?.labels?.pas !== "main" && sessionAudience(session) !== "queue";
   const ownButton = offered && showsStaffButton(layout);
   useEffect(() => {
     // Paseo also uses the sheet in narrow panes of a wide window.
