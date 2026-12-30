@@ -43,10 +43,18 @@ function onBootDrive(target, cwd) {
 /** The options of `git clone` and `git worktree add` whose value is the next word (git's own `-h`). */
 const GIT_VALUES = /^(?:-[bBcjou]|--(?:branch|config|depth|filter|jobs|origin|reason|reference|reference-if-able|template|revision|upload-pack|shallow-since|shallow-exclude|separate-git-dir|ref-format|server-option|bundle-uri))$/;
 
+/** The parameters of the cmdlets below that take a value (`Get-Command`, without the switches), and their short names. */
+const CMDLET_VALUES = ["credential", "destination", "destinationpath", "encoding", "erroraction", "errorvariable", "exclude", "filepath", "filter", "fromsession",
+  "include", "informationaction", "informationvariable", "inputobject", "itemtype", "literalpath", "name", "outbuffer", "outvariable", "path", "pipelinevariable",
+  "pspath", "stackname", "stream", "target", "tosession", "type", "value", "variable", "warningaction", "warningvariable", "width"];
+const takesValue = (arg = "") => /^-(?:ea|ev|infa|iv|ob|ov|wa|wv)$/i.test(arg) ||
+  (/^-[a-z]{3}/i.test(arg) && CMDLET_VALUES.some((name) => name.startsWith(arg.slice(1).toLowerCase())));
+
 /** The targets one command writes to, each with the folder it runs in. `at.cwd` follows `cd`; null = unknown. */
 function* destinations(words, at) {
+  if (words[0] === "case") words = words.slice(3);
   // What stands before a command: `then`, `X=1`, `$x =`, an opening parenthesis.
-  while (/^(?:then|do|else|sudo|time|command|!|\(|[a-z_]\w*=.*)$/i.test(words[0])) words = words.slice(1);
+  while (/^(?:if|elif|while|until|then|do|else|sudo|env|exec|nohup|time|command|!|\(|[^\s(]*\)|[a-z_]\w*=.*)$/i.test(words[0])) words = words.slice(1);
   if (words[1] === "=") words = words.slice(2);
   if (!words.length) return;
   // A list of PowerShell is one value: `a, b`.
@@ -54,21 +62,22 @@ function* destinations(words, at) {
   let { cwd } = at;
   const cmd = path.basename(program.replace(/^(?:\[void\])?\(+/i, "")).toLowerCase().replace(/\.exe$/, "");
   // Asked what it would do, a cmdlet, robocopy and xcopy write nothing but a log.
-  const isTrial = args.some((arg) => /^-whatif$/i.test(arg) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
+  const isTrial = args.some((arg) => /^-(?:whatif|wi)$/i.test(arg) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
   if (isTrial && cmd !== "robocopy") return;
-  /** All values of an option by its long names: `--name v`, `--name=v`, and of a cmdlet `-Name v`, `-Name:v`, `-Na v`. */
+  /** All values of an option by its long names: `--name v`, `--name=v`, and of a cmdlet `-Name v`, `-Name:v`, `-Nam v`. */
   const values = (...names) => args.flatMap((arg, i) => {
     const [, name, value] = /^(--[a-z-]+)=(.*)$/is.exec(arg) ?? /^(-[a-z]+):(.*)$/is.exec(arg) ?? [null, arg, args[i + 1]];
     const given = name.toLowerCase();
-    return names.some((known) => known === given || (/^-[a-z]{2}/.test(given) && known.startsWith(given))) ? [value] : [];
+    return names.some((known) => known === given || (/^-[a-z]{3}/.test(given) && known.startsWith(given))) ? [value] : [];
   });
   /** All values of a one-letter option: `-o v`, `-ov`, `-sSov`. `flags` = the letters that take no value and may stand before it. */
   const letter = (name, flags) => args.flatMap((arg, i) => {
     const [, value] = new RegExp(`^-[${flags}]*${name}(.*)$`, "s").exec(arg) ?? [];
     return value === undefined ? [] : [value || args[i + 1]];
   });
-  const positional = args.filter((arg, i) => !arg.startsWith("-") &&
-    !/^-(itemtype|type|encoding|width|value|name|erroraction|ea|filter|include|exclude)$/i.test(args[i - 1]));
+  const positional = args.filter((arg, i) => !arg.startsWith("-") && !takesValue(args[i - 1]));
+  /** A cmdlet that is told its source by name takes the target as its first word. */
+  const isSourceNamed = values("-path", "-literalpath", "-pspath").length > 0;
   const to = (target) => ({ target, cwd });
   /** The first that names any; a cmdlet takes a list. */
   const first = (...lists) => (lists.find((list) => list.length) ?? []).flatMap((target) => target?.split(",") ?? []).map(to);
@@ -85,15 +94,18 @@ function* destinations(words, at) {
       break;
     }
     case "out-file": case "tee-object": case "set-content": case "add-content": case "new-item": case "sc": case "ac": case "ni":
-      yield* first(values("-filepath", "-literalpath", "-path"), positional.slice(0, 1));
+      yield* first(values("-filepath", "-literalpath", "-path"), positional.slice(0, 1), values("-name").map(() => "."));
       break;
-    case "tee": case "mkdir": case "md": case "touch":
+    case "touch":
+      yield* positional.filter((_, i) => !/^(?:-[achm]*[dhrt]|--reference|--date)$/.test(args[args.indexOf(positional[i]) - 1])).map(to);
+      break;
+    case "tee": case "mkdir": case "md":
       yield* first(values("-filepath", "-literalpath", "-path"), positional);
       break;
     case "copy-item": case "move-item": case "cp": case "mv": case "copy": case "move": case "xcopy":
     case "cpi": case "mi": {
       const paths = positional.filter((arg) => !/^\/{1,2}[a-z-]+$/i.test(arg));
-      yield* first(values("-destination", "--target-directory"), letter("t", "abdfHilLnPprRsuvxZ"), [paths.length > 1 ? paths.at(-1) : "."]);
+      yield* first(values("-destination", "--target-directory"), args.some(takesValue) ? [] : letter("t", "abdfHilLnPprRsuvxZ"), [(isSourceNamed ? paths[0] : paths.slice(1).at(-1)) ?? "."]);
       break;
     }
     case "robocopy":
@@ -124,7 +136,7 @@ function* destinations(words, at) {
       }
       break;
     case "expand-archive":
-      yield* first(values("-destinationpath"), [positional[1] ?? "."]);
+      yield* first(values("-destinationpath"), [positional[isSourceNamed ? 0 : 1] ?? "."]);
       break;
     case "tar": {
       const flags = "a-eg-zABD-Z";
@@ -138,25 +150,41 @@ function* destinations(words, at) {
   }
 }
 
+/** A command in parentheses, with what is nested in it. */
+const nested = (depth) => `\\((?:"[^"]*"|'[^']*'|[^()"']${depth ? `|${nested(depth - 1)}` : ""})*\\)`;
+const GROUP = nested(3);
+const TOKENS = new RegExp([
+  "<#[\\s\\S]*?#>|#[^\\n]*", // a comment, where a word would begin
+  "[\\\\`]\\r?\\n", // a line that goes on
+  "[\\d*]?>&[\\d-]", // one stream into another
+  "[\\d*&]?>>?[|&]?|\\d?<{1,3}-?", // a redirection
+  "[;&|\\n]",
+  `(?:@'\\r?\\n[\\s\\S]*?\\n'@|@"\\r?\\n[\\s\\S]*?\\n"@|"[^"]*"|'[^']*'|${GROUP}|[^\\s"';&|<>])+`,
+].join("|"), "g");
+
 // Inspect recognizable commands, never execute or expand script code.
 function* shell(command, cwd) {
   const at = { cwd };
   let words = [];
-  let redirect = false;
-  // The text a heredoc carries is no command. A line that goes on is one line.
-  const code = command.replace(/(<<-?[ \t]*(['"]?)(\w+)\2[^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*\r?(?=\n|$)/g, "$1").replace(/[\\`]\r?\n/g, " ");
-  for (const [token] of (code + "\n").matchAll(/\d?>>?|[;&|\n]|(?:"[^"]*"|'[^']*'|[^\s"';&|>])+/g)) {
+  let redirect = null;
+  // The text a heredoc carries is no command.
+  const code = command.replace(/(<<-?[ \t]*(['"]?)(\w+)\2[^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*\r?(?=\n|$)/g, "$1");
+  for (const [token] of (code + "\n").matchAll(TOKENS)) {
+    if (/^(?:<?#|[\\`]\r?\n|[\d*]?>&[\d-])/.test(token)) continue;
     if (/^[;&|\n{}]$/.test(token)) {
       yield* destinations(words, at);
       words = [];
-      redirect = false;
-    } else if (/^\d?>/.test(token)) {
-      redirect = true;
+      redirect = null;
+    } else if (/^(?:[\d*&]?>|\d?<)/.test(token)) {
+      redirect = token.includes(">") ? "write" : "read";
     } else {
+      // Commands in it run too, in double quotes only those of `$()`.
+      const inner = token.replace(/'[^']*'/g, "''").replace(new RegExp(`"[^"]*"`, "g"), (text) => (text.match(new RegExp(`\\$${GROUP}`, "g")) ?? []).join(" "));
+      for (const [group] of inner.matchAll(new RegExp(GROUP, "g"))) yield* shell(group.slice(1, -1), at.cwd);
       const value = token.replace(/(['"])(.*?)\1/gs, "$2");
-      if (redirect) yield { target: value, cwd: at.cwd };
-      else words.push(value);
-      redirect = false;
+      if (redirect === "write") yield { target: value, cwd: at.cwd };
+      else if (!redirect) words.push(value);
+      redirect = null;
     }
   }
 }
