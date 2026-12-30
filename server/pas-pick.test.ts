@@ -70,9 +70,9 @@ const FETCHED = "2026-12-30T01:00:00.000Z";
 /** Every profile, the usage as given, and `mine`, a provider of the user's on Claude. */
 const candidatesHost = (providers: object[], profiles: object[] = PROFILES) => ({
   config: { get: async () => ({ config: { agentProfiles: profiles, providers: { mine: { extends: "claude" }, opencode: { enabled: false } } } }) },
-  providers: { listUsage: async () => ({ providers }) },
+  providers: { listUsage: async () => ({ fetchedAt: FETCHED, providers }) },
 }) as never;
-const report = (providerId: string, windows: object[], status = "available") => ({ providerId, status, fetchedAt: FETCHED, windows });
+const report = (providerId: string, windows: object[], status = "available") => ({ providerId, status, windows });
 const policyFolder = (values: object, urgentPool?: string) => {
   const folder = testFolder();
   mkdirSync(path.join(folder, "plugin-settings", "model-router"), { recursive: true });
