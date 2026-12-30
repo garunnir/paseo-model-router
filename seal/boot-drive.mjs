@@ -96,6 +96,14 @@ function* destinations(words, at) {
     case "out-file": case "tee-object": case "set-content": case "add-content": case "new-item": case "sc": case "ac": case "ni":
       yield* first(values("-filepath", "-literalpath", "-path"), positional.slice(0, 1), values("-name").map(() => "."));
       break;
+    case "sed": {
+      if (!args.some((arg) => /^(?:-[nErsuz]*i|--in-place)/.test(arg))) break;
+      // The first word is the script, unless an option brought it.
+      const isScript = (arg = "") => /^(?:-[nErsuz]*[ef]|--expression|--file)$/.test(arg);
+      const files = args.filter((arg, i) => !arg.startsWith("-") && !isScript(args[i - 1]));
+      yield* files.slice(args.some((arg) => isScript(arg.replace(/=.*/s, ""))) ? 0 : 1).map(to);
+      break;
+    }
     case "touch":
       yield* positional.filter((_, i) => !/^(?:-[achm]*[dhrt]|--reference|--date)$/.test(args[args.indexOf(positional[i]) - 1])).map(to);
       break;
@@ -162,6 +170,16 @@ const TOKENS = new RegExp([
   `(?:@'\\r?\\n[\\s\\S]*?\\n'@|@"\\r?\\n[\\s\\S]*?\\n"@|"[^"]*"|'[^']*'|${GROUP}|[^\\s"';&|<>])+`,
 ].join("|"), "g");
 
+/**
+ * Puts HELD for each \" and `" inside double quotes, so that a quote always ends its text below. In "C:\dir\" it does end it, and
+ * where nothing closes the text it stays as it is. One pass, whatever the input: a slow hook would let the call through.
+ */
+const HELD = "\u0001";
+const holdQuotes = (code) => code.replace(
+  /(?<![^\s;&|])#[^\n]*|@'\r?\n[\s\S]*?\n'@|'[^']*'|"[A-Za-z]:\\[^"\n]*"|"(?:[^"\\`]|[\\`][\s\S]?)*(?:"|$)/g,
+  (text) => (/^"(?![A-Za-z]:\\[^"\n]*"$)[\s\S]*"$/.test(text) ? text.replace(/[\\`]"(?!$)/g, HELD) : text));
+const giveQuotes = (text) => text.replaceAll(HELD, '"');
+
 // Inspect recognizable commands, never execute or expand script code.
 function* shell(command, cwd) {
   const at = { cwd };
@@ -169,7 +187,7 @@ function* shell(command, cwd) {
   let redirect = null;
   // The text a heredoc carries is no command.
   const code = command.replace(/(<<-?[ \t]*(['"]?)(\w+)\2[^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*\r?(?=\n|$)/g, "$1");
-  for (const [token] of (code + "\n").matchAll(TOKENS)) {
+  for (const [token] of (holdQuotes(code) + "\n").matchAll(TOKENS)) {
     if (/^(?:<?#|[\\`]\r?\n|[\d*]?>&[\d-])/.test(token)) continue;
     if (/^[;&|\n{}]$/.test(token)) {
       yield* destinations(words, at);
@@ -180,8 +198,8 @@ function* shell(command, cwd) {
     } else {
       // Commands in it run too, in double quotes only those of `$()`.
       const inner = token.replace(/'[^']*'/g, "''").replace(new RegExp(`"[^"]*"`, "g"), (text) => (text.match(new RegExp(`\\$${GROUP}`, "g")) ?? []).join(" "));
-      for (const [group] of inner.matchAll(new RegExp(GROUP, "g"))) yield* shell(group.slice(1, -1), at.cwd);
-      const value = token.replace(/(['"])(.*?)\1/gs, "$2");
+      for (const [group] of inner.matchAll(new RegExp(GROUP, "g"))) yield* shell(giveQuotes(group.slice(1, -1)), at.cwd);
+      const value = giveQuotes(token.replace(/(['"])(.*?)\1/gs, "$2"));
       if (redirect === "write") yield { target: value, cwd: at.cwd };
       else if (!redirect) words.push(value);
       redirect = null;
