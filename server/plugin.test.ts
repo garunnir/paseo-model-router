@@ -218,6 +218,46 @@ describe("session open", () => {
     // Counted as `orche` by default, and neither is one.
     for (const other of [{ workspaceId: null, labels: {}, metadata: {} }, { purpose: "history" }]) assert.deepEqual(await opened("orche", { provider: "codex", ...other }), { env: { OWN: "1" }, wrap: undefined, files: [] });
   });
+  it("Antigravity is told once, and on a reopen only what changed since its conversation began", async () => {
+    const world: World = { agent: { provider: "antigravity", persistence: { sessionId: "native" } } };
+    const plugin = start(world);
+    const texts = async (reason: string, request: object = {}, by = plugin): Promise<string[]> => {
+      const opened = await by.open({ provider: "antigravity", agentId: "agy", reason, ...request });
+      assert.equal(opened.tools[0].name, "pick_model");
+      return opened.appendSystemPrompt;
+    };
+    const [hint, ...more] = await texts("create");
+    assert.match(hint, /^Model Router is active/);
+    assert.deepEqual(more, []);
+    for (const reason of ["resume", "refresh", "resume"]) assert.deepEqual(await texts(reason), []);
+    // Another text of the same piece. An open is forgotten by the next one, so each is compared with the first.
+    for (let i = 0; i < 2; i++) {
+      const [note, changed, ...rest] = await texts("resume", { labels: { pas: "main" } });
+      assert.match(note, /^Update of what Model Router told you[^]*Replaced by the text below[^]*pick_model/);
+      assert.match(changed, /Hand it out as a card/);
+      assert.deepEqual(rest, []);
+    }
+    // The record outlives the plugin's process.
+    const [gone, ...none] = await texts("resume", {}, start({ ...world, policy: { injectSystemPromptHint: false } }));
+    assert.match(gone, /No longer in force: pick_model/);
+    assert.deepEqual(none, []);
+  });
+  it("everything is sent for a new category, a conversation of unknown beginning, a new one, and to every other provider", async () => {
+    const world: World = { agent: { provider: "antigravity", persistence: { sessionId: "native" } } };
+    const plugin = start(world);
+    const heads = async (reason: string, request: object = {}) => told(await plugin.open({ provider: "antigravity", agentId: "agy-all", reason, ...request }));
+    const all = ["Model Router is active"];
+    assert.deepEqual(await heads("resume"), all);
+    await heads("create");
+    assert.deepEqual(await heads("refresh", { metadata: { "model-router.category": "dev" } }), all);
+    assert.deepEqual(await heads("refresh"), []);
+    // The record of the chat cannot be read: no proof of a new conversation.
+    world.agent = "unreadable";
+    assert.deepEqual(await heads("refresh"), []);
+    world.agent = { provider: "antigravity", persistence: null };
+    assert.deepEqual(await heads("refresh"), all);
+    for (const provider of ["claude", "codex", "opencode"]) for (const reason of ["create", "resume", "refresh"]) assert.deepEqual(await heads(reason, { provider }), all);
+  });
   it("the hint can be switched off, and the tools stay", async () => {
     const request = await start({ policy: { injectSystemPromptHint: false } }).open();
     assert.deepEqual(request.tools.map((tool: any) => tool.name), ["pick_model", "work_page"]);
