@@ -189,6 +189,39 @@ describe("every way a command names where it writes", () => {
     for (const command of ["(cd C:/x && ls); mkdir foo", 'echo "text (mkdir C:/x)"', "echo '$(mkdir C:/x)'", "git commit -m \"$(cat <<'E'\nit's > C:/x (a\nE\n)\"", "curl https://a.b/c#d -o Z:/x"])
       assert.equal(writes(command), false, command);
   });
+  for (const [refused, command] of [
+    [true, "echo \"say \\\"hi\\\"\" > C:/x"],
+    [true, "echo \"a \\\" b\" && mkdir C:/x"],
+    [true, "bash -c \"mkdir \\\"C:/a b\\\"\""],
+    [true, "powershell -Command \"New-Item \\\"C:\\x\\\"\""],
+    [true, "Copy-Item Z:\\a \"C:\\dir\\\""],
+    [true, "Copy-Item \"Z:\\a\\\" \"C:\\dir\\\" -Force"],
+    [true, "echo \"a `\" b\" > C:/x"],
+    [true, "cp \"Z:\\a b\\\" C:/x"],
+    [true, "Copy-Item \".\\dir\\\" C:\\x"],
+    [false, "echo \"say \\\"hi\\\" > C:/x\""],
+    [false, "git commit -m \"use \\\"cp a C:/x\\\"; mkdir C:/y\""],
+    [false, "node -e \"console.log(\\\"a\\\"); // > C:/x\""],
+    [false, "echo \"a `\" > C:/x\""],
+    [false, "Copy-Item \"C:\\dir\\\" \"Z:\\b\\\""],
+    [false, "grep \"\\\"C:/x\\\" > C:/y\" Z:/a"],
+    [true, "sed -i s/a/b/ C:/x"],
+    [true, "sed -i.bak 's/a/b/' Z:/a C:/x"],
+    [true, "sed -i -e s/a/b/ -e s/c/d/ C:/x"],
+    [true, "sed -E --in-place=.b --expression=s/a/b/ C:/x"],
+    [true, "sed -ni p C:/x"],
+    [true, "cd C:/t && sed -i s/a/b/ x"],
+    [false, "sed s/a/b/ C:/x"],
+    [false, "sed -n '1,5p' C:/x > Z:/o"],
+    [false, "sed -i 's#C:/a#C:/b#' Z:/x"],
+    [false, "sed -i -e C:/a -e s/a/b/ Z:/x"],
+    [false, "sed -i -f C:/s.sed Z:/x"],
+  ]) it(`${refused ? "refuses" : "allows"} ${command}`, () => assert.equal(writes(command), refused));
+  it("answers in time to text that never closes", () => {
+    const start = performance.now();
+    for (const text of ['"', '"\\', '("\\"', '"C:\\', 'a"b\\" ', "(", "$(a '"]) writes(text.repeat(20_000));
+    assert.ok(performance.now() - start < 3000);
+  });
   it("curl -O writes where it runs", () => {
     assert.deepEqual([writes("curl -LO url", "C:\\t"), writes("curl -LO url"), writes("curl -o- url", "C:\\t")], [true, false, false]);
   });
