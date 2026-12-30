@@ -45,6 +45,8 @@ Flow: hook, tool or CLI -> `paseo/` reads profiles, policy and usage -> `routing
 - `<PASEO_HOME>/plugin-data/model-router/urgent.json`: `{ activePoolKey, activatedAt }`, read by the CLI too
 - tools `pick_model` (first among router tools), `work_page`, `read_file`, `search_files` and `list_files` and their input; settings ids `policy`, `roster`; RPC names; timeline row kind `memory` version 1, kept in old chats; metadata keys and labels `model-router.*`; labels `mr`, `mr_work`; label `sq.run`; env `MODEL_ROUTER_DISALLOWED_TOOLS`
 
+- Boot drive protection in `seal/boot-drive.mjs` runs after the seal and PAS allow a call, even without either mark. Keep the file and command matchers active in all three local registrations above. Codex has a separate file matcher to preserve trust in the command hook. It checks direct file targets, patch headers and recognizable shell destinations, allowing temp folders and resolving junctions. OpenCode and writes hidden inside scripts are outside this guard.
+
 ## Working here
 
 - `Z:\Work\Project\paseo-model-router` is live. The daemon loads it on `paseo plugin reload model-router`, but the queue runs `server/cli.ts` straight from disk: do larger work in a git worktree. A reload reopens every open chat before its next prompt. After the reload of a change to the hold, the seal or what mode a chat gets, run `npm run try-mode`: it tries the modes and the seal on real chats (costs quota, three isolated scenarios) and deletes them.
