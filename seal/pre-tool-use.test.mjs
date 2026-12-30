@@ -164,6 +164,31 @@ describe("every way a command names where it writes", () => {
     assert.equal(writes(spelling.replaceAll("@", "Z:/Work/x")), false, "on Z:");
   });
   for (const command of READS) it(`only reads C: ${command}`, () => assert.equal(writes(command), false));
+  // "%" is the destination: on C: refused, on Z: allowed.
+  const TARGETS = [
+    "Out-File -InputObject hello %", "Out-File % -InputObject hello", "Out-File -InputO hello %", "Out-File -Encoding utf8 -Width 80 %", "Set-Content -Value hello %", "Set-Content -Value (Get-Content Z:/a | sort) %",
+    "Add-Content -Stream s -Value hello %", "Tee-Object -InputObject hello %", "New-Item -Value hello -ItemType File %", "New-Item -ErrorAction Stop %", "Copy-Item % -Path Z:/a", "Copy-Item -Path Z:/a %", "Copy-Item Z:/a % -Credential me",
+    "Move-Item -LiteralPath Z:/a %", "Expand-Archive -Path a.zip %", "Expand-Archive a.zip %",
+    "cp Z:/a % # backup", "cp Z:/a % #", "mkdir % # it's new", "ls # note \\\nmkdir %", "<# old > Z:/n #> mkdir %", "# first\nmkdir %", "ls;# x\nmkdir %", "echo a#b > %", "echo '# x' > %",
+    "cp Z:/a % *> Z:/log", "cp Z:/a % &> Z:/log", "echo x >| %", "cp Z:/a 2>&1 %", "tee % < Z:/in", "echo $(mkdir %)", "if mkdir %; then ls; fi", "cp Z:/a \\\n  %",
+  ];
+  // Touch C: only to read it, or only name it.
+  const HARMLESS = [
+    "Out-File -InputObject C:/text Z:/Work/foo.txt", "Out-File Z:/x -InputObject C:/text", "Set-Content -Value C:/text Z:/x", "Set-Content Z:/x C:/text", "New-Item -Value C:/text Z:/x", "New-Item Z:/x -Target C:/a -ItemType Junction", "Copy-Item Z:/b -Path C:/a", "Copy-Item -LiteralPath C:/a Z:/b",
+    "Expand-Archive -Path C:/a.zip Z:/b", "cat Z:/Work/a.txt # > C:/temp-test/b.txt", "cp C:/a Z:/b # C:/c", "ls # mkdir C:/x; cp a C:/y", "<# mkdir C:/x\n> C:/y #> ls", "ls Z:/ # it's > C:/x",
+    "tee Z:/a < C:/in", "cp Z:/a Z:/b < C:/in", "touch -r C:/ref Z:/x", "Set-Content Z:/x @'\nit's > C:/x\nmkdir C:/y\n'@", "cat <<< C:/x",
+  ];
+  for (const command of TARGETS) it(command, () => {
+    assert.equal(writes(command.replaceAll("%", "C:/temp-test/x")), true, "on C:");
+    assert.equal(writes(command.replaceAll("%", "Z:/Work/x")), false, "on Z:");
+  });
+  for (const command of HARMLESS) it(`leaves alone ${command}`, () => assert.equal(writes(command), false));
+  it("tells shell syntax from commands", () => {
+    for (const command of ["cp -pa Z:/a C:/x", "mkdir -pv C:/x", "(cd C:/x && mkdir foo)", "X=$(mkdir C:/x)", 'echo "$(mkdir C:/x)"', "[void](New-Item C:\\x)", "case $x in a) mkdir C:/x;; esac", "cd Z:\\a\\\nmkdir C:\\x"])
+      assert.equal(writes(command), true, command);
+    for (const command of ["(cd C:/x && ls); mkdir foo", 'echo "text (mkdir C:/x)"', "echo '$(mkdir C:/x)'", "git commit -m \"$(cat <<'E'\nit's > C:/x (a\nE\n)\"", "curl https://a.b/c#d -o Z:/x"])
+      assert.equal(writes(command), false, command);
+  });
   it("curl -O writes where it runs", () => {
     assert.deepEqual([writes("curl -LO url", "C:\\t"), writes("curl -LO url"), writes("curl -o- url", "C:\\t")], [true, false, false]);
   });
