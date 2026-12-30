@@ -1,9 +1,12 @@
 // Hands an opening session what `session-parts.ts` says it is given. The plugin's only `agent.open.before` hook.
 
+import path from "node:path";
 import type { PluginHooks, PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
-import { hasBrokenLabel, SESSION_LABEL } from "../../shared/session-category.ts";
+import { hasBrokenLabel, SESSION_LABEL, sessionCategory } from "../../shared/session-category.ts";
 import type { Roster } from "../../shared/staff/roster.ts";
+import { textsToSend } from "../created-with.ts";
+import { outside } from "../outside.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { pendingSwitches } from "../pending-switch.ts";
 import { sessionParts, type SessionTool } from "../session-parts.ts";
@@ -37,13 +40,20 @@ export function addSessionOpening(
       }
     }
     const given = await sessionParts(request, { policy: policy.read, roster: roster.read });
+    const texts = await textsToSend({
+      folder: path.join(outside().paseoHome, "plugin-data", "model-router", "created-with"),
+      owner: "Model Router",
+      opening: request,
+      category: sessionCategory(request),
+      stored: () => paseo.agents.ref(request.agentId).refresh(),
+    }, given.parts);
     const seal = isSealed(request) ? await sealedLaunch(request) : null;
-    if (given.parts.length === 0 && !given.tools.length && !seal) return;
+    if (texts.length === 0 && !given.tools.length && !seal) return;
     return {
       ...request,
       ...seal,
       tools: [...request.tools, ...given.tools.map((name) => tools[name])],
-      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...given.parts.map((part) => part.text)],
+      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...texts],
     };
   });
 }
