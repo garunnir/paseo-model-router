@@ -156,8 +156,8 @@ function changeFolder(cmd, args, at) {
   const stack = (at.stacks[stackname] ??= []);
   if (isPop) {
     if (stack.length) go(stack.pop());
-  } else if (isPush && folder === undefined && cmd === "pushd" && stack.length) {
-    // Without a folder Bash changes places with the last one, while PowerShell stays.
+  } else if (isPush && folder === undefined && at.isBash && stack.length) {
+    // Without a folder Bash changes places with the last one. In PowerShell `pushd` is Push-Location, which stays.
     const last = stack.pop();
     stack.push(at.cwd);
     go(last);
@@ -230,7 +230,7 @@ function* destinations(words, at) {
   switch (cmd) {
     case "powershell": case "pwsh": case "cmd": case "bash": case "sh": case "zsh": case "dash": {
       const code = inlineCode(cmd, args);
-      if (code !== null) yield* shell(plain(code), cwd);
+      if (code !== null) yield* shell(plain(code), cwd, !/^(?:powershell|pwsh|cmd)$/.test(cmd));
       break;
     }
     case "xargs":
@@ -383,8 +383,8 @@ function lift(code, aside) {
 }
 
 // Inspect recognizable commands, never execute or expand script code. `lifted` = what was put aside of a command that is a part of one read before.
-function* shell(command, cwd, lifted) {
-  const at = { cwd, last: null, stacks: {} };
+function* shell(command, cwd, isBash, lifted) {
+  const at = { cwd, isBash, last: null, stacks: {} };
   let words = [];
   let redirect = null;
   const aside = lifted ?? [];
@@ -403,8 +403,8 @@ function* shell(command, cwd, lifted) {
       const [, , first] = redirect ? [] : /^([%?]|\w*|[^{]*\))\{(?=[A-Za-z])([^{},]+)$/s.exec(token) ?? [];
       // Commands in it run too, in double quotes only those of `$()`.
       for (const [part] of token.matchAll(PARTS)) {
-        if (part[0] === "(") yield* shell(part.slice(1, -1), at.cwd, aside);
-        else if (part[0] === '"') for (const [, number] of part.matchAll(/\u0004(\d+)\u0005/g)) yield* shell(aside[number], at.cwd);
+        if (part[0] === "(") yield* shell(part.slice(1, -1), at.cwd, isBash, aside);
+        else if (part[0] === '"') for (const [, number] of part.matchAll(/\u0004(\d+)\u0005/g)) yield* shell(aside[number], at.cwd, isBash);
       }
       const value = token.replace(/(['"])(.*?)\1/gs, (_, quote, text) => text.replaceAll(",", COMMA)).replace(/^-/, /^['"]/.test(token) ? DASH : "-");
       if (redirect === "write") yield { target: value, cwd: at.cwd };
@@ -419,7 +419,8 @@ function* shell(command, cwd, lifted) {
 
 const patched = (patch) => [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to):[ \t]*(.+)$/gm)].map(([, file]) => file.trim());
 
-export function bootWrite(call) {
+/** `provider` as the hook is started with it; it tells the shell apart, as Codex calls its PowerShell `Bash`. */
+export function bootWrite(call, provider) {
   const tool = call?.toolCall?.name ?? call?.tool_name;
   const args = call?.toolCall?.args ?? call?.tool_input ?? {};
   const cwd = args.workdir || args.cwd || args.Cwd || call?.cwd || process.cwd();
@@ -437,10 +438,11 @@ export function bootWrite(call) {
     case "exec_command": case "run_command": case "Monitor": {
       const command = args.command ?? args.cmd ?? args.CommandLine ?? args.action?.command;
       // A list is run without a shell: each of its words stays whole, and none of them is syntax.
+      const isBash = (tool === "Bash" || tool === "Monitor") && provider !== "codex";
       const isList = Array.isArray(command) && command.length > 1;
       const line = Array.isArray(command) ? command.join(" ") : command;
       if (typeof line === "string") {
-        const found = isList ? destinations(command.map((word) => String(word).replaceAll(",", COMMA)), { cwd, last: null, stacks: {} }) : shell(line, cwd);
+        const found = isList ? destinations(command.map((word) => String(word).replaceAll(",", COMMA)), { cwd, isBash, last: null, stacks: {} }) : shell(line, cwd, isBash);
         for (const { target, cwd: folder } of found) if (onBootDrive(target, folder)) return true;
         // Codex also takes a patch as a command.
         if (/^\s*apply_patch\b/m.test(line)) return patched(line).some(blocked);

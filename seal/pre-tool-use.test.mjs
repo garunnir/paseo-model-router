@@ -136,6 +136,26 @@ describe("boot drive writes without a seal or PAS scope", { concurrency: 6 }, ()
     "ls C:/ 2>Z:/err",
     "New-Item C:\\x -WhatIf",
   ]) it(`allows ${JSON.stringify(command)}`, async () => assert.equal(await ask("claude", at(command), null, env), null));
+  describe("pushd without a folder stays in PowerShell and changes places in Bash", () => {
+    const home = "C:/temp-test";
+    const cToZ = `cd ${home}; pushd Z:/Work; pushd; 'x' > foo.txt`;
+    const zToC = `cd Z:/Work; pushd ${home}; pushd; 'x' > foo.txt`;
+    const powerShell = { claude: (command) => input("PowerShell", { command }), codex: (command) => input("Bash", { command }), antigravity: (CommandLine) => agy("run_command", { CommandLine }) };
+    for (const [provider, call] of Object.entries(powerShell)) it(`${provider}, PowerShell`, async () => {
+      assert.match(await ask(provider, call(zToC), null), /boot-drive/);
+      assert.equal(await ask(provider, call(cToZ), null), null);
+    });
+    it("claude, Bash", async () => {
+      assert.match(await ask("claude", at(cToZ), null), /boot-drive/);
+      assert.equal(await ask("claude", at(zToC), null), null);
+    });
+    it("goes by the shell a command starts", async () => {
+      assert.match(await ask("claude", at(`powershell -Command "${zToC}"`), null), /boot-drive/);
+      assert.equal(await ask("claude", at(`powershell -Command "${cToZ}"`), null), null);
+      assert.match(await ask("codex", input("Bash", { command: ["bash", "-lc", cToZ] }), null), /boot-drive/);
+      assert.equal(await ask("codex", input("Bash", { command: ["bash", "-lc", zToC] }), null), null);
+    });
+  });
   for (const name of ["Read", "read_file", "Grep", "Glob"])
     it(name, async () => assert.equal(await ask("claude", input(name, { file_path: c }), null), null));
 });
