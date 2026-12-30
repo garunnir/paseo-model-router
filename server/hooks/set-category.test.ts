@@ -36,6 +36,14 @@ describe("changing a chat's category", () => {
     assert.deepEqual(await same.set("art"), { status: "set" });
     assert.deepEqual(same.did, []);
   });
+  it("keeps the resident assistant in the orchestrator category", async () => {
+    const pas = chat([{ labels: { pas: "main", mr: "orche:root" } }]);
+    assert.deepEqual(await pas.set("dev"), {
+      status: "refused",
+      reason: "상주 비서는 오케스트레이터 역할로 고정됩니다.",
+    });
+    assert.deepEqual(pas.did, []);
+  });
   it("is refused, untouched, while the chat cannot be reopened", async () => {
     const cases: [object | null, RegExp][] = [
       [null, /없는 대화/],
