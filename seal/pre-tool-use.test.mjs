@@ -8,6 +8,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bootWrite } from "./boot-drive.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./pre-tool-use.mjs", import.meta.url));
 
@@ -137,6 +138,35 @@ describe("boot drive writes without a seal or PAS scope", { concurrency: 6 }, ()
   ]) it(`allows ${JSON.stringify(command)}`, async () => assert.equal(await ask("claude", at(command), null, env), null));
   for (const name of ["Read", "read_file", "Grep", "Glob"])
     it(name, async () => assert.equal(await ask("claude", input(name, { file_path: c }), null), null));
+});
+
+describe("every way a command names where it writes", () => {
+  // "@" is the destination: on C: refused, on Z: allowed.
+  const SPELLINGS = [
+    "git clone --separate-git-dir=@ url Z:/w", "git clone --separate-git-dir @ url Z:/w", "git clone url @", "git clone --depth=1 url @", "git clone -bmain url @",
+    "git --no-pager clone url @", "git --git-dir Z:/g worktree add @", "git worktree add -bnew @ main",
+    "curl.exe -o@ url", "curl -o @ url", "curl -sSLo@ url", "curl --output @ url", "curl --output=@ url", "curl -o Z:/a u -o@ v", "curl -O --output-dir @ url",
+    "curl -D@ url", "curl -c @ url", "curl --dump-header @ url", "wget -O@ url", "wget -qO @ url", "wget --output-document=@ url", "wget -P@ url", "wget --directory-prefix=@ url",
+    "iwr url -OutFile @", "iwr url -OutFile:@", "Invoke-WebRequest url -OutF @",
+    "cp -t@ Z:/a", "cp -rt @ Z:/a", "cp -T Z:/a @", "mv --target-directory=@ Z:/a", "cp --target-directory @ Z:/a",
+    "Copy-Item -Destination:@ -Path Z:/a", "Copy-Item -Dest @ -Path Z:/a", "Move-Item -Path Z:/a -Destination @ -Force",
+    "tar -xf a.tar -C@", "tar -xf a.tar -C @", "tar xzf a.tar -C @", "tar -xf a.tar --directory=@", "tar -xf a.tar --directory @",
+    "tar -czf @ dir", "tar czf @ dir", "tar -cf@ dir", "tar -c --file=@ dir",
+    "Out-File -FilePath:@", "x | tee -FilePath:@", "tee --append Z:/a @", "Set-Content -Path:@ x", "Set-Content -LiteralPath @ x", "Set-Content -Path Z:/a,@ x", "New-Item -Path Z:/a, @",
+    "mkdir -Path:@", "mkdir -p Z:/a @", "Expand-Archive a.zip -DestinationPath:@", "Expand-Archive a.zip -Dest @", "robocopy Z:/a Z:/b /LOG+:@",
+  ];
+  // Reads of C:, whatever the spelling.
+  const READS = ["git clone --reference=C:/r url Z:/w", "git clone --template=C:/t --recurse-submodules=C:/x url Z:/w", "curl -HoC:/x url", "curl -TC:/x url", "curl -o- url", "curl -D - url", "wget -qO- url",
+    "tar -C C:/src -czf Z:/a.tar .", "tar -CC:/src -cf - .", "tar -tf C:/a.tar", "tar -xfC:/a.tar -C Z:/x", "cp -tZ:/x C:/a", "cp -T C:/a Z:/b", "Copy-Item -Path:C:/a -Destination:Z:/b", "git -C C:/r --no-pager log"];
+  const writes = (command, cwd = "Z:\\Work") => bootWrite({ cwd, tool_name: "Bash", tool_input: { command } });
+  for (const spelling of SPELLINGS) it(spelling, () => {
+    assert.equal(writes(spelling.replaceAll("@", "C:/temp-test/x")), true, "on C:");
+    assert.equal(writes(spelling.replaceAll("@", "Z:/Work/x")), false, "on Z:");
+  });
+  for (const command of READS) it(`only reads C: ${command}`, () => assert.equal(writes(command), false));
+  it("curl -O writes where it runs", () => {
+    assert.deepEqual([writes("curl -LO url", "C:\\t"), writes("curl -LO url"), writes("curl -o- url", "C:\\t")], [true, false, false]);
+  });
 });
 
 const REFUSED = [

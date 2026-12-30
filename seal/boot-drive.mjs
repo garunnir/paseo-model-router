@@ -29,7 +29,7 @@ function absolute(target, cwd) {
 }
 
 function onBootDrive(target, cwd) {
-  if (typeof target !== "string" || !target || /^(?:nul|\/dev\/.*|\$null)$/i.test(target)) return false;
+  if (typeof target !== "string" || !target || /^(?:-|nul|\/dev\/.*|\$null)$/i.test(target)) return false;
   const named = absolute(target, cwd);
   if (named === null) return false;
   const file = physical(named);
@@ -49,25 +49,32 @@ function* destinations(words, at) {
   while (/^(?:then|do|else|sudo|time|command|!|\(|[a-z_]\w*=.*)$/i.test(words[0])) words = words.slice(1);
   if (words[1] === "=") words = words.slice(2);
   if (!words.length) return;
-  let [program, ...args] = words;
+  // A list of PowerShell is one value: `a, b`.
+  let [program, ...args] = words.join("\0").replaceAll(",\0", ",").split("\0");
   let { cwd } = at;
   const cmd = path.basename(program.replace(/^(?:\[void\])?\(+/i, "")).toLowerCase().replace(/\.exe$/, "");
   // Asked what it would do, a cmdlet, robocopy and xcopy write nothing but a log.
   const isTrial = args.some((arg) => /^-whatif$/i.test(arg) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
   if (isTrial && cmd !== "robocopy") return;
-  const option = (...names) => {
-    for (const [i, arg] of args.entries()) {
-      if (names.includes(arg.toLowerCase())) return args[i + 1];
-      const [, name, value] = /^(--[a-z-]+)=(.*)$/is.exec(arg) ?? [];
-      if (name && names.includes(name.toLowerCase())) return value;
-    }
-  };
+  /** All values of an option by its long names: `--name v`, `--name=v`, and of a cmdlet `-Name v`, `-Name:v`, `-Na v`. */
+  const values = (...names) => args.flatMap((arg, i) => {
+    const [, name, value] = /^(--[a-z-]+)=(.*)$/is.exec(arg) ?? /^(-[a-z]+):(.*)$/is.exec(arg) ?? [null, arg, args[i + 1]];
+    const given = name.toLowerCase();
+    return names.some((known) => known === given || (/^-[a-z]{2}/.test(given) && known.startsWith(given))) ? [value] : [];
+  });
+  /** All values of a one-letter option: `-o v`, `-ov`, `-sSov`. `flags` = the letters that take no value and may stand before it. */
+  const letter = (name, flags) => args.flatMap((arg, i) => {
+    const [, value] = new RegExp(`^-[${flags}]*${name}(.*)$`, "s").exec(arg) ?? [];
+    return value === undefined ? [] : [value || args[i + 1]];
+  });
   const positional = args.filter((arg, i) => !arg.startsWith("-") &&
     !/^-(itemtype|type|encoding|width|value|name|erroraction|ea|filter|include|exclude)$/i.test(args[i - 1]));
   const to = (target) => ({ target, cwd });
+  /** The first that names any; a cmdlet takes a list. */
+  const first = (...lists) => (lists.find((list) => list.length) ?? []).flatMap((target) => target?.split(",") ?? []).map(to);
   switch (cmd) {
     case "cd": case "chdir": case "pushd": case "set-location": case "push-location": case "sl": {
-      const folder = option("-path", "-literalpath") ?? positional.find((arg) => !/^\/d$/i.test(arg));
+      const folder = values("-path", "-literalpath")[0] ?? positional.find((arg) => !/^\/d$/i.test(arg));
       // Without a folder, or with `-`, where it goes depends on the shell.
       at.cwd = folder === undefined ? null : absolute(folder, cwd);
       break;
@@ -77,59 +84,57 @@ function* destinations(words, at) {
       if (index >= 0) yield* shell(args.slice(index + 1).join(" "), cwd);
       break;
     }
-    case "out-file": case "tee-object":
-      yield to(option("-filepath", "-literalpath", "-path") ?? positional[0]);
+    case "out-file": case "tee-object": case "set-content": case "add-content": case "new-item": case "sc": case "ac": case "ni":
+      yield* first(values("-filepath", "-literalpath", "-path"), positional.slice(0, 1));
       break;
-    case "tee": {
-      const file = option("-filepath", "-literalpath", "-path");
-      yield* (file === undefined ? positional : [file]).map(to);
-      break;
-    }
-    case "set-content": case "add-content": case "new-item": case "sc": case "ac": case "ni":
-      yield to(option("-path", "-literalpath") ?? positional[0]);
-      break;
-    case "mkdir": case "md": case "touch":
-      yield* positional.map(to);
+    case "tee": case "mkdir": case "md": case "touch":
+      yield* first(values("-filepath", "-literalpath", "-path"), positional);
       break;
     case "copy-item": case "move-item": case "cp": case "mv": case "copy": case "move": case "xcopy":
     case "cpi": case "mi": {
       const paths = positional.filter((arg) => !/^\/{1,2}[a-z-]+$/i.test(arg));
-      yield to(option("-destination", "--target-directory", "-t") ?? (paths.length > 1 ? paths.at(-1) : "."));
+      yield* first(values("-destination", "--target-directory"), letter("t", "abdfHilLnPprRsuvxZ"), [paths.length > 1 ? paths.at(-1) : "."]);
       break;
     }
     case "robocopy":
       if (!isTrial) yield to(positional.filter((arg) => !/^\/{1,2}[a-z]+\d*(?:[:+].*)?$/i.test(arg))[1]);
       yield* args.map((arg) => to(/^\/{1,2}(?:uni)?log\+?:(.+)$/i.exec(arg)?.[1]));
       break;
-    case "invoke-webrequest": case "invoke-restmethod": case "iwr": case "irm": case "curl": case "wget": {
-      const flag = cmd === "wget" ? /^(?:-[a-z]*O|--output-document)$/ : /^(?:-[a-zA-Z]*o|--output)$/;
-      yield to(option("-outfile", "--output-document"));
-      yield* args.filter((_, i) => flag.test(args[i - 1])).map(to);
+    case "invoke-webrequest": case "invoke-restmethod": case "iwr": case "irm":
+      yield* values("-outfile").map(to);
+      break;
+    case "curl": {
+      const flags = "#0-9aBfgGiIjJklLMnNOpqRsSvVZ";
+      const folders = values("--output-dir");
+      yield* [...folders, ...values("-outfile", "--output", "--dump-header", "--cookie-jar"), ...["o", "D", "c"].flatMap((name) => letter(name, flags))].map(to);
+      if (!folders.length && args.some((arg) => /^(?:-[#0-9aBfgGiIjJklLMnNpqRsSvVZ]*O|--remote-name)/.test(arg))) yield to(".");
       break;
     }
+    case "wget":
+      yield* [...values("-outfile", "--output-document", "--directory-prefix"), ...["O", "P"].flatMap((name) => letter(name, "bcdEFHkKLmNnpqrSvx46"))].map(to);
+      break;
     case "git":
-      while (args[0] === "-C" || args[0] === "-c") {
+      for (; args[0]?.startsWith("-"); args = args.slice(/^(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env))$/.test(args[0]) ? 2 : 1))
         if (args[0] === "-C") cwd = absolute(args[1] ?? ".", cwd);
-        args = args.slice(2);
-      }
       if (args[0] === "clone" || (args[0] === "worktree" && args[1] === "add")) {
         const rest = args.slice(args[0] === "clone" ? 1 : 2);
-        const paths = [];
-        for (let i = 0; i < rest.length; i++) {
-          if (rest[i] === "--separate-git-dir") yield to(rest[i + 1]);
-          if (GIT_VALUES.test(rest[i])) i++;
-          else if (!rest[i].startsWith("-")) paths.push(rest[i]);
-        }
+        const paths = rest.filter((arg, i) => !arg.startsWith("-") && !GIT_VALUES.test(rest[i - 1]));
+        yield* values("--separate-git-dir").map(to);
         yield to(args[0] === "clone" ? paths[1] ?? "." : paths[0]);
       }
       break;
     case "expand-archive":
-      yield to(option("-destinationpath") ?? positional[1] ?? ".");
+      yield* first(values("-destinationpath"), [positional[1] ?? "."]);
       break;
-    case "tar":
-      if (args.some((arg) => /^-?[a-z]*x[a-z]*$/i.test(arg) || arg === "--extract"))
-        yield to(option("-c", "--directory") ?? ".");
+    case "tar": {
+      const flags = "a-eg-zABD-Z";
+      // The first word may go without its dash: `tar xzf`.
+      if (/^[a-z]+$/i.test(args[0])) args = [`-${args[0]}`, ...args.slice(1)];
+      const does = (mode, ...names) => args.some((arg) => new RegExp(`^-[${flags}]*${mode}`).test(arg) || names.includes(arg));
+      if (does("x", "--extract", "--get")) yield* first(values("--directory"), letter("C", flags), ["."]);
+      else if (does("[cru]", "--create", "--append", "--update")) yield* first(values("--file"), letter("f", flags));
       break;
+    }
   }
 }
 
