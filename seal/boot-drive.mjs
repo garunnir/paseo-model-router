@@ -149,7 +149,8 @@ export function bootWrite(call) {
   switch (tool) {
     case "Write": case "Edit": case "NotebookEdit": case "write_file": case "edit_file":
     case "write_to_file": case "replace_file_content": case "multi_replace_file_content":
-      return blocked(args.file_path ?? args.notebook_path ?? args.TargetFile ?? args.path ?? args.filePath ?? args.target_file);
+      // Each provider spells it its own way: file_path, notebook_path, TargetFile, Path (agy 1.6.6).
+      return Object.entries(args).some(([key, value]) => /^(?:(?:file|notebook)_?path|path|target_?file)$/i.test(key) && blocked(value));
     case "apply_patch": {
       const patch = typeof args === "string" ? args : args.patch ?? args.input ?? args.command;
       return typeof patch === "string" && patched(patch).some(blocked);

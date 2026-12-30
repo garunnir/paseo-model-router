@@ -50,6 +50,12 @@ describe("boot drive writes without a seal or PAS scope", { concurrency: 6 }, ()
   for (const name of ["write_to_file", "replace_file_content", "multi_replace_file_content"]) {
     it(name, () => denies("antigravity", agy(name, { TargetFile: c })));
   }
+  for (const name of ["write_file", "edit_file"]) {
+    it(name + " as agy 1.6.6 sends it", async () => {
+      await denies("antigravity", { cwd: "Z:\\Work", ...agy(name, { Path: c, Content: "x" }) });
+      assert.equal(await ask("antigravity", { cwd: "Z:\\Work", ...agy(name, { Path: z, Target: c, Replacement: c }) }, null), null);
+    });
+  }
   for (const header of ["Add File", "Update File", "Delete File", "Move to"]) {
     it(header, () => denies("codex", input("apply_patch", { command: "*** Begin Patch\r\n*** Update File: " + z + "\r\n*** " + header + ": " + c + "\r\n*** End Patch" })));
   }
