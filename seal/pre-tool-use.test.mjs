@@ -222,6 +222,62 @@ describe("every way a command names where it writes", () => {
     for (const text of ['"', '"\\', '("\\"', '"C:\\', 'a"b\\" ', "(", "$(a '"]) writes(text.repeat(20_000));
     assert.ok(performance.now() - start < 3000);
   });
+  // Values stuck to a short option, apart from it, or after a name cut short.
+  for (const command of [
+    "sed -i -e's/a/b/' %",
+    "sed -i -fscript.sed %",
+    "sed -i -es/a/b/ -e s/c/d/ %",
+    "sed -ne's/a/b/p' -i %",
+    "sed -i -nf s.sed %",
+    "sed -i --expression='s/a/b/' %",
+    "sed -i --file=s.sed %",
+    "sed -i --expr=s/a/b/ %",
+    "sed --in-pl s/a/b/ %",
+    "sed -ie s/a/b/ %",
+    "sed -Ei.bak s/a/b/ %",
+    "sed -l 5 -i s/a/b/ %",
+    "sed -i --line-length 5 s/a/b/ %",
+    "sed -i -b s/a/b/ %",
+    "sed -i -- s/a/b/ %",
+    "sed -i s/a/b/ % -s",
+    "sed -i % -e s/a/b/",
+    "sed -i -e s/a/b/ Z:/a %",
+    "cp Z:/a % -S .bak",
+    "cp -bS .bak Z:/a %",
+    "cp Z:/a % --suffix .bak",
+    "mv -S.bak Z:/a %",
+    "cp --target-dir=% Z:/a",
+    "mkdir -m 755 %",
+    "mkdir -pm755 %",
+    "mkdir --mode 755 %",
+    "touch -d 2020-01-01 %",
+    "touch -dnow %",
+    "touch -t 202001010000 %",
+    "touch -r C:/ref %",
+    "touch --date=now %",
+    "tar -xf a.tar --dir=%",
+  ]) it(command, () => {
+    assert.equal(writes(command.replaceAll("%", "C:/temp-test/x")), true, "on C:");
+    assert.equal(writes(command.replaceAll("%", "Z:/Work/x")), false, "on Z:");
+  });
+  for (const command of [
+    "sed -e's/a/b/' C:/x",
+    "sed -i -e's#C:/a#C:/b#' Z:/x",
+    "sed -i -fC:/s.sed Z:/x",
+    "sed -i --file C:/s.sed Z:/x",
+    "sed -nf C:/s.sed C:/x",
+    "touch -rC:/ref Z:/x",
+    "touch --reference C:/ref Z:/x",
+    "curl --cookie C:/jar -o Z:/x url",
+    "cp C:/a Z:/b -S .bak",
+  ]) it(`only reads C: ${command}`, () => assert.equal(writes(command), false));
+  for (const command of [
+    "mkdir -m 755 Z:/x",
+    "cp C:/a Z:/b -S .bak",
+    "touch -d now Z:/x",
+    "sed -i -es/a/b/ Z:/x",
+    "sed -i s/a/b/ Z:/x",
+  ]) it(`run on C:, writes to Z: ${command}`, () => assert.equal(writes(command, "C:\\t"), false));
   it("curl -O writes where it runs", () => {
     assert.deepEqual([writes("curl -LO url", "C:\\t"), writes("curl -LO url"), writes("curl -o- url", "C:\\t")], [true, false, false]);
   });
