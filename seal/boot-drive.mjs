@@ -64,18 +64,23 @@ function* destinations(words, at) {
   // Asked what it would do, a cmdlet, robocopy and xcopy write nothing but a log.
   const isTrial = args.some((arg) => /^-(?:whatif|wi)$/i.test(arg) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
   if (isTrial && cmd !== "robocopy") return;
+  /** A long name as given, or cut short as GNU takes it; `--output` and `--cookie` of curl are names of their own. */
+  const isLong = (given, known) => known === given || (/^--[a-z-]{3}/.test(given) && !/^--(?:output|cookie)$/.test(given) && known.startsWith(given));
   /** All values of an option by its long names: `--name v`, `--name=v`, and of a cmdlet `-Name v`, `-Name:v`, `-Nam v`. */
   const values = (...names) => args.flatMap((arg, i) => {
     const [, name, value] = /^(--[a-z-]+)=(.*)$/is.exec(arg) ?? /^(-[a-z]+):(.*)$/is.exec(arg) ?? [null, arg, args[i + 1]];
     const given = name.toLowerCase();
-    return names.some((known) => known === given || (/^-[a-z]{3}/.test(given) && known.startsWith(given))) ? [value] : [];
+    return names.some((known) => isLong(given, known) || (/^-[a-z]{3}/.test(given) && known.startsWith(given))) ? [value] : [];
   });
   /** All values of a one-letter option: `-o v`, `-ov`, `-sSov`. `flags` = the letters that take no value and may stand before it. */
   const letter = (name, flags) => args.flatMap((arg, i) => {
     const [, value] = new RegExp(`^-[${flags}]*${name}(.*)$`, "s").exec(arg) ?? [];
     return value === undefined ? [] : [value || args[i + 1]];
   });
-  const positional = args.filter((arg, i) => !arg.startsWith("-") && !takesValue(args[i - 1]));
+  /** The words that are no option and no value of one. `letters` = the one-letter options that take a value, after any of `flags`. */
+  const operands = (flags, letters, ...names) => args.filter((arg, i) => !arg.startsWith("-") && !takesValue(args[i - 1]) &&
+    !(letters && new RegExp(`^-[${flags}]*[${letters}]$`).test(args[i - 1])) && !names.some((known) => isLong(args[i - 1] ?? "", known)));
+  const positional = operands();
   /** A cmdlet that is told its source by name takes the target as its first word. */
   const isSourceNamed = values("-path", "-literalpath", "-pspath").length > 0;
   const to = (target) => ({ target, cwd });
@@ -97,22 +102,22 @@ function* destinations(words, at) {
       yield* first(values("-filepath", "-literalpath", "-path"), positional.slice(0, 1), values("-name").map(() => "."));
       break;
     case "sed": {
-      if (!args.some((arg) => /^(?:-[nErsuz]*i|--in-place)/.test(arg))) break;
+      const flags = "bnErsuz";
+      if (!args.some((arg) => new RegExp(`^(?:-[${flags}]*i|--in-)`).test(arg))) break;
       // The first word is the script, unless an option brought it.
-      const isScript = (arg = "") => /^(?:-[nErsuz]*[ef]|--expression|--file)$/.test(arg);
-      const files = args.filter((arg, i) => !arg.startsWith("-") && !isScript(args[i - 1]));
-      yield* files.slice(args.some((arg) => isScript(arg.replace(/=.*/s, ""))) ? 0 : 1).map(to);
+      const isScriptNamed = [...values("--expression", "--file"), ...letter("[ef]", flags)].length > 0;
+      yield* operands(flags, "efl", "--expression", "--file", "--line-length").slice(isScriptNamed ? 0 : 1).map(to);
       break;
     }
     case "touch":
-      yield* positional.filter((_, i) => !/^(?:-[achm]*[dhrt]|--reference|--date)$/.test(args[args.indexOf(positional[i]) - 1])).map(to);
+      yield* operands("achm", "drt", "--date", "--reference", "--time").map(to);
       break;
     case "tee": case "mkdir": case "md":
-      yield* first(values("-filepath", "-literalpath", "-path"), positional);
+      yield* first(values("-filepath", "-literalpath", "-path"), operands("pvZ", "m", "--mode"));
       break;
     case "copy-item": case "move-item": case "cp": case "mv": case "copy": case "move": case "xcopy":
     case "cpi": case "mi": {
-      const paths = positional.filter((arg) => !/^\/{1,2}[a-z-]+$/i.test(arg));
+      const paths = operands("abdfHilLnPprRsuvxTZ", "S", "--suffix").filter((arg) => !/^\/{1,2}[a-z-]+$/i.test(arg));
       yield* first(values("-destination", "--target-directory"), args.some(takesValue) ? [] : letter("t", "abdfHilLnPprRsuvxZ"), [(isSourceNamed ? paths[0] : paths.slice(1).at(-1)) ?? "."]);
       break;
     }
