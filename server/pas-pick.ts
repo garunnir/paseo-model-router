@@ -1,5 +1,7 @@
-// Called by the resident assistant through the host API. The CLI remains standalone.
+// Whom the router picks for a session another plugin starts (`for-plugins.ts`). Until paseo-pas asks by RPC, it also loads this
+// file by itself, apart from the running plugin.
 import type { PaseoApi } from "@getpaseo/client";
+import type { Launch, PasBlockedReason, PasCandidate, PasWindowKind, PasWindowState } from "../shared/for-plugins.ts";
 import { quotaPoolKey, selectWindowsForPool } from "../shared/quota-pools.ts";
 import { type RoutePick, toAnswer } from "../shared/route.ts";
 import { labeledReadOnly, sessionCategory } from "../shared/session-category.ts";
@@ -12,8 +14,11 @@ import { loadUrgent } from "./urgent/urgent-store.ts";
 import { normalizeUsageReports } from "./usage/normalize.ts";
 import { matchQuotaPool } from "./usage/remaining.ts";
 
+/** `usage` = reports the caller has or is reading, in any shape `normalizeUsageReports` takes; else those at hand. */
+interface Asked { usage?: unknown }
+
 /** What every pick here is chosen from. The policy is read after the waits, so the answer is of the one saved then. */
-async function routerState(paseo: PaseoApi, home: string, usage?: unknown) {
+async function routerState(paseo: PaseoApi, home: string, { usage }: Asked = {}) {
   const [{config}, reports, urgent] = await Promise.all([paseo.config.get(), usage ?? paseo.providers.listUsage(), loadUrgent(home)]);
   const { settings } = loadSettings(home);
   if (!settings) throw new Error("Router policy unavailable");
@@ -29,13 +34,26 @@ export async function pickAssistant(paseo: PaseoApi, home: string) {
   return {pick:picks[0] ?? null,warnings};
 }
 
+/** The same as a session is created with. */
+export async function pasPickAssistant(paseo: PaseoApi, home: string, asked?: Asked) {
+  const { picks, warnings } = selectModels({ ...(await routerState(paseo, home, asked)), category: "orche", role: "primary", count: 1 });
+  return { launch: picks[0]?.model ? launchOf(picks[0], {}, false) : null, warnings };
+}
+
+/** Everybody a development chat that opens with a draft may be made with, best first. The asker says what kind of session it is. */
+export async function pickDraft(paseo: PaseoApi, home: string, asked?: Asked) {
+  const state = await routerState(paseo, home, asked);
+  const { picks, warnings } = selectModels({ ...state, category: "dev", role: "primary", count: Math.max(1, state.profiles.length) });
+  return { launches: picks.filter(({ model }) => model).map((pick) => launchOf(pick, {}, false)), warnings };
+}
+
 /** `provider/model` in its two parts; a bare model has provider "". */
 function parts(of: string) {
   const slash = of.indexOf("/");
   return slash < 0 ? { provider: "", model: of } : { provider: of.slice(0, slash), model: of.slice(slash + 1) };
 }
 
-function launchOf({ provider, model, modeId, thinkingOptionId, options = {} }: RoutePick, labels: Record<string, string>, readOnly: boolean) {
+function launchOf({ provider, model, modeId, thinkingOptionId, options = {} }: RoutePick, labels: Record<string, string>, readOnly: boolean): Launch {
   // A session that only reads is not told to accept by itself what it asks (OpenCode), as in `pick_model`.
   const { auto_accept, ...rest } = options;
   const features = readOnly || auto_accept === undefined ? rest : options;
@@ -51,9 +69,9 @@ function launchOf({ provider, model, modeId, thinkingOptionId, options = {} }: R
  * Who reviews what `reviewOf` (`provider/model`) made, as `pick_model` answers for an advisor that only reads. `independent` = of
  * another model family than the maker; null = nobody can be started.
  */
-export async function pasPickReviewer(paseo: PaseoApi, home: string, reviewOf: string) {
+export async function pasPickReviewer(paseo: PaseoApi, home: string, reviewOf: string, asked?: Asked) {
   const author = parts(reviewOf);
-  const [pick] = selectModels({ ...(await routerState(paseo, home)), category: "dev", role: "advisor", author, readOnly: true, count: 1 }).picks;
+  const [pick] = selectModels({ ...(await routerState(paseo, home, asked)), category: "dev", role: "advisor", author, readOnly: true, count: 1 }).picks;
   if (!pick?.model) return null;
   return {
     launch: launchOf(pick, { mr: "dev:reviewer" }, true),
@@ -67,8 +85,8 @@ export async function pasPickReviewer(paseo: PaseoApi, home: string, reviewOf: s
  * taken, whatever the usage says, nor anybody at the floor. `reviewOf` = the work is a review of what this model made, so only
  * another model family will do. Null = nobody.
  */
-export async function pasPickFallback(paseo: PaseoApi, home: string, { labels, spent, reviewOf }: { labels: Record<string, string>; spent: string[]; reviewOf?: string }) {
-  const state = await routerState(paseo, home);
+export async function pasPickFallback(paseo: PaseoApi, home: string, { labels, spent, reviewOf }: { labels: Record<string, string>; spent: string[]; reviewOf?: string }, asked?: Asked) {
+  const state = await routerState(paseo, home, asked);
   const pools = new Set(spent.map(parts).map(({ provider, model }) => quotaPoolKey(provider, model)));
   const readOnly = labeledReadOnly({ labels });
   const author = reviewOf === undefined ? undefined : parts(reviewOf);
@@ -80,44 +98,6 @@ export async function pasPickFallback(paseo: PaseoApi, home: string, { labels, s
     // Work that only reads never moves to a mode that writes.
     (!readOnly || modeId === "plan") && (!author || modelFamily(provider, model) !== modelFamily(author.provider, author.model)));
   return pick ? launchOf(pick, labels, readOnly) : null;
-}
-
-/** `unknown` = Paseo does not say how long it is, as for some of Codex: never proof of a short or a weekly one. */
-export type PasWindowKind = "short" | "weekly" | "unknown";
-/**
- * What is known of a kind of window. `observed` = there is a number. `disabled` = the provider has switched it off for now.
- * `unobserved` = it is there without a number. `none` = the provider was heard and has no such window. `unknown` = nothing can be said.
- */
-export type PasWindowState = "observed" | "disabled" | "unobserved" | "none" | "unknown";
-/** Why the user's settings keep a profile from the assistant's chat. The quota is never a reason here. */
-export type PasBlockedReason = "provider-blocked" | "provider-disabled" | "off" | "no-model" | "same-model-listed-before";
-
-export interface PasCandidate {
-  /** When the usage was read; null = never. */
-  observedAt: string | null;
-  profileId: string;
-  name: string;
-  provider: string;
-  /** For a provider the user has made: what it is built on. Its quota is then not that provider's. */
-  baseProvider: string | null;
-  model: string | null;
-  modeId: string | null;
-  thinkingOptionId: string | null;
-  options: Record<string, unknown>;
-  pool: string;
-  /** From 0, in the order the router would ask them, a mobilized pool first; those that may not work come last. */
-  rank: number;
-  /** Whether the user's settings let it take the chat. Whether it has quota is for the asker to judge. */
-  eligible: boolean;
-  blockedReason: PasBlockedReason | null;
-  /** As reported, with no number made up. Only those that limit this model. */
-  windows: (NormalizedUsageWindow & { durationSeconds: number | null; kind: PasWindowKind })[];
-  shortWindow: PasWindowState;
-  weeklyWindow: PasWindowState;
-  /** "manual" = the source is only read when the user asks. */
-  refresh: string | null;
-  /** `unreported` = Paseo has no usage of this provider at all. */
-  status: NormalizedUsageProvider["status"] | "unreported";
 }
 
 const DAY_SECONDS = 86_400;
@@ -147,10 +127,10 @@ function reportFor(pool: string, model: string | null, usage: readonly Normalize
 /**
  * Every profile for the resident assistant's chat with the quota as reported, for a caller that decides itself when the chat
  * leaves its model and for whom. The router keeps what the user forbids and the order; floors, reserves and what an unknown
- * usage means are the caller's. `usage` = reports read by the caller (`paseo usage --json --refresh`), else those at hand.
+ * usage means are the caller's.
  */
-export async function readPasCandidates(paseo: PaseoApi, home: string, { usage }: { usage?: unknown } = {}): Promise<PasCandidate[]> {
-  const { baseOf, ...state } = await routerState(paseo, home, usage);
+export async function readPasCandidates(paseo: PaseoApi, home: string, asked?: Asked): Promise<PasCandidate[]> {
+  const { baseOf, ...state } = await routerState(paseo, home, asked);
   const { picks } = selectModels({ ...state, category: "orche", role: "primary", ignoreQuota: true, count: Math.max(1, state.profiles.length) });
   const places = new Map(picks.filter(({ model }) => model).map(({ profileId }, at) => [profileId, at]));
   const rows = evaluateProfiles("orche", state.profiles, new Set(state.disabledProviders), state.usage, state.settings);

@@ -32,6 +32,7 @@
     "zod": "^4.4.3"
   },
   "dependencies": {
-    "@getpaseo/client": "0.20.3"
+    "@getpaseo/client": "0.20.3",
+    "smol-toml": "^1.9.1"
   }
 }
