@@ -150,6 +150,22 @@ describe("moving a chat", () => {
     await start(async (input) => (sent.push(input), { status: "sent" }), [tab, tab]).turnEnds();
     assert.deepEqual(sent.map((input) => input.profile.provider), ["antigravity"]);
   });
+  it("leaves the resident assistant to itself while its claim holds, also one made while the usage was read", async () => {
+    const claimed = (claim: unknown, labels: object = { pas: "main" }) => ({ labels, metadata: { "pas.rollover": claim } });
+    const soon = Date.now() + 60_000;
+    const moves = async (...reads: object[]) => {
+      let sends = 0;
+      const chat = start(async () => ((sends += 1), { status: "sent" }), reads);
+      await chat.turnEnds();
+      assert.equal(chat.notes.length, sends);
+      return sends;
+    };
+    const held = claimed({ version: 1, until: soon });
+    assert.deepEqual([await moves(held), await moves({}, held)], [0, 0]);
+    for (const open of [claimed({ version: 1, until: Date.now() - 1 }), claimed({ version: 2, until: soon }), claimed(null), claimed({ version: 1, until: soon }, {}), { labels: { pas: "main" } }]) {
+      assert.equal(await moves(open, open), 1);
+    }
+  });
   it("one move at a time, however many turns end meanwhile", async () => {
     let sends = 0;
     const chat = start(async () => {

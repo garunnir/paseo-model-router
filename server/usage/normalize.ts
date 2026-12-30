@@ -43,11 +43,12 @@ function normalizeWindow(raw: Record<string, unknown>): NormalizedUsageWindow | 
 /**
  * Normalize either:
  * 1) `paseo usage --json` CLI output (array of `{ sourceId, fetchedAt, refresh, report: { status, windows } }`), or
- * 2) `paseo.providers.listUsage()` SDK output (`{ providers: [{ providerId, status, fetchedAt, windows }] }`).
+ * 2) `paseo.providers.listUsage()` SDK output (`{ fetchedAt, providers: [{ providerId, status, windows }] }`): one time for all.
  */
 export function normalizeUsageReports(raw: unknown): NormalizedUsageProvider[] {
   const entries = Array.isArray(raw) ? raw : (raw as { providers?: unknown } | null)?.providers;
   if (!Array.isArray(entries)) return [];
+  const readAt = (from: object) => ("fetchedAt" in from && typeof from.fetchedAt === "string" ? from.fetchedAt : null);
   return entries.flatMap((entry): NormalizedUsageProvider[] => {
     if (!entry || typeof entry !== "object") return [];
     const item = entry as Record<string, unknown>;
@@ -58,7 +59,7 @@ export function normalizeUsageReports(raw: unknown): NormalizedUsageProvider[] {
       {
         providerId: providerId.toLowerCase(),
         status: report.status === "available" || report.status === "unavailable" ? report.status : "unknown",
-        fetchedAt: typeof item.fetchedAt === "string" ? item.fetchedAt : null,
+        fetchedAt: readAt(item) ?? readAt(raw as object),
         refresh: typeof item.refresh === "string" ? item.refresh : null,
         windows: (Array.isArray(report.windows) ? report.windows : [])
           .map((w) => (w && typeof w === "object" ? normalizeWindow(w as Record<string, unknown>) : null))
