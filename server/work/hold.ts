@@ -83,7 +83,7 @@ const PASEO_TOOLS: Readonly<Record<string, "refused" | "silent">> = {
   list_profiles: "silent",
   list_providers: "silent",
   list_schedules: "silent",
-  // Only sealed Codex sessions have these (`hooks/file-tools.ts`).
+  // Only Codex sessions that are sealed or may wait for an answer have these (`hooks/file-tools.ts`).
   read_file: "silent",
   search_files: "silent",
   list_files: "silent",

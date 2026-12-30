@@ -4,6 +4,11 @@
     "shell", "exec_command", "shell_command", "local_shell", "write_stdin",
     "run_command", "run_workflow"
   ],
+  "writes": [
+    "Edit", "Write", "NotebookEdit",
+    "apply_patch",
+    "write_to_file", "replace_file_content", "multi_replace_file_content"
+  ],
   "mcp": {
     "paseo": ["create_terminal", "send_terminal_keys", "start_workspace_script", "update_agent", "browser_evaluate"],
     "chrome-devtools": ["evaluate_script"],

@@ -199,6 +199,9 @@ describe("session open", () => {
     const sealed = { OWN: "1", MODEL_ROUTER_SEAL: "1" };
     assert.deepEqual(await opened("orche"), { env: sealed, wrap: undefined, files: [] });
     assert.deepEqual(await opened("orche", { provider: "codex" }), { env: sealed, wrap: undefined, files: FILES });
+    for (const labels of [{ pas_card: "1" }, { "paseo.parent-agent-id": "worker" }]) {
+      assert.deepEqual((await opened("dev", { provider: "codex", labels })).files, FILES);
+    }
     const queue = { "sq.run": "1", "model-router.category": "orche" };
     assert.deepEqual(await opened("orche", { provider: "codex", labels: queue, metadata: {} }), { env: sealed, wrap: undefined, files: FILES });
     assert.ok((await opened("orche", { provider: "opencode" })).wrap);
