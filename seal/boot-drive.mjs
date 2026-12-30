@@ -40,6 +40,9 @@ function onBootDrive(target, cwd) {
   });
 }
 
+/** The options of `git clone` and `git worktree add` whose value is the next word (git's own `-h`). */
+const GIT_VALUES = /^(?:-[bBcjou]|--(?:branch|config|depth|filter|jobs|origin|reason|reference|reference-if-able|template|revision|upload-pack|shallow-since|shallow-exclude|separate-git-dir|ref-format|server-option|bundle-uri))$/;
+
 /** The targets one command writes to, each with the folder it runs in. `at.cwd` follows `cd`; null = unknown. */
 function* destinations(words, at) {
   // What stands before a command: `then`, `X=1`, `$x =`, an opening parenthesis.
@@ -49,9 +52,15 @@ function* destinations(words, at) {
   let [program, ...args] = words;
   let { cwd } = at;
   const cmd = path.basename(program.replace(/^(?:\[void\])?\(+/i, "")).toLowerCase().replace(/\.exe$/, "");
+  // Asked what it would do, a cmdlet, robocopy and xcopy write nothing but a log.
+  const isTrial = args.some((arg) => /^-whatif$/i.test(arg) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
+  if (isTrial && cmd !== "robocopy") return;
   const option = (...names) => {
-    const index = args.findIndex((arg) => names.includes(arg.toLowerCase()));
-    if (index >= 0) return args[index + 1];
+    for (const [i, arg] of args.entries()) {
+      if (names.includes(arg.toLowerCase())) return args[i + 1];
+      const [, name, value] = /^(--[a-z-]+)=(.*)$/is.exec(arg) ?? [];
+      if (name && names.includes(name.toLowerCase())) return value;
+    }
   };
   const positional = args.filter((arg, i) => !arg.startsWith("-") &&
     !/^-(itemtype|type|encoding|width|value|name|erroraction|ea|filter|include|exclude)$/i.test(args[i - 1]));
@@ -64,13 +73,18 @@ function* destinations(words, at) {
       break;
     }
     case "powershell": case "pwsh": case "cmd": case "bash": case "sh": {
-      const index = args.findIndex((arg) => /^(?:-command|-c|-lc|\/c)$/i.test(arg));
+      const index = args.findIndex((arg) => /^(?:-command|-c|-lc|\/{1,2}c)$/i.test(arg));
       if (index >= 0) yield* shell(args.slice(index + 1).join(" "), cwd);
       break;
     }
-    case "out-file": case "tee-object": case "tee":
+    case "out-file": case "tee-object":
       yield to(option("-filepath", "-literalpath", "-path") ?? positional[0]);
       break;
+    case "tee": {
+      const file = option("-filepath", "-literalpath", "-path");
+      yield* (file === undefined ? positional : [file]).map(to);
+      break;
+    }
     case "set-content": case "add-content": case "new-item": case "sc": case "ac": case "ni":
       yield to(option("-path", "-literalpath") ?? positional[0]);
       break;
@@ -79,16 +93,18 @@ function* destinations(words, at) {
       break;
     case "copy-item": case "move-item": case "cp": case "mv": case "copy": case "move": case "xcopy":
     case "cpi": case "mi": {
-      const paths = positional.filter((arg) => !/^\/[a-z-]+$/i.test(arg));
-      yield to(option("-destination", "-targetdirectory", "-t") ?? (paths.length > 1 ? paths.at(-1) : "."));
+      const paths = positional.filter((arg) => !/^\/{1,2}[a-z-]+$/i.test(arg));
+      yield to(option("-destination", "--target-directory", "-t") ?? (paths.length > 1 ? paths.at(-1) : "."));
       break;
     }
     case "robocopy":
-      yield to(positional[1]);
+      if (!isTrial) yield to(positional.filter((arg) => !/^\/{1,2}[a-z]+\d*(?:[:+].*)?$/i.test(arg))[1]);
+      yield* args.map((arg) => to(/^\/{1,2}(?:uni)?log\+?:(.+)$/i.exec(arg)?.[1]));
       break;
     case "invoke-webrequest": case "invoke-restmethod": case "iwr": case "irm": case "curl": case "wget": {
-      const index = args.findIndex((arg) => (cmd === "wget" ? /^-[a-z]*O$/ : /^-[a-zA-Z]*o$/).test(arg));
-      yield to(option("-outfile", "--output", "--output-document") ?? (index >= 0 ? args[index + 1] : undefined));
+      const flag = cmd === "wget" ? /^(?:-[a-z]*O|--output-document)$/ : /^(?:-[a-zA-Z]*o|--output)$/;
+      yield to(option("-outfile", "--output-document"));
+      yield* args.filter((_, i) => flag.test(args[i - 1])).map(to);
       break;
     }
     case "git":
@@ -100,7 +116,8 @@ function* destinations(words, at) {
         const rest = args.slice(args[0] === "clone" ? 1 : 2);
         const paths = [];
         for (let i = 0; i < rest.length; i++) {
-          if (/^(-[bB]|--branch|--depth|--origin|--reference)$/.test(rest[i])) i++;
+          if (rest[i] === "--separate-git-dir") yield to(rest[i + 1]);
+          if (GIT_VALUES.test(rest[i])) i++;
           else if (!rest[i].startsWith("-")) paths.push(rest[i]);
         }
         yield to(args[0] === "clone" ? paths[1] ?? "." : paths[0]);
@@ -123,15 +140,15 @@ function* shell(command, cwd) {
   let redirect = false;
   // The text a heredoc carries is no command. A line that goes on is one line.
   const code = command.replace(/(<<-?[ \t]*(['"]?)(\w+)\2[^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*\r?(?=\n|$)/g, "$1").replace(/[\\`]\r?\n/g, " ");
-  for (const [token] of (code + "\n").matchAll(/"[^"]*"|'[^']*'|>>?|[;&|\n]|[^\s"';&|>]+/g)) {
+  for (const [token] of (code + "\n").matchAll(/\d?>>?|[;&|\n]|(?:"[^"]*"|'[^']*'|[^\s"';&|>])+/g)) {
     if (/^[;&|\n{}]$/.test(token)) {
       yield* destinations(words, at);
       words = [];
       redirect = false;
-    } else if (token.startsWith(">")) {
+    } else if (/^\d?>/.test(token)) {
       redirect = true;
     } else {
-      const value = token.replace(/^(['"])(.*)\1$/s, "$2");
+      const value = token.replace(/(['"])(.*?)\1/gs, "$2");
       if (redirect) yield { target: value, cwd: at.cwd };
       else words.push(value);
       redirect = false;

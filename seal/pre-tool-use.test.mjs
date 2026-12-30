@@ -98,6 +98,43 @@ describe("boot drive writes without a seal or PAS scope", { concurrency: 6 }, ()
   for (const [command, cwd] of [["cd Z:/Work && mkdir foo", "C:\\temp-test"], ["cd - && mkdir foo"], ["cd $there && mkdir foo", "C:\\temp-test"], ["Set-Content $path x"],
     ["cat > Z:/a.md <<'E'\nmkdir C:\\x\nE"], ["echo x > /tmp/a", "C:\\temp-test"], ["ls 2>/dev/stderr", "C:\\temp-test"], ["ls 2>&1 | tail -5", "C:\\temp-test"],
   ]) it(`allows ${JSON.stringify(command)}`, async () => assert.equal(await ask("claude", at(command, cwd), null, env), null));
+  // Several targets, options with a value before the target, runs that only list, and what follows the target.
+  for (const command of [
+    "echo x | tee Z:/Work/a.txt C:/temp-test/b.txt",
+    "echo x | tee -a C:/t/b Z:/a",
+    "git clone --config core.autocrlf=false https://example.org/repo.git C:/temp-test/repo",
+    "git clone -c a=b -j 4 --filter blob:none url C:/x",
+    "git clone --config user.name=\"A B\" url C:/x",
+    "git clone --separate-git-dir C:/g url Z:/x",
+    "git worktree add --lock --reason why C:/x main",
+    "robocopy Z:\\Work C:\\temp-test /E",
+    "robocopy /E Z:\\Work C:\\temp-test",
+    "robocopy Z:\\Work C:\\temp-test /LOG:Z:\\l",
+    "robocopy Z:\\Work Z:\\b /L /LOG:C:\\t\\l.txt",
+    "robocopy Z:/Work C:/t //E",
+    "xcopy Z:\\a C:\\b /Y",
+    "cp Z:/a C:/x 2>&1",
+    "cp Z:/a C:/x 2>/dev/null",
+    "git clone url C:/x 2>&1 | tail -3",
+    "ls 2>C:/err",
+    "curl -o Z:/a u1 -o C:/b u2",
+    "wget --output-document=C:/x url",
+    "cp --target-directory=C:/x Z:/a",
+    "echo x > C:/\"a b\"/c",
+    "cmd //c \"mkdir C:\\x\"",
+  ]) it(`refuses ${JSON.stringify(command)}`, async () => assert.match(await ask("claude", at(command), null, env), /boot-drive/));
+  for (const command of [
+    "echo x | tee Z:/a Z:/b",
+    "git clone --reference C:/ref -c a=b url Z:/x",
+    "git clone --template C:/t url",
+    "robocopy Z:\\Work C:\\temp-test /L",
+    "robocopy /l /E Z:\\Work C:\\temp-test",
+    "robocopy C:\\src Z:\\b /MIR",
+    "xcopy Z:\\a C:\\b /L",
+    "cp C:/a Z:/x 2>&1",
+    "ls C:/ 2>Z:/err",
+    "New-Item C:\\x -WhatIf",
+  ]) it(`allows ${JSON.stringify(command)}`, async () => assert.equal(await ask("claude", at(command), null, env), null));
   for (const name of ["Read", "read_file", "Grep", "Glob"])
     it(name, async () => assert.equal(await ask("claude", input(name, { file_path: c }), null), null));
 });
