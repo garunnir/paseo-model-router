@@ -96,7 +96,7 @@ if (tool === null) {
   } catch {
     // Keep the existing handling of unreadable calls outside the seal and PAS.
   }
-  if (bootWrite(call)) {
+  if (bootWrite(call, process.argv[2])) {
     tool = "boot-drive";
     reason = "[boot-drive] C: is the boot drive. Write to Z: instead.";
   }
