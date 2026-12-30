@@ -30,6 +30,8 @@ export interface SelectModelsInput {
   readOnly?: boolean;
   /** The mobilized quota pool: its models that may work go before the priority order, never before category, role or review. */
   urgentPool?: string | null;
+  /** The asker judges the quota itself: neither a floor nor an unknown usage refuses anybody. The order stays the same. */
+  ignoreQuota?: boolean;
   nowMs?: number;
 }
 
@@ -95,6 +97,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     if (excludedProviders.has(provider) || (model && excludedModels.has(model)) || excludedModels.has(`${provider}/${model}`)) {
       return "excluded by caller";
     }
+    if (input.ignoreQuota) return null;
     if (verdict === "usage-unknown") return settings.unknownUsagePolicy === "skip" ? `usage ${quota.status} (policy: skip)` : null;
     return floorReason;
   };

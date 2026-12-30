@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION } from "../shared/policy.ts";
-import { pasPickFallback, pasPickReviewer } from "./pas-pick.ts";
+import { DEFAULT_ROUTER_SETTINGS, ROUTER_SETTINGS_VERSION, ruleLists } from "../shared/policy.ts";
+import { pasPickFallback, pasPickReviewer, readPasCandidates } from "./pas-pick.ts";
 import { PROFILES } from "./routing/test-fixtures.ts";
 import { testFolder } from "./test-folder.ts";
 
@@ -64,4 +64,67 @@ test("work that only reads stays so, and a review stays with another family than
   assert.equal(await pick(["codex_luna"], "dev:reader"), null);
   assert.equal(await pick(["direct_claude"], "dev:reviewer", "antigravity/claude-opus-5-5"), null);
   assert.equal((await pick(["direct_claude", "agy_carbon"], "dev:reviewer", "claude/claude-opus-5-5"))?.provider, "antigravity/gemini-4-carbon");
+});
+
+const FETCHED = "2026-12-30T01:00:00.000Z";
+/** Every profile, the usage as given, and `mine`, a provider of the user's on Claude. */
+const candidatesHost = (providers: object[], profiles: object[] = PROFILES) => ({
+  config: { get: async () => ({ config: { agentProfiles: profiles, providers: { mine: { extends: "claude" }, opencode: { enabled: false } } } }) },
+  providers: { listUsage: async () => ({ providers }) },
+}) as never;
+const report = (providerId: string, windows: object[], status = "available") => ({ providerId, status, fetchedAt: FETCHED, windows });
+const policyFolder = (values: object, urgentPool?: string) => {
+  const folder = testFolder();
+  mkdirSync(path.join(folder, "plugin-settings", "model-router"), { recursive: true });
+  writeFileSync(path.join(folder, "plugin-settings", "model-router", "policy.json"), JSON.stringify({ version: ROUTER_SETTINGS_VERSION, values: { ...DEFAULT_ROUTER_SETTINGS, ...values } }));
+  if (urgentPool) {
+    mkdirSync(path.join(folder, "plugin-data", "model-router"), { recursive: true });
+    writeFileSync(path.join(folder, "plugin-data", "model-router", "urgent.json"), JSON.stringify({ activePoolKey: urgentPool, activatedAt: FETCHED }));
+  }
+  return folder;
+};
+
+test("the assistant's candidates are all profiles in the router's order; a spent or unread quota takes nobody out", async () => {
+  const spent = [report("claude", [{ id: "weekly", label: "weekly", remainingPct: 0, resetsAt: "2027-01-02T00:00:00Z" }])];
+  const mine = { id: "mine", name: "Mine", provider: "mine", model: "claude-opus-5-5" };
+  const list = await readPasCandidates(candidatesHost(spent, [...PROFILES, mine, { ...PROFILES[1], id: "twin" }, { id: "bare", name: "Bare", provider: "claude" }]), policyFolder({
+    blockedProviders: ["codex"], entries: ruleLists({ dev: [{ profileId: "agy_carbon", enabled: false, roles: [] }], orche: [{ profileId: "agy_neon", enabled: true, roles: ["primary"] }, { profileId: "direct_claude", enabled: true, roles: ["primary"] }, { profileId: "agy_carbon", enabled: false, roles: [] }] }),
+  }));
+  assert.equal(list.length, PROFILES.length + 3);
+  assert.deepEqual(list.map(({ rank }) => rank), list.map((_, at) => at));
+  assert.deepEqual(list.filter(({ eligible }) => eligible).slice(0, 2).map(({ profileId }) => profileId), ["agy_neon", "direct_claude"]);
+  const by = Object.fromEntries(list.map((candidate) => [candidate.profileId, candidate]));
+  assert.deepEqual(
+    ["codex_luna", "opencode_neon", "agy_carbon", "twin", "bare", "direct_claude"].map((id) => [by[id].eligible, by[id].blockedReason]),
+    [[false, "provider-blocked"], [false, "provider-disabled"], [false, "off"], [false, "same-model-listed-before"], [false, "no-model"], [true, null]],
+  );
+  assert.deepEqual([by.mine.baseProvider, by.mine.status, by.mine.observedAt, by.direct_claude.baseProvider, by.direct_claude.observedAt], ["claude", "unreported", null, null, FETCHED]);
+  assert.deepEqual([by.direct_claude.windows[0].remainingPct, by.direct_claude.windows[0].resetsAt, by.direct_claude.shortWindow], [0, "2027-01-02T00:00:00Z", "none"]);
+});
+
+test("a window that is off, unread, of unknown length or not there is told apart", async () => {
+  const of = async (windows: object[], status?: string) => {
+    const list = await readPasCandidates(candidatesHost([report("codex", windows, status)], [PROFILES[4]]), open);
+    return [list[0].shortWindow, list[0].weeklyWindow];
+  };
+  const weekly = { id: "weekly", label: "Weekly", remainingPct: 40 };
+  assert.deepEqual(await of([weekly, { id: "primary", label: "Primary", remainingPct: 10, durationSeconds: 18_000 }]), ["observed", "observed"]);
+  assert.deepEqual(await of([weekly]), ["none", "observed"]);
+  assert.deepEqual(await of([weekly, { id: "x-5h", label: "5h (Disabled)" }]), ["disabled", "observed"]);
+  assert.deepEqual(await of([weekly, { id: "x-5h", label: "5h" }]), ["unobserved", "observed"]);
+  assert.deepEqual(await of([weekly, { id: "unknown_primary", label: "Limit", remainingPct: 5 }]), ["unknown", "observed"]);
+  assert.deepEqual(await of([]), ["unknown", "unknown"]);
+  assert.deepEqual(await of([weekly], "unavailable"), ["unknown", "unknown"]);
+});
+
+test("each Antigravity pool has its own windows, a mobilized pool comes first, and usage the caller read counts", async () => {
+  const agy = report("antigravity", [{ id: "gemini-weekly", label: "g", remainingPct: 50 }, { id: "3p-weekly", label: "c", remainingPct: 60 }]);
+  const list = await readPasCandidates(candidatesHost([agy]), policyFolder({ blockedProviders: [] }, "antigravity:3p"));
+  assert.equal(list[0].profileId, "agy_claude");
+  assert.deepEqual(list.filter(({ provider }) => provider === "antigravity").map(({ pool, windows }) => [pool, windows.map(({ id }) => id).join()]).sort(), [
+    ["antigravity:3p", "3p-weekly"], ["antigravity:gemini", "gemini-weekly"], ["antigravity:gemini", "gemini-weekly"],
+  ]);
+  const cli = [{ sourceId: "antigravity", fetchedAt: "2026-12-30T02:00:00.000Z", refresh: "manual", report: { status: "available", windows: [{ id: "3p-weekly", label: "c", remainingPct: 0 }] } }];
+  const [first] = (await readPasCandidates(candidatesHost([agy]), open, { usage: cli })).filter(({ pool }) => pool === "antigravity:3p");
+  assert.deepEqual([first.observedAt, first.refresh, first.windows[0].remainingPct, first.eligible], ["2026-12-30T02:00:00.000Z", "manual", 0, true]);
 });

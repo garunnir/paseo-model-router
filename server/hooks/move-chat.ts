@@ -7,6 +7,7 @@ import type { PaseoApi } from "@getpaseo/client";
 import type { PluginHookAgent, PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
 import { quotaPoolKey } from "../../shared/quota-pools.ts";
+import { movesByItself } from "../../shared/rollover-claim.ts";
 import { hasBackgroundWork, isWorking, labeledReadOnly, sessionAudience, sessionCategory, waitsForAgents } from "../../shared/session-category.ts";
 import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
@@ -73,11 +74,11 @@ export function createChatMove(
       if (!(await moving())) return;
 
       const ref = paseo.agents.ref(agent.id);
-      /** Null when the chat may not be moved as it is now, or has gone to another provider. */
+      /** Null when the chat may not be moved as it is now, moves by itself, or has gone to another provider. */
       const readMovable = async () => {
         const live = (await ref.refresh().catch(() => null))?.agent;
         if (!live || live.status === "running" || live.activeTurn || live.archivedAt || live.provider !== agent.provider) return null;
-        if (sessionAudience({ background: agent.background, labels: live.labels }) !== "root") return null;
+        if (sessionAudience({ background: agent.background, labels: live.labels }) !== "root" || movesByItself(live, Date.now())) return null;
         return when === "waiting" && !onlyWaits(live) ? null : live;
       };
       const project = await projectId(agent.cwd);
