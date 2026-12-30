@@ -7,7 +7,7 @@
   "writes": [
     "Edit", "Write", "NotebookEdit",
     "apply_patch",
-    "write_to_file", "replace_file_content", "multi_replace_file_content"
+    "write_to_file", "replace_file_content", "multi_replace_file_content", "write_file", "edit_file"
   ],
   "mcp": {
     "paseo": ["create_terminal", "send_terminal_keys", "start_workspace_script", "update_agent", "browser_evaluate"],

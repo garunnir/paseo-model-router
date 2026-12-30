@@ -155,7 +155,7 @@ describe("the wait for the user's answer", { concurrency: 8 }, () => {
   for (const [provider, input] of [
     ...["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "mcp__paseo__create_agent", "mcp__other__send"].map((name) => ["claude", call(name)]),
     ...["Bash", "exec_command", "apply_patch", "mcp__paseo__send_agent_prompt"].map((name) => ["codex", call(name)]),
-    ...["run_command", "write_to_file", "replace_file_content"].map((name) => ["antigravity", agy(name)]), ["antigravity", agyMcp("paseo", "create_agent")],
+    ...["run_command", "write_to_file", "replace_file_content", "multi_replace_file_content", "write_file", "edit_file"].map((name) => ["antigravity", agy(name)]), ["antigravity", agyMcp("paseo", "create_agent")],
   ]) it(`${provider} holds ${JSON.stringify(input).slice(0, 80)} back`, async () => {
     assert.match(await held(provider, input, "asks"), /^\[pas-question: \w+\] wait$/);
     assert.match(await held(provider, input, "child", "asks"), /^\[pas-question/);
