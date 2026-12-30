@@ -1,27 +1,35 @@
 // Moves a chat of the user's to another model, in the same chat: Paseo gives the new provider the chat's history. After a
-// turn when the quota pool is at or below its floor or nobody may work with the model any more; for the latter also while
-// the chat only waits for agents it handed work to (`move-waiting.ts`), whose reports would wake it on that model.
+// turn when the quota pool is at or below its floor or refused the turn (`usage/limit-error.ts`), or nobody may work with
+// the model any more; for the latter also while the chat only waits for agents it handed work to (`move-waiting.ts`),
+// whose reports would wake it on that model.
 
 import type { PaseoApi } from "@getpaseo/client";
 import type { PluginHookAgent, PluginServerContext } from "@getpaseo/plugin/server";
 import type { RouterSettings } from "../../shared/policy.ts";
+import { quotaPoolKey } from "../../shared/quota-pools.ts";
 import { hasBackgroundWork, isWorking, labeledReadOnly, sessionAudience, sessionCategory, waitsForAgents } from "../../shared/session-category.ts";
 import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
-import { planReroute, type RerouteCause } from "../routing/reroute.ts";
+import { isQuotaCause, planReroute, type RerouteCause } from "../routing/reroute.ts";
+import { isLimitError } from "../usage/limit-error.ts";
 import { endWhenSpent } from "../urgent/mobilize.ts";
 import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { projectId } from "../work/work-pages.ts";
 import { isHeld } from "./hold-orchestrator.ts";
 
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
+/** A pool that refused a chat does not get it back this long, whatever its usage says, or two such pools would pass it to and fro. */
+const REFUSED_MS = 60 * 60 * 1000;
 
 type ChatRecord = NonNullable<Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>>>["agent"];
 /** What is known of the chat beforehand; everything else is read from its live record. */
 export type ChatToMove = Pick<PluginHookAgent, "id" | "provider" | "workspaceId" | "cwd" | "background">;
-/** `turn-end`: a floor counts too. `waiting`: only a model nobody may work with, and only while the chat waits for its agents. */
-export type MoveChat = (paseo: PaseoApi, agent: ChatToMove, when: "turn-end" | "waiting") => Promise<void>;
+/**
+ * `turn-end`: a floor counts too. `limit-hit`: so does the turn itself, which the provider refused for want of quota.
+ * `waiting`: only a model nobody may work with, and only while the chat waits for its agents.
+ */
+export type MoveChat = (paseo: PaseoApi, agent: ChatToMove, when: "turn-end" | "limit-hit" | "waiting") => Promise<void>;
 
 /** Whether a chat only waits for agents it handed work to. Work of its own would end with the session it is moved from. */
 export const onlyWaits = (chat: ChatRecord): boolean =>
@@ -32,6 +40,7 @@ const CAUSE_TEXT: Partial<Record<RerouteCause["kind"], string>> = {
   off: "라우터에서 꺼짐",
   "provider-disabled": "Paseo에서 꺼진 제공자",
   "provider-blocked": "차단된 제공자",
+  "limit-hit": "사용 한도에 걸림",
 };
 const textOf = ({ kind, summary }: RerouteCause) => CAUSE_TEXT[kind] ?? summary;
 
@@ -44,6 +53,8 @@ export function createChatMove(
 ): MoveChat {
   const handingOver = new Set<string>();
   const noTargetNotified = new Set<string>();
+  /** Per chat, the pools that refused it since its last turn that did not fail for that, and when. */
+  const refusedBy = new Map<string, Map<string, number>>();
   let lastUsageRefreshMs = 0;
 
   return async (paseo, agent, when) => {
@@ -74,11 +85,19 @@ export function createChatMove(
       if (!live) return;
       const model = live.model ?? null;
 
+      if (when === "turn-end") refusedBy.delete(agent.id);
+      if (when === "limit-hit") {
+        const recent = [...(refusedBy.get(agent.id) ?? [])].filter(([, at]) => Date.now() - at < REFUSED_MS);
+        refusedBy.set(agent.id, new Map(recent).set(quotaPoolKey(agent.provider, model), Date.now()));
+      }
+      const refusedPools = new Set(refusedBy.get(agent.id)?.keys());
+
       // Refresh manual usage sources (Antigravity) at most every 5 min when the current agent is
       // Antigravity or when a non-Antigravity agent is violated and may fall back to Antigravity.
+      // A refused turn shows that the usage at hand is wrong, so that one is always read anew.
       const canRefresh = () => Date.now() - lastUsageRefreshMs > USAGE_REFRESH_MIN_MS;
       const isAgy = agent.provider.toLowerCase() === "antigravity";
-      const refreshed = isAgy && canRefresh();
+      const refreshed = when === "limit-hit" || (isAgy && canRefresh());
       if (refreshed) lastUsageRefreshMs = Date.now();
       // The chat goes to a profile of its own category. The policy is read here, after the wait for the usage, not when
       // the turn ended: the user may have switched a profile, or the moving, off meanwhile.
@@ -93,7 +112,8 @@ export function createChatMove(
             settings,
             provider: agent.provider,
             model,
-            floor: when === "turn-end",
+            floor: when !== "waiting",
+            refusedPools,
             requireOtherPool: true,
             requireModel: true,
             readOnly: chat.currentModeId === "plan" || labeledReadOnly(chat),
@@ -131,7 +151,7 @@ export function createChatMove(
       if (plan.kind === "no-target") {
         if (!noTargetNotified.has(agent.id)) {
           noTargetNotified.add(agent.id);
-          const nobody = plan.cause.kind === "at-floor" ? "다른 할당량 풀에 여유 있는 모델이 없어" : "넘겨받을 수 있는 모델이 없어";
+          const nobody = isQuotaCause(plan.cause.kind) ? "다른 할당량 풀에 여유 있는 모델이 없어" : "넘겨받을 수 있는 모델이 없어";
           await server.notifications.send({
             title: "Model Router: 넘겨줄 모델 없음",
             body: `${fromLabel} (${textOf(plan.cause)}). ${nobody} 그대로 둡니다.`,
@@ -152,7 +172,8 @@ export function createChatMove(
 
       const { target, cause } = move;
       const toLabel = `${target.name} (${target.provider}/${target.model})`;
-      const why = cause.kind === "at-floor" ? "of its quota floor" : "that model may not be used any more";
+      const why =
+        cause.kind === "limit-hit" ? "its provider refused the last turn" : cause.kind === "at-floor" ? "of its quota floor" : "that model may not be used any more";
       const waiting = waitsForAgents(still)
         ? " Agents this chat handed work to are still running and will report back here: do not redo or restart their work, and if nothing else is left to do, say so in one line and wait for them."
         : "";
@@ -182,5 +203,6 @@ export function createChatMove(
 
 export const addChatMove = (server: PluginServerContext, moveChat: MoveChat): (() => void) =>
   server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
-    if (outcome.kind !== "canceled") await moveChat(paseo, agent, "turn-end");
+    if (outcome.kind === "canceled") return;
+    await moveChat(paseo, agent, outcome.kind === "failed" && isLimitError(outcome.error) ? "limit-hit" : "turn-end");
   });
