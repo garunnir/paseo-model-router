@@ -45,9 +45,19 @@ export async function readOpenCodeSpend(run: Run, now: Date): Promise<Record<str
   return Object.fromEntries([...ever.costs].map(([model, everUsd]) => [model, { everUsd, monthUsd: month.costs.get(model) ?? 0 }]));
 }
 
+const reports = new WeakMap<Run, {month:string; until:number; value:Promise<Record<string,Spend>>}>();
+function currentSpend(run: Run, now: Date, month: string) {
+  const saved = reports.get(run);
+  if (saved?.month === month && Date.now() < saved.until) return saved.value;
+  const value = readOpenCodeSpend(run,now);
+  reports.set(run,{month,until:Date.now()+300_000,value});
+  void value.catch(() => { if (reports.get(run)?.value === value) reports.delete(run); });
+  return value;
+}
+
 /** For the roster. With no profile on OpenCode it is not asked: it need not be installed. */
 export async function spendReport(profiles: readonly { provider: string }[], run: Run, now: Date = new Date()): Promise<SpendReport> {
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const asked = profiles.some((profile) => profile.provider.toLowerCase() === OPENCODE);
-  return { month, models: asked ? { [OPENCODE]: await readOpenCodeSpend(run, now) } : {} };
+  return { month, models: asked ? { [OPENCODE]: await currentSpend(run, now, month) } : {} };
 }

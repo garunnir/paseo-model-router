@@ -61,3 +61,12 @@ test("with no profile on OpenCode it is not asked", async () => {
   assert.deepEqual(await spendReport([{ provider: "claude" }], run, NOW), { month: "2026-12", models: {} });
   assert.deepEqual(asked, []);
 });
+
+test("concurrent and warm roster reads share both statistics processes", async () => {
+  const {run,asked} = opencode([]);
+  const get = () => spendReport([{provider:"opencode"}],run,NOW);
+  const [a,b] = await Promise.all([get(),get()]);
+  assert.deepEqual(a,b);
+  assert.deepEqual(await get(),a);
+  assert.equal(asked.length,2);
+});
