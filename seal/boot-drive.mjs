@@ -15,9 +15,10 @@ function physical(file) {
   }
 }
 
-/** What stood in quotes, so that it is not taken for syntax: `"`, a `-` that begins a word, and a comma. `plain` gives the text back. */
+/** What stood in quotes, so that it is not taken for syntax: `"`, a `-` that begins a word, and a comma. `plain` gives the text back.
+ *  A command in quotes, `"$(…)"`, is put aside by its number between U+0004 and U+0005. */
 const HELD = "\u0001", DASH = "\u0002", COMMA = "\u0003";
-const plain = (text) => text.replaceAll(HELD, '"').replaceAll(DASH, "-").replaceAll(COMMA, ",");
+const plain = (text) => text.replace(/\u0004\d+\u0005/g, "$()").replaceAll(HELD, '"').replaceAll(DASH, "-").replaceAll(COMMA, ",");
 
 /** The path as Node reads it; null = it hangs on a variable only the shell knows. A bare `$name` counts only when shells set it. */
 function absolute(target, cwd) {
@@ -47,21 +48,139 @@ function onBootDrive(target, cwd) {
 /** The options of `git clone` and `git worktree add` whose value is the next word (git's own `-h`). */
 const GIT_VALUES = /^(?:-[bBcjou]|--(?:branch|config|depth|filter|jobs|origin|reason|reference|reference-if-able|template|revision|upload-pack|shallow-since|shallow-exclude|separate-git-dir|ref-format|server-option|bundle-uri))$/;
 
-/** The parameters of the cmdlets below that take a value (`Get-Command`, without the switches), and their short names. */
-const CMDLET_VALUES = ["credential", "destination", "destinationpath", "encoding", "erroraction", "errorvariable", "exclude", "filepath", "filter", "fromsession",
-  "include", "informationaction", "informationvariable", "inputobject", "itemtype", "literalpath", "name", "outbuffer", "outvariable", "path", "pipelinevariable",
-  "pspath", "stackname", "stream", "target", "tosession", "type", "value", "variable", "warningaction", "warningvariable", "width"];
-const takesValue = (arg = "") => /^-(?:ea|ev|infa|iv|ob|ov|wa|wv)$/i.test(arg) ||
-  (/^-[a-z]{3}/i.test(arg) && CMDLET_VALUES.some((name) => name.startsWith(arg.slice(1).toLowerCase())));
+/**
+ * The cmdlets that write files or change the folder, with their parameters as `Get-Command` gives them. `order` = those a word without a
+ * name goes to. A name may be cut short as long as it stays the only one, so all of them count.
+ */
+const CMDLETS = {
+  "out-file": { order: ["filepath", "encoding"], values: "literalpath width inputobject", switches: "append force noclobber nonewline" },
+  "tee-object": { order: ["filepath"], values: "inputobject literalpath variable", switches: "append" },
+  "set-content": { order: ["path", "value"], values: "literalpath filter include exclude credential encoding stream", switches: "passthru force nonewline" },
+  "add-content": { order: ["path", "value"], values: "literalpath filter include exclude credential encoding stream", switches: "passthru force nonewline" },
+  "new-item": { order: ["path"], values: "name itemtype value credential", switches: "force" },
+  "copy-item": { order: ["path", "destination"], values: "literalpath filter include exclude credential fromsession tosession", switches: "container force recurse passthru" },
+  "move-item": { order: ["path", "destination"], values: "literalpath filter include exclude credential", switches: "force passthru" },
+  "expand-archive": { order: ["path", "destinationpath"], values: "literalpath", switches: "force" },
+  "set-location": { order: ["path"], values: "literalpath stackname", switches: "passthru" },
+  "push-location": { order: ["path"], values: "literalpath stackname", switches: "passthru" },
+  "pop-location": { order: [], values: "stackname", switches: "passthru" },
+};
+CMDLETS.mkdir = { order: ["path"], values: "name value credential", switches: "force" };
+const COMMON_VALUES = "erroraction warningaction informationaction errorvariable warningvariable informationvariable outvariable outbuffer pipelinevariable";
+const COMMON_SWITCHES = "verbose debug whatif confirm usetransaction";
+const PARAMETER_ALIASES = {
+  pspath: "literalpath", nooverwrite: "noclobber", vb: "verbose", db: "debug", ea: "erroraction", wa: "warningaction",
+  infa: "informationaction", ev: "errorvariable", wv: "warningvariable", iv: "informationvariable", ov: "outvariable",
+  ob: "outbuffer", pv: "pipelinevariable", wi: "whatif", cf: "confirm", usetx: "usetransaction", type: "itemtype",
+  target: "value", lp: "literalpath",
+};
+const CMDLET_ALIASES = { sc: "set-content", ac: "add-content", ni: "new-item", cpi: "copy-item", mi: "move-item", sl: "set-location" };
+/** Names that Bash, cmd and PowerShell share: a parameter only PowerShell has tells them apart. */
+const SHARED_NAMES = { cp: "copy-item", copy: "copy-item", mv: "move-item", move: "move-item", tee: "tee-object", mkdir: "mkdir", md: "mkdir" };
+
+/**
+ * The full name of a parameter of a cmdlet; undefined = it has none, or more than one, and PowerShell refuses the call. One that every
+ * cmdlet has gives way to its own: `-De` of Copy-Item is `Destination`, not `Debug` (tried in 5.1).
+ */
+function parameter(cmdlet, given) {
+  const { order, values, switches } = CMDLETS[cmdlet];
+  const own = [...order, ...`${values} ${switches}`.split(" ").filter(Boolean)];
+  for (const names of [own, `${COMMON_VALUES} ${COMMON_SWITCHES}`.split(" ")]) {
+    // PowerShell 7 calls the file of Out-File `Path` too.
+    const known = [...names.map((name) => [name, name]), ...Object.entries({ path: "filepath", ...PARAMETER_ALIASES }).filter(([alias, name]) => names.includes(name) && !names.includes(alias))];
+    const exact = known.find(([word]) => word === given);
+    if (exact) return exact[1];
+    const fits = new Set(known.filter(([word]) => word.startsWith(given)).map(([, name]) => name));
+    if (fits.size) return fits.size === 1 ? [...fits][0] : undefined;
+  }
+}
+
+const asParameter = (word = "") => /^-([a-z]+)(?::(.*))?$/is.exec(word) ?? [];
+
+/** The words of a call by the parameter they go to. */
+function bind(cmdlet, args) {
+  const { order, values } = CMDLETS[cmdlet];
+  const takesValue = new Set([...order, ...`${values} ${COMMON_VALUES}`.split(" ")]);
+  const bound = {};
+  const loose = [];
+  for (let i = 0; i < args.length; i++) {
+    const [, given, value] = asParameter(args[i]);
+    const name = given && parameter(cmdlet, given.toLowerCase());
+    if (!given) loose.push(args[i]);
+    else if (takesValue.has(name)) bound[name] = value || args[++i];
+    else if (name) bound[name] = value || "$true";
+  }
+  const open = order.filter((name) => !(name in bound) && !("literalpath" in bound && /^(?:file)?path$/.test(name)));
+  open.forEach((name, i) => (bound[name] = loose[i]));
+  return bound;
+}
 
 /** The switches of copy, move and xcopy, and of robocopy, by their own `/?`. Any other word with a slash is a path, as `/etc` in Bash. */
 const COPY_SWITCH = /^\/{1,2}(?:-?[a-z]|d:[\d-]+|exclude:.*|compress|sparse|noclone)$/i;
 const ROBOCOPY_SWITCH = new RegExp("^/{1,2}(?:[a-z]|256|zb|efsraw|sec|copyall|nocopy|secfix|timfix|purge|mir|move?|create|fat|pf|sj|sl|nodcopy|nooffload|compress|noclone|" +
   "xf|xd|xc|xn|xo|xx|xl|is|it|im|fft|dst|xjd?|xjf|reg|tbd|lfsm|ts|fp|bytes|ns|nc|nfl|ndl|np|eta|tee|njh|njs|unicode|quit|nosd|nodd|if|mt|(?:[a-z]+|a[+-]|log\\+|unilog\\+):.*)$", "i");
-/** What takes `-WhatIf`, by name and alias. */
-const HAS_WHATIF = /^(?:(?:out|copy|move)-(?:file|item)|(?:set|add)-content|new-item|expand-archive|sc|ac|ni|cpi?|copy|mi|mv|move|mkdir|md)$/;
+/** The words after the options of a program that runs another; `withValue` = its options whose value is the next word. */
+function wrapped(args, withValue) {
+  let i = 0;
+  while (args[i]?.startsWith("-")) i += withValue.test(args[i]) ? 2 : 1;
+  return args.slice(i);
+}
 
-/** The targets one command writes to, each with the folder it runs in. `at.cwd` follows `cd`; null = unknown. */
+/** What a shell is told to run; null = a script file, or nothing. */
+function inlineCode(cmd, args) {
+  if (cmd === "cmd") {
+    const index = args.findIndex((arg) => /^\/{1,2}[ck]$/i.test(arg));
+    return index < 0 ? null : args.slice(index + 1).join(" ");
+  }
+  if (!/^(?:powershell|pwsh)$/.test(cmd)) {
+    const index = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
+    return index < 0 ? null : args[index + 1] ?? null;
+  }
+  for (let i = 0; i < args.length; i++) {
+    if (/^-(?:c|co[a-z]*)$/i.test(args[i])) return args.slice(i + 1).join(" ");
+    if (/^-(?:f|file|e|ec|en[a-z]*)$/i.test(args[i])) return null;
+    if (/^-(?:ep|ex[a-z]*|v[a-z]*|w[a-z]*|o[a-z]*|i|in[a-z]*|psc[a-z]*)$/i.test(args[i])) i++;
+    else if (!args[i].startsWith("-")) return args.slice(i).join(" ");
+  }
+  return null;
+}
+
+/** Follows a change of folder in `at`: `cwd`, the one before it, and those put on a stack. */
+function changeFolder(cmd, args, at) {
+  const go = (folder) => ([at.last, at.cwd] = [at.cwd, folder]);
+  const isPop = /^pop/.test(cmd);
+  const isPush = /^push/.test(cmd);
+  const words = args.filter((arg) => arg !== "--" && !(args.length > 1 && /^\/d$/i.test(arg)));
+  const { path: named, literalpath, stackname = "" } = bind(isPop ? "pop-location" : isPush ? "push-location" : "set-location", words);
+  const folder = literalpath ?? named;
+  const stack = (at.stacks[stackname] ??= []);
+  if (isPop) {
+    if (stack.length) go(stack.pop());
+  } else if (isPush && folder === undefined && cmd === "pushd" && stack.length) {
+    // Without a folder Bash changes places with the last one, while PowerShell stays.
+    const last = stack.pop();
+    stack.push(at.cwd);
+    go(last);
+  } else {
+    if (isPush) stack.push(at.cwd);
+    if (folder === "-") go(at.last);
+    else if (folder !== undefined) go(absolute(folder, at.cwd));
+    else if (cmd === "cd") go(homedir());
+  }
+}
+
+/** What a cmdlet writes to. */
+function* cmdletTargets(cmdlet, args, cwd) {
+  const { whatif = "$false", literalpath, filepath, path: named, name, destination, destinationpath } = bind(cmdlet, args);
+  // Asked what it would do, it does nothing.
+  if (!/^\$false$/i.test(whatif)) return;
+  const target = /^(?:copy|move)-item$/.test(cmdlet) ? destination ?? "."
+    : cmdlet === "expand-archive" ? destinationpath ?? "."
+    : literalpath ?? filepath ?? named ?? (name === undefined ? undefined : ".");
+  for (const file of target?.split(",") ?? []) yield { target: file, cwd };
+}
+
+/** The targets one command writes to, each with the folder it runs in. `at` follows `cd`; its `cwd` null = unknown. */
 function* destinations(words, at) {
   if (words[0] === "case") words = words.slice(3);
   // What stands before a command: `then`, `X=1`, `$x =`, an opening parenthesis.
@@ -70,18 +189,27 @@ function* destinations(words, at) {
   if (!words.length) return;
   // A list of PowerShell is one value: `a, b`.
   let [program, ...args] = words.join("\0").replaceAll(",\0", ",").split("\0");
+  program = plain(program).replace(/^(?:\[void\])?\(+/i, "");
+  if (/^[a-z]:$/i.test(program)) return void (at.cwd = `${program}\\`);
+  const cmd = path.basename(program).toLowerCase().replace(/\.exe$/, "");
+  if (/^(?:cd|chdir|sl|pushd|popd|(?:set|push|pop)-location)$/.test(cmd)) return changeFolder(cmd, args, at);
+  const shared = SHARED_NAMES[cmd];
+  const isPowerShell = shared && args.some((arg) => {
+    const given = asParameter(arg)[1]?.toLowerCase();
+    return given && (given.length > 2 || /^(?:ea|wa|wi)$/.test(given)) && parameter(shared, given);
+  });
+  const cmdlet = isPowerShell ? shared : CMDLET_ALIASES[cmd] ?? cmd;
+  if (Object.hasOwn(CMDLETS, cmdlet) && (cmdlet !== "mkdir" || isPowerShell)) return yield* cmdletTargets(cmdlet, args, at.cwd);
+
+  // A program of its own is given the text without its quotes.
+  args = args.map((arg) => arg.replace(DASH, "-"));
   let { cwd } = at;
-  const cmd = path.basename(program.replace(/^(?:\[void\])?\(+/i, "")).toLowerCase().replace(/\.exe$/, "");
-  // Asked what it would do, a cmdlet, robocopy and xcopy write nothing but a log.
-  const isTrial = args.some((arg) => (HAS_WHATIF.test(cmd) && /^-(?:whatif|wi)(?::\$true)?$/i.test(arg)) || (/^(?:robo|x)copy$/.test(cmd) && /^\/{1,2}l$/i.test(arg)));
-  if (isTrial && cmd !== "robocopy") return;
   /** A long name as given, or cut short as GNU takes it; `--output` and `--cookie` of curl are names of their own. */
   const isLong = (given, known) => known === given || (/^--[a-z-]{3}/.test(given) && !/^--(?:output|cookie)$/.test(given) && known.startsWith(given));
-  /** All values of an option by its long names: `--name v`, `--name=v`, and of a cmdlet `-Name v`, `-Name:v`, `-Nam v`. */
+  /** All values of an option by its long names: `--name v`, `--name=v`. */
   const values = (...names) => args.flatMap((arg, i) => {
-    const [, name, value] = /^(--[a-z-]+)=(.*)$/is.exec(arg) ?? /^(-[a-z]+):(.*)$/is.exec(arg) ?? [null, arg, args[i + 1]];
-    const given = name.toLowerCase();
-    return names.some((known) => isLong(given, known) || (/^-[a-z]{3}/.test(given) && known.startsWith(given))) ? [value] : [];
+    const [, name, value] = /^(--[a-z-]+)=(.*)$/is.exec(arg) ?? [null, arg, args[i + 1]];
+    return names.some((known) => isLong(name.toLowerCase(), known)) ? [value] : [];
   });
   /** All values of a one-letter option: `-o v`, `-ov`, `-sSov`. `flags` = the letters that take no value and may stand before it. */
   const letter = (name, flags) => args.flatMap((arg, i) => {
@@ -89,28 +217,31 @@ function* destinations(words, at) {
     return value === undefined ? [] : [value || args[i + 1]];
   });
   /** The words that are no option and no value of one. `letters` = the one-letter options that take a value, after any of `flags`. */
-  const operands = (flags, letters, ...names) => args.filter((arg, i) => !arg.startsWith("-") && !takesValue(args[i - 1]) &&
+  const operands = (flags, letters, ...names) => args.filter((arg, i) => !arg.startsWith("-") &&
     !(letters && new RegExp(`^-[${flags}]*[${letters}]$`).test(args[i - 1])) && !names.some((known) => isLong(args[i - 1] ?? "", known)));
-  const positional = operands();
-  /** A cmdlet that is told its source by name takes the target as its first word. */
-  const isSourceNamed = values("-path", "-literalpath", "-pspath").length > 0;
+  /** `-OutFile v`, `-OutFile:v`, `-OutF v`: `curl` and `wget` are PowerShell's too. */
+  const outFiles = () => args.flatMap((arg, i) => {
+    const [, given, value] = asParameter(arg);
+    return /^outf/i.test(given) && "outfile".startsWith(given.toLowerCase()) ? [value || args[i + 1]] : [];
+  });
   const to = (target) => ({ target, cwd });
-  /** The first that names any; a cmdlet takes a list. */
+  /** The first that names any; PowerShell takes a list. */
   const first = (...lists) => (lists.find((list) => list.length) ?? []).flatMap((target) => target?.split(",") ?? []).map(to);
   switch (cmd) {
-    case "cd": case "chdir": case "pushd": case "set-location": case "push-location": case "sl": {
-      const folder = values("-path", "-literalpath")[0] ?? positional.find((arg) => !/^\/d$/i.test(arg));
-      // Without a folder, or with `-`, where it goes depends on the shell.
-      at.cwd = folder === undefined ? null : absolute(folder, cwd);
+    case "powershell": case "pwsh": case "cmd": case "bash": case "sh": case "zsh": case "dash": {
+      const code = inlineCode(cmd, args);
+      if (code !== null) yield* shell(plain(code), cwd);
       break;
     }
-    case "powershell": case "pwsh": case "cmd": case "bash": case "sh": {
-      const index = args.findIndex((arg) => /^(?:-command|-c|-lc|\/{1,2}c)$/i.test(arg));
-      if (index >= 0) yield* shell(plain(args.slice(index + 1).join(" ")), cwd);
+    case "xargs":
+      yield* destinations(wrapped(args, /^-[InPLdEsa]$/), at);
       break;
-    }
-    case "out-file": case "tee-object": case "set-content": case "add-content": case "new-item": case "sc": case "ac": case "ni":
-      yield* first(values("-filepath", "-literalpath", "-path"), positional.slice(0, 1), values("-name").map(() => "."));
+    case "timeout":
+      yield* destinations(wrapped(args, /^-[sk]$/).slice(1), at);
+      break;
+    case "find":
+      for (const [i, arg] of args.entries())
+        if (/^-(?:exec|execdir|ok|okdir)$/.test(arg)) yield* destinations(args.slice(i + 1).filter((word) => !/^(?:\\?;?|\+)$/.test(word)), at);
       break;
     case "sed": {
       const flags = "bnErsuz";
@@ -124,31 +255,33 @@ function* destinations(words, at) {
       yield* operands("achm", "drt", "--date", "--reference", "--time").map(to);
       break;
     case "tee": case "mkdir": case "md":
-      yield* first(values("-filepath", "-literalpath", "-path"), operands("pvZ", "m", "--mode"));
+      yield* first(operands("pvZ", "m", "--mode"));
       break;
-    case "copy-item": case "move-item": case "cp": case "mv": case "copy": case "move": case "xcopy":
-    case "cpi": case "mi": {
+    case "cp": case "mv": case "copy": case "move": case "xcopy": {
       let paths = operands("abdfHilLnPprRsuvxTZ", "S", "--suffix");
       if (/^(?:copy|move|xcopy)$/.test(cmd)) paths = paths.filter((arg) => !COPY_SWITCH.test(arg));
-      yield* first(values("-destination", "--target-directory"), args.some(takesValue) ? [] : letter("t", "abdfHilLnPprRsuvxZ"), [(isSourceNamed ? paths[0] : paths.slice(1).at(-1)) ?? "."]);
+      // Asked to list, xcopy writes nothing.
+      if (cmd === "xcopy" && args.some((arg) => /^\/{1,2}l$/i.test(arg))) break;
+      yield* first(values("--target-directory"), letter("t", "abdfHilLnPprRsuvxZ"), [paths.slice(1).at(-1) ?? "."]);
       break;
     }
     case "robocopy":
-      if (!isTrial) yield to(positional.filter((arg) => !ROBOCOPY_SWITCH.test(arg))[1]);
+      // Asked to list, it writes nothing but a log.
+      if (!args.some((arg) => /^\/{1,2}l$/i.test(arg))) yield to(operands().filter((arg) => !ROBOCOPY_SWITCH.test(arg))[1]);
       yield* args.map((arg) => to(/^\/{1,2}(?:(?:uni)?log\+?|save):(.+)$/i.exec(arg)?.[1]));
       break;
     case "invoke-webrequest": case "invoke-restmethod": case "iwr": case "irm":
-      yield* values("-outfile").map(to);
+      yield* outFiles().map(to);
       break;
     case "curl": {
       const flags = "#0-9aBfgGiIjJklLMnNOpqRsSvVZ";
       const folders = values("--output-dir");
-      yield* [...folders, ...values("-outfile", "--output", "--dump-header", "--cookie-jar"), ...["o", "D", "c"].flatMap((name) => letter(name, flags))].map(to);
+      yield* [...folders, ...outFiles(), ...values("--output", "--dump-header", "--cookie-jar"), ...["o", "D", "c"].flatMap((name) => letter(name, flags))].map(to);
       if (!folders.length && args.some((arg) => /^(?:-[#0-9aBfgGiIjJklLMnNpqRsSvVZ]*O|--remote-name)/.test(arg))) yield to(".");
       break;
     }
     case "wget":
-      yield* [...values("-outfile", "--output-document", "--directory-prefix"), ...["O", "P"].flatMap((name) => letter(name, "bcdEFHkKLmNnpqrSvx46"))].map(to);
+      yield* [...outFiles(), ...values("--output-document", "--directory-prefix"), ...["O", "P"].flatMap((name) => letter(name, "bcdEFHkKLmNnpqrSvx46"))].map(to);
       break;
     case "git":
       for (; args[0]?.startsWith("-"); args = args.slice(/^(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env))$/.test(args[0]) ? 2 : 1))
@@ -159,9 +292,6 @@ function* destinations(words, at) {
         yield* values("--separate-git-dir").map(to);
         yield to(args[0] === "clone" ? paths[1] ?? "." : paths[0]);
       }
-      break;
-    case "expand-archive":
-      yield* first(values("-destinationpath"), [positional[isSourceNamed ? 0 : 1] ?? "."]);
       break;
     case "tar": {
       const flags = "a-eg-zABD-Z";
@@ -178,6 +308,7 @@ function* destinations(words, at) {
 /** A command in parentheses, with what is nested in it. */
 const nested = (depth) => `\\((?:"[^"]*"|'[^']*'|[^()"']${depth ? `|${nested(depth - 1)}` : ""})*\\)`;
 const GROUP = nested(3);
+const PARTS = new RegExp(`'[^']*'|"[^"]*"|${GROUP}`, "g");
 const TOKENS = new RegExp([
   "<#[\\s\\S]*?#>|#[^\\n]*", // a comment, where a word would begin
   "[\\\\`]\\r?\\n", // a line that goes on
@@ -187,22 +318,79 @@ const TOKENS = new RegExp([
   `(?:@'\\r?\\n[\\s\\S]*?\\n'@|@"\\r?\\n[\\s\\S]*?\\n"@|"[^"]*"|'[^']*'|${GROUP}|[^\\s"';&|<>])+`,
 ].join("|"), "g");
 
-/**
- * Puts HELD for each \" and `" inside double quotes, so that a quote always ends its text below. In "C:\dir\" it does end it, and
- * where nothing closes the text it stays as it is. One pass, whatever the input: a slow hook would let the call through.
- */
-const holdQuotes = (code) => code.replace(
-  /(?<![^\s;&|])#[^\n]*|@'\r?\n[\s\S]*?\n'@|'[^']*'|"[A-Za-z]:\\[^"\n]*"|"(?:[^"\\`]|[\\`][\s\S]?)*(?:"|$)/g,
-  (text) => (/^"(?![A-Za-z]:\\[^"\n]*"$)[\s\S]*"$/.test(text) ? text.replace(/[\\`]"(?!$)/g, HELD) : text));
+/** The end of the `$(…)` whose text begins at `i`, with quotes and parentheses nested in it; -1 = it has none. */
+function closing(code, i, depth) {
+  for (; depth < 40 && i < code.length; i++) {
+    const char = code[i];
+    if (char === ")") return i;
+    if (char === "\\" || char === "`") i++;
+    else if (char === "'") i = code.indexOf("'", i + 1);
+    else if (char === '"') i = quoteEnd(code, i, depth + 1);
+    else if (char === "(") i = closing(code, i + 1, depth + 1);
+    if (i < 0) return -1;
+  }
+  return -1;
+}
 
-// Inspect recognizable commands, never execute or expand script code.
-function* shell(command, cwd) {
-  const at = { cwd };
+/** Where the double quote at `i` ends; -1 = nowhere. `put` is told each piece in it. In `"C:\dir\"` the `\` escapes nothing. */
+function quoteEnd(code, i, depth, put = () => {}) {
+  const drive = /"[A-Za-z]:\\[^"\n$]*"/y;
+  drive.lastIndex = i;
+  const [whole] = drive.exec(code) ?? [];
+  if (whole) {
+    put(whole.slice(1, -1));
+    return i + whole.length - 1;
+  }
+  for (i++; i < code.length; i++) {
+    const char = code[i];
+    if (char === '"') return i;
+    if (char === "$" && code[i + 1] === "(") {
+      const end = closing(code, i + 2, depth);
+      if (end < 0) return -1;
+      put(null, code.slice(i + 2, end));
+      i = end;
+    } else if (char === "\\" || char === "`") {
+      put(code[i + 1] === '"' ? HELD : code.slice(i, i + 2));
+      i++;
+    } else put(char);
+  }
+  return -1;
+}
+
+/**
+ * Leaves double quotes with plain text in them, so that the next quote always ends it. Commands in it go to `aside`. From a quote that
+ * nothing closes on, the code stays as it is. One pass, whatever the input: a slow hook would let the call through.
+ */
+function lift(code, aside) {
+  const literal = /(?<![^\s;&|(])#[^\n]*|'[^']*'/y;
+  let out = "";
+  for (let i = 0; i < code.length; i++) {
+    const hereText = code[i] === "@" && /^@'\r?\n/.test(code.slice(i, i + 4)) ? code.indexOf("\n'@", i) : -1;
+    literal.lastIndex = i;
+    const skipped = hereText > 0 ? code.slice(i, hereText + 3) : literal.exec(code)?.[0];
+    if (skipped) {
+      out += skipped;
+      i += skipped.length - 1;
+    } else if (code[i] === '"') {
+      let text = "";
+      const end = quoteEnd(code, i, 0, (piece, command) => (text += piece ?? `\u0004${aside.push(command) - 1}\u0005`));
+      if (end < 0) return out + code.slice(i);
+      out += `"${text}"`;
+      i = end;
+    } else out += code[i];
+  }
+  return out;
+}
+
+// Inspect recognizable commands, never execute or expand script code. `lifted` = what was put aside of a command that is a part of one read before.
+function* shell(command, cwd, lifted) {
+  const at = { cwd, last: null, stacks: {} };
   let words = [];
   let redirect = null;
+  const aside = lifted ?? [];
   // The text a heredoc carries is no command.
   const code = command.replace(/(<<-?[ \t]*(['"]?)(\w+)\2[^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*\r?(?=\n|$)/g, "$1");
-  for (const [token] of (holdQuotes(code) + "\n").matchAll(TOKENS)) {
+  for (const [token] of ((lifted ? code : lift(code, aside)) + "\n").matchAll(TOKENS)) {
     if (/^(?:<?#|[\\`]\r?\n|[\d*]?>&[\d-])/.test(token)) continue;
     if (/^[;&|\n{}]$/.test(token)) {
       yield* destinations(words, at);
@@ -214,8 +402,10 @@ function* shell(command, cwd) {
       // A block may begin without a space: `{mkdir x}`, `foreach(...){mkdir x}`. `{a,b}` and `@{u}` are none.
       const [, , first] = redirect ? [] : /^([%?]|\w*|[^{]*\))\{(?=[A-Za-z])([^{},]+)$/s.exec(token) ?? [];
       // Commands in it run too, in double quotes only those of `$()`.
-      const inner = token.replace(/'[^']*'/g, "''").replace(new RegExp(`"[^"]*"`, "g"), (text) => (text.match(new RegExp(`\\$${GROUP}`, "g")) ?? []).join(" "));
-      for (const [group] of inner.matchAll(new RegExp(GROUP, "g"))) yield* shell(plain(group.slice(1, -1)), at.cwd);
+      for (const [part] of token.matchAll(PARTS)) {
+        if (part[0] === "(") yield* shell(part.slice(1, -1), at.cwd, aside);
+        else if (part[0] === '"') for (const [, number] of part.matchAll(/\u0004(\d+)\u0005/g)) yield* shell(aside[number], at.cwd);
+      }
       const value = token.replace(/(['"])(.*?)\1/gs, (_, quote, text) => text.replaceAll(",", COMMA)).replace(/^-/, /^['"]/.test(token) ? DASH : "-");
       if (redirect === "write") yield { target: value, cwd: at.cwd };
       else if (first) {
@@ -246,9 +436,12 @@ export function bootWrite(call) {
     case "Bash": case "PowerShell": case "shell": case "shell_command": case "local_shell":
     case "exec_command": case "run_command": case "Monitor": {
       const command = args.command ?? args.cmd ?? args.CommandLine ?? args.action?.command;
-      const line = Array.isArray(command) ? (/^(-c|-lc|-command|\/c)$/i.test(command.at(-2)) ? command.at(-1) : command.join(" ")) : command;
+      // A list is run without a shell: each of its words stays whole, and none of them is syntax.
+      const isList = Array.isArray(command) && command.length > 1;
+      const line = Array.isArray(command) ? command.join(" ") : command;
       if (typeof line === "string") {
-        for (const { target, cwd: folder } of shell(line, cwd)) if (onBootDrive(target, folder)) return true;
+        const found = isList ? destinations(command.map((word) => String(word).replaceAll(",", COMMA)), { cwd, last: null, stacks: {} }) : shell(line, cwd);
+        for (const { target, cwd: folder } of found) if (onBootDrive(target, folder)) return true;
         // Codex also takes a patch as a command.
         if (/^\s*apply_patch\b/m.test(line)) return patched(line).some(blocked);
       }

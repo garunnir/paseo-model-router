@@ -219,7 +219,7 @@ describe("every way a command names where it writes", () => {
   ]) it(`${refused ? "refuses" : "allows"} ${command}`, () => assert.equal(writes(command), refused));
   it("answers in time to text that never closes", () => {
     const start = performance.now();
-    for (const text of ['"', '"\\', '("\\"', '"C:\\', 'a"b\\" ', "(", "$(a '"]) writes(text.repeat(20_000));
+    for (const text of ['"', '"\\', '("\\"', '"C:\\', 'a"b\\" ', "(", "$(a '", '"$(', '"$(a" ', '"$(")" ']) writes(text.repeat(20_000));
     assert.ok(performance.now() - start < 3000);
   });
   // Values stuck to a short option, apart from it, or after a name cut short.
@@ -332,6 +332,124 @@ describe("every way a command names where it writes", () => {
     "cat /etc/hosts /usr/x",
     "Set-Content Z:/x 'mkdir C:/y, '",
   ]) it(`writes nothing to C: ${command}`, () => assert.equal(writes(command), false));
+  // Parameters by alias and cut short, folders that are left and returned to, and programs that run another.
+  for (const command of [
+    "Set-Content -PSPath <to> -Value x",
+    "Add-Content -PSPath:<to> x",
+    "Out-File -PSPath <to> -InputObject x",
+    "x | Tee-Object -PSPath <to>",
+    "Set-Content -PSP <to> x",
+    "Set-Content -Li <to> -Va x",
+    "Set-Content -Pat <to> x",
+    "Out-File -Fi <to>",
+    "New-Item -F <to>",
+    "New-Item -Pat <to> -It File",
+    "New-Item -Type File -Pat <to>",
+    "Copy-Item -PSPath Z:/a <to>",
+    "Copy-Item -De <to> Z:/a",
+    "Copy-Item Z:/a <to> -R -Fo",
+    "Move-Item -PSPath Z:/a -Destination <to>",
+    "Expand-Archive -PSPath a.zip <to>",
+    "sc -PSPath <to> x",
+    "mv -iv Z:/a <to>",
+    "cp -Recurse Z:/a <to> -ea 0",
+    "md -Force <to>",
+    "Set-Location <to>; Push-Location Q:/w; Pop-Location; 'x' > foo.txt",
+    "Push-Location <to>; 'x' > foo.txt",
+    "pushd <to> && pushd Q:/w && popd && mkdir foo",
+    "Push-Location -PSPath <to>; mkdir foo",
+    "Set-Location -PSPath <to>; mkdir foo",
+    "cd <to>; Push-Location Q:/w -StackName a; Push-Location Q:/v; Pop-Location -StackName a; mkdir foo",
+    "cd <to> && cd Q:/w && cd - && touch foo",
+    "pushd <to> && pushd Q:/w && pushd && mkdir foo",
+    "cd <to>; Push-Location; cd Q:/w; Pop-Location; mkdir foo",
+    "cd /d <to> && mkdir foo",
+    "find Z:/a -name x -exec cp {} <to> \\;",
+    "find Z:/a -type f -exec cp -t <to> {} +",
+    "ls | xargs -I{} cp {} <to>",
+    "ls | xargs -n 1 cp -t <to>",
+    "timeout 60 curl -o <to> url",
+    "timeout -k 5 60 git clone url <to>",
+    "powershell -NoProfile mkdir <to>",
+    "powershell -NoProfile -ExecutionPolicy Bypass \"mkdir <to>\"",
+    "bash -ec 'mkdir <to>'",
+    "cmd /k \"mkdir <to>\"",
+  ]) it(command, () => {
+    assert.equal(writes(command.replaceAll("<to>", "C:/temp-test/x")), true, "on C:");
+    assert.equal(writes(command.replaceAll("<to>", "Z:/Work/x")), false, "on Z:");
+  });
+  for (const command of [
+    "Set-Content -Value C:/text -PSPath Z:/x",
+    "Copy-Item -PSPath C:/a Z:/x",
+    "Push-Location C:/w; Pop-Location; mkdir foo",
+    "pushd C:/w && popd && mkdir foo",
+    "Pop-Location; mkdir foo",
+    "find C:/a -name x -exec cp {} Z:/x \\;",
+    "find C:/a -exec grep x {} +",
+    "ls C:/ | xargs -I{} cp C:/{} Z:/x",
+    "powershell -File C:/x.ps1",
+    "timeout 5 ls C:/x",
+    "Set-Location; mkdir foo",
+    "cd C:/a; Get-Item x; Set-Location Z:/Work; mkdir foo",
+  ]) it(`leaves C: as it is: ${command}`, () => assert.equal(writes(command), false));
+  it("knows home and a bare drive", { skip: !/^c:/i.test(homedir()) }, () => {
+    for (const command of ["cd && mkdir foo", "cd; touch x", "C:; mkdir foo"]) assert.equal(writes(command), true, command);
+  });
+  // Codex may give a command as a list, which no shell splits again.
+  const runs = (command) => bootWrite({ cwd: "Z:\\Work", tool_name: "shell", tool_input: { command } });
+  for (const command of [
+    ["robocopy.exe", "Z:/Work/My Files", "<to>", "/E"],
+    ["robocopy.exe", "Z:/Work/My Files", "Z:/My Out", "/E", "/LOG:<to>"],
+    ["cp", "-r", "Z:/Work/a b", "<to>"],
+    ["git", "clone", "url", "<to>"],
+    ["pwsh", "-Command", "mkdir '<to>'"],
+    ["powershell.exe", "-NoProfile", "-Command", "Copy-Item", "Z:/a", "<to>"],
+    ["bash", "-lc", "cp 'Z:/a b' <to>"],
+    ["cmd.exe", "/c", "mkdir <to>"],
+    ["mkdir <to>"],
+    ["C:\\Windows\\System32\\tar.exe", "-xf", "a b.tar", "-C", "<to>"],
+  ]) it(`list ${JSON.stringify(command)}`, () => {
+    assert.equal(runs(command.map((word) => word.replace("<to>", "C:/temp-test/x"))), true, "on C:");
+    assert.equal(runs(command.map((word) => word.replace("<to>", "Z:/Work/x"))), false, "on Z:");
+  });
+  for (const command of [
+    ["robocopy.exe", "C:/Work/My Files", "Z:/x", "/E"],
+    ["echo", ">", "C:/x"],
+    ["node", "-e", "a; mkdir C:/x"],
+    ["robocopy.exe", "Z:/My Files", "C:/x", "/L"],
+  ]) it(`list that writes nothing to C: ${JSON.stringify(command)}`, () => assert.equal(runs(command), false));
+  // Quotes in parentheses, and commands in quotes.
+  for (const command of [
+    "(mkdir \"<to>\")",
+    "(cd \"<to>\" && mkdir foo)",
+    "( cd Q:/a; cp \"Z:/a b\" \"<to>\" ) > Z:/log",
+    "x=\"$(cp Z:/a \"<to>\")\"",
+    "echo \"a $(mkdir \"<to>\") b\"",
+    "echo \"$(echo \"$(mkdir \"<to>\")\")\"",
+    "$(cp \"Z:/a\" \"<to>\")",
+    "if (Test-Path \"Z:/q r\") { New-Item \"<to>\" }",
+    "(echo \"a \\\" b\" > <to>)",
+    "echo \"$(echo \")\" )\" > <to>",
+    "echo \"$(echo ')')\"; mkdir <to>",
+    "echo \"x $(date) y\" > \"<to>\"",
+    "foreach ($f in \"a\",\"b\") { Copy-Item \"$f\" \"<to>\" }",
+    "& { mkdir \"<to>\" }",
+    "git commit -m \"$(printf \"a (b\")\" && mkdir <to>",
+  ]) it(command, () => {
+    assert.equal(writes(command.replaceAll("<to>", "C:/temp-test/x")), true, "on C:");
+    assert.equal(writes(command.replaceAll("<to>", "Z:/Work/x")), false, "on Z:");
+  });
+  for (const command of [
+    "(cd \"$D\" && mkdir foo)",
+    "(\ncd \"$D\"\necho x > base\n)",
+    "echo \"$(ls \"C:/x y\")\" > Z:/o",
+    "echo \"(mkdir C:/x)\"",
+    "echo '$(mkdir \"C:/x\")'",
+    "echo \"a (\" > Z:/x; ls C:/",
+    "x=\"$(cat \"C:/a b\")\"; mkdir foo",
+    "git commit -m \"it's > C:/x (a\"",
+    "# \"$(mkdir C:/x)\"\nls",
+  ]) it(`writes nothing to C: ${JSON.stringify(command)}`, () => assert.equal(writes(command), false));
   it("curl -O writes where it runs", () => {
     assert.deepEqual([writes("curl -LO url", "C:\\t"), writes("curl -LO url"), writes("curl -o- url", "C:\\t")], [true, false, false]);
   });
