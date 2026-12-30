@@ -20,7 +20,7 @@ export interface SessionPart {
   when?: { model: string };
 }
 
-/** Codex reads files with its shell alone, which a sealed session has not. */
+/** Codex reads files with its shell alone, which a sealed session has not, nor a worker of PAS that waits for the user's answer. */
 const FILE_TOOLS = ["read_file", "search_files", "list_files"] as const;
 export type SessionTool = "pick_model" | "work_page" | (typeof FILE_TOOLS)[number];
 
@@ -78,7 +78,9 @@ export async function partsOfKind(session: OpenedSession, from: PartSources): Pr
   const audience = sessionAudience(session);
   const category = sessionCategory(session);
   const own = toolsOf(audience, category);
-  const readsFiles = isSealed(session) && session.provider?.toLowerCase() === "codex";
+  // Any of these may have a card, or work for one that has.
+  const isWorker = ["pas_card", "pas.card-id", "paseo.parent-agent-id", "paseo.schedule-id"].some((label) => session.labels?.[label]);
+  const readsFiles = (isWorker || isSealed(session)) && session.provider?.toLowerCase() === "codex";
   const tools: readonly SessionTool[] = [...own, ...(pageWorkspace(session) ? (["work_page"] as const) : []), ...(readsFiles ? FILE_TOOLS : [])];
   if (audience === "none") return { parts: [], tools };
   const handsOut = handsOutWork(audience, category);

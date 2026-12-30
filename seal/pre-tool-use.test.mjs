@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +17,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 /** What it answers: null = nothing against the call. */
 function ask(provider, input, mark = "1", more = {}) {
-  const { MODEL_ROUTER_SEAL: _, ...inherited } = process.env;
+  const { MODEL_ROUTER_SEAL: _, PAS_QUESTION_SCOPE: __, ...inherited } = process.env;
   const env = { ...inherited, ...more };
   return new Promise((resolve, reject) => {
     const child = execFile(process.execPath, [SCRIPT, provider], { env: mark === null ? env : { ...env, MODEL_ROUTER_SEAL: mark } }, (err, stdout, stderr) => {
@@ -69,5 +70,37 @@ describe("the hook of the seal", { concurrency: 8 }, () => {
     for (const mark of [null, "", "0"]) {
       assert.deepEqual(await Promise.all([REFUSED[0], REFUSED.at(-1), ...UNREADABLE.slice(0, 4)].map(([provider, input]) => ask(provider, input, mark))), Array(6).fill(null));
     }
+  });
+});
+
+describe("the wait for the user's answer", { concurrency: 8 }, () => {
+  const file = path.join(dir, "pas.db");
+  const db = new DatabaseSync(file);
+  after(() => db.close());
+  db.exec(`PRAGMA journal_mode = WAL;
+    CREATE TABLE pas_cards (id TEXT, number INTEGER, status TEXT, assignee_agent_id TEXT);
+    CREATE TABLE pas_card_questions (card_id TEXT, answer TEXT, withdrawn_at INTEGER);
+    INSERT INTO pas_cards VALUES ('a', 1, 'blocked', 'asks'), ('b', 2, 'running', 'works'), ('c', 3, 'on_hold', 'moved'), ('d', 4, 'running', 'moved'), ('e', 5, 'cancelled', 'over'), ('f', 6, 'blocked', 'answered');
+    INSERT INTO pas_card_questions VALUES ('a', 'yes', NULL), ('a', NULL, NULL), ('c', NULL, NULL), ('e', NULL, NULL), ('f', 'yes', NULL);`);
+  const scope = (...ids) => ({ PAS_QUESTION_SCOPE: JSON.stringify({ db: file, ids, reads: "^(pas_work$|(get|list|read)_)", why: "wait" }) });
+  const held = (provider, input, ...ids) => ask(provider, input, null, scope(...ids));
+
+  for (const [provider, input] of [
+    ...["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "mcp__paseo__create_agent", "mcp__other__send"].map((name) => ["claude", call(name)]),
+    ...["Bash", "exec_command", "apply_patch", "mcp__paseo__send_agent_prompt"].map((name) => ["codex", call(name)]),
+    ...["run_command", "write_to_file", "replace_file_content"].map((name) => ["antigravity", agy(name)]), ["antigravity", agyMcp("paseo", "create_agent")],
+  ]) it(`${provider} holds ${JSON.stringify(input).slice(0, 80)} back`, async () => {
+    assert.match(await held(provider, input, "asks"), /^\[pas-question: \w+\] wait$/);
+    assert.match(await held(provider, input, "child", "asks"), /^\[pas-question/);
+    assert.equal(await held(provider, input, "works"), null);
+  });
+  for (const [provider, input] of [["claude", call("Read")], ["claude", call("Grep")], ["claude", call("mcp__paseo__pas_work")], ["codex", call("mcp__paseo__read_file")], ["antigravity", agy("view_file")], ["antigravity", agyMcp("paseo", "pas_work")]])
+    it(`${provider} lets ${JSON.stringify(input).slice(0, 80)} pass`, async () => assert.equal(await held(provider, input, "asks"), null));
+  it("goes by the card a session is at", async () => {
+    for (const id of ["moved", "over", "answered", "unknown"]) assert.equal(await held("claude", call("Bash"), id), null, id);
+  });
+  it("refuses what it cannot tell, and the seal comes first", async () => {
+    assert.match(await ask("claude", call("Bash"), null, { PAS_QUESTION_SCOPE: JSON.stringify({ db: path.join(dir, "none.db"), ids: ["asks"], reads: "^x", why: "wait" }) }), /unreadable/);
+    assert.match(await ask("claude", call("Bash"), "1", scope("asks")), /^\[orche-seal/);
   });
 });
