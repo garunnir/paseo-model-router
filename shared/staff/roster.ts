@@ -12,10 +12,11 @@ export const StaffMemberSchema = z.object({
   nickname: z.string().trim().max(24).default(""),
   /** Undefined = the draft in DEFAULT_SPECIALTY. */
   specialty: z.string().trim().max(80).optional(),
-  /** The usual picture; it stands in for either of the other two. */
+  /** The usual picture stands in for any missing state picture. */
   portrait: PortraitSchema,
   restingPortrait: PortraitSchema,
   busyPortrait: PortraitSchema,
+  urgentPortrait: PortraitSchema,
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 

@@ -5,7 +5,7 @@ import { nameTaken } from "./staff-card.ts";
 const MODELS = ["claude-opus-5-6", "claude-sonnet-5-6"];
 const OPUS = "claude-opus-5-6";
 const SONNET = "claude-sonnet-5-6";
-const member = (nickname: string) => ({ nickname, specialty: "", portrait: null, restingPortrait: null, busyPortrait: null });
+const member = (nickname: string) => ({ nickname, specialty: "", portrait: null, restingPortrait: null, busyPortrait: null, urgentPortrait: null });
 
 test("an employee cannot go by the name or the nickname of another, given or left by taking a nickname away", () => {
   assert.equal(nameTaken({ staff: { [SONNET]: member("칸나") } }, MODELS, SONNET), false);

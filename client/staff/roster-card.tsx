@@ -20,8 +20,8 @@ import { SurplusChip } from "./urgent-bar.tsx";
 
 const MAX_WORK_LINES = 4;
 
-const SLOT_LABEL: Record<PortraitSlot, string> = { portrait: "기본", restingPortrait: "쉬는 중", busyPortrait: "바쁨" };
-const STATE_LABEL: Record<StaffState["kind"], string> = { urgent: "긴급 바쁨 · 비상 투입", working: "바쁨", resting: "쉬는 중", plain: "기본" };
+const SLOT_LABEL: Record<PortraitSlot, string> = { portrait: "기본", restingPortrait: "쉬는 중", busyPortrait: "일하는 중", urgentPortrait: "긴급" };
+const STATE_LABEL: Record<StaffState["kind"], string> = { urgent: "긴급 · 비상 투입", working: "일하는 중", resting: "쉬는 중", plain: "기본" };
 
 export function StaffCardView({ card, state, nowMs, theme, compact, editing, months, award, rows, spend, roles, work, onUpdate, onOpenAgent }: {
   card: StaffCard;
@@ -124,7 +124,7 @@ export function StaffCardView({ card, state, nowMs, theme, compact, editing, mon
               accessibilityRole="radio"
               accessibilityState={{ selected: viewed === option }}
               onPress={() => setViewed(option)}
-              style={{ flex: 1, alignItems: "center", paddingVertical: 5, backgroundColor: viewed === option ? theme.colors.surface2 : "transparent" }}
+              style={{ flexGrow: 1, alignItems: "center", paddingVertical: 5, backgroundColor: viewed === option ? theme.colors.surface2 : "transparent" }}
             >
               <Text style={{ color: viewed === option ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 12, fontWeight: viewed === option ? "600" : "400" }}>
                 {option ? SLOT_LABEL[option] : "자동"}
