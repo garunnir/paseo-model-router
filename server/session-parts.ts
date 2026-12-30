@@ -47,6 +47,10 @@ export interface PartSources {
 const HINT =
   "Model Router is active: before creating or delegating to another agent (subagent, advisor, arena, handover, schedule), call `pick_model` to obtain the policy- and quota-approved provider, model, and mode instead of choosing manually. Call `create_agent` with the `create_agent` input of the pick, unchanged unless a rule names the change, plus `title` and `initialPrompt`: its `labels` tell the new session what kind of work it has and whether it answers to you or to the user. Leave out `background`, which hides the agent from the user, and `subscribe`: you are told when an agent attached to you ends (`create_schedule` takes only the `provider`).";
 
+/** The resident assistant of the PAS plugin hands out work as cards, whose pipeline starts the worker: a session it made itself would escape that. */
+const PAS_HINT =
+  "Model Router is active: before handing out work, call `pick_model` to obtain the policy- and quota-approved provider, model, and mode instead of choosing manually. Hand it out as a card: pass the `create_agent` input of the pick, unchanged, as `launch` to `pas_card`, and the pipeline starts the worker. Call `create_agent` yourself only for a one-shot, read-only lookup by a `reader` that needs no card, with the `create_agent` input of the pick unchanged, plus `title` and `initialPrompt` and without `background` and `subscribe`.";
+const hintFor = (session: OpenedSession) => (session.labels?.pas === "main" ? PAS_HINT : HINT);
 
 /** Whether a session is told how to give work to others: never without `pick_model`. Art and writing are done in the session itself (it may still ask). */
 const handsOutWork = (audience: Audience, category: Category): boolean =>
@@ -80,7 +84,7 @@ export async function partsOfKind(session: OpenedSession, from: PartSources): Pr
   const handsOut = handsOutWork(audience, category);
   // Only what to inject is read here, so the defaults do.
   const isHinted = handsOut && ((await from.policy()) ?? DEFAULT_ROUTER_SETTINGS).injectSystemPromptHint;
-  const hint = isHinted ? [{ id: "hint", title: "pick_model 안내", source: "server/session-parts.ts", text: HINT }] : [];
+  const hint = isHinted ? [{ id: "hint", title: "pick_model 안내", source: "server/session-parts.ts", text: hintFor(session) }] : [];
   // Readers and queue workers receive the same instructions in every category.
   if (audience === "queue" || audience === "reader") return { parts: hint, tools };
   // Only the user calls an employee by a nickname.

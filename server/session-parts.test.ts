@@ -10,3 +10,14 @@ it("only the router hint and routing tools come from the router for a dev chat",
   assert.deepEqual(given.tools, ["pick_model"]);
   assert.deepEqual(await partsOfKind({ ...sessionOf("reader","dev"), cwd: "." }, from), { parts: [], tools: [] });
 });
+
+it("the resident assistant is told to hand out work as cards, and nobody else is", async () => {
+  const from = { policy: async () => null, roster: async () => null };
+  const hint = async (labels: Record<string, string>) => {
+    const root = sessionOf("root", "orche");
+    const { parts } = await partsOfKind({ ...root, labels: { ...root.labels, ...labels }, cwd: "." }, from);
+    return parts.find(({ id }) => id === "hint")!.text;
+  };
+  assert.match(await hint({ pas: "main" }), /as `launch` to `pas_card`.*yourself only for a one-shot, read-only lookup by a `reader`/);
+  assert.doesNotMatch(await hint({}), /pas_card/);
+});
