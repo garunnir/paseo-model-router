@@ -1,11 +1,13 @@
 // The seal on orchestrators, as Claude Code, Codex and Antigravity run it before each tool call: `node pre-tool-use.mjs
-// <claude|codex|antigravity>`, named in the user's own settings of each (AGENTS.md). The boot drive guard runs in every
-// session. The separate orchestrator seal uses `server/work/sealed-tools.json`, which
+// <claude|codex|antigravity>`, named in the user's own settings of each (AGENTS.md). The guards of the boot drive and of the
+// live databases (`live-data.mjs`) run in every session. The separate orchestrator seal uses `server/work/sealed-tools.json`, which
 // OpenCode is given as permissions instead. In a marked session, a call it cannot read is refused.
 // The same hook holds a worker of the PAS plugin back while its card waits for the user's answer (`waiting` below).
 
 import { appendFileSync, readFileSync } from "node:fs";
-import { bootWrite } from "./boot-drive.mjs";
+import path from "node:path";
+import { bootWrite, physical, written } from "./boot-drive.mjs";
+import { LIVE_DATA, liveWrite } from "./live-data.mjs";
 
 const isAntigravity = process.argv[2] === "antigravity";
 
@@ -29,11 +31,18 @@ function named(call) {
   return { server, tool };
 }
 
-/** What the seal refuses of the call, by its name; null = it may run. */
+/** Whether a file tool writes only the result file of an orchestrator of the queue, which ends its run with it (`sealedLaunch`). */
+function isResult(call) {
+  const file = process.env.MODEL_ROUTER_SEAL_RESULT;
+  const targets = file ? [...written(call, process.argv[2])] : [];
+  return targets.length > 0 && targets.every(({ target, cwd }) => typeof target === "string" && physical(path.resolve(cwd, target)).replaceAll("\\", "/").endsWith(`/${file}`));
+}
+
+/** What the seal refuses of the call, by its name: commands, and file tools that write. null = it may run. */
 function sealed(call) {
   const { server, tool } = named(call);
-  const { tools, mcp } = lists();
-  if (server === undefined) return tools.includes(tool) ? tool : null;
+  const { tools, writes, mcp } = lists();
+  if (server === undefined) return tools.includes(tool) || (writes.includes(tool) && !isResult(call)) ? tool : null;
   const blocked = Object.entries(mcp).find(([key]) => plain(key) === plain(server))?.[1];
   return blocked === "all" || blocked?.includes(tool) ? tool : null;
 }
@@ -77,7 +86,7 @@ if (process.env.MODEL_ROUTER_SEAL === "1") {
     if (process.env.MODEL_ROUTER_SEAL_LOG) appendFileSync(process.env.MODEL_ROUTER_SEAL_LOG, `${JSON.stringify({ refused: tool, call: input })}\n`);
   } catch {}
 }
-let reason = `[orche-seal: ${tool}] An orchestrator runs no commands or code, by any tool. Hand the work to another session, or report back.`;
+let reason = `[orche-seal: ${tool}] An orchestrator runs no commands or code and writes no files, by any tool. Hand the work to another session, or report back.`;
 if (tool === null && process.env.PAS_QUESTION_SCOPE) {
   let why = "Whether the card waits for the user's answer cannot be read.";
   try {
@@ -99,6 +108,9 @@ if (tool === null) {
   if (bootWrite(call, process.argv[2])) {
     tool = "boot-drive";
     reason = "[boot-drive] C: is the boot drive. Write to Z: instead.";
+  } else if (liveWrite(call, process.argv[2])) {
+    tool = "live-data";
+    reason = LIVE_DATA;
   }
 }
 if (isAntigravity) {

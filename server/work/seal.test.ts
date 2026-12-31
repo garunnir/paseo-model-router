@@ -33,6 +33,11 @@ describe("the seal", () => {
       assert.deepEqual((await launch({ provider, wrap: ["/w"] })).wrap, ["/w"]);
     }
   });
+  it("names the result file of a session of the queue, and of no other", async () => {
+    const resultOf = async (labels: object) => (await launch({ labels })).env.MODEL_ROUTER_SEAL_RESULT;
+    assert.equal(await resultOf({ "sq.run": "20261231-01", "sq.sid": "a.2" }), "20261231-01/a.2.result.json");
+    for (const labels of [{}, { "sq.run": "r" }, { "sq.run": "..", "sq.sid": "a" }, { "sq.run": "r", "sq.sid": "x/../a" }]) assert.equal(await resultOf(labels), undefined);
+  });
   it("gives OpenCode every denial of the list twice, as a permission and as a policy, and a server of its own", async () => {
     const { permissions, policies } = await configOf();
     const names = permissions.map((rule: any) => rule.action);

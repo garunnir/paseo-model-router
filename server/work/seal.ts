@@ -1,4 +1,5 @@
-// The seal on orchestrators: an `orche` session runs no commands or code, whatever its mode and with or without a work page.
+// The seal on orchestrators: an `orche` session runs no commands or code and, but on OpenCode, writes no files with a file tool,
+// whatever its mode and with or without a work page.
 // What it may not call is in `sealed-tools.json`. Claude, Codex and Antigravity ask `seal/pre-tool-use.mjs` before each call,
 // which refuses only in a session with the mark set here. OpenCode has no such hook and gets the same list in its settings.
 
@@ -6,13 +7,16 @@ import { access } from "node:fs/promises";
 import path from "node:path";
 import type { PluginHooks } from "@getpaseo/plugin/server";
 import blocked from "./sealed-tools.json" with { type: "json" };
-import { type SessionFacts, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
+import { QUEUE_WORKER_LABEL, type SessionFacts, sessionAudience, sessionCategory } from "../../shared/session-category.ts";
 import { outside } from "../outside.ts";
 import { pluginDir } from "../paseo/plugin-dir.ts";
 
 type OpenRequest = PluginHooks["agent.open.before"]["request"];
 
 const MARK = "MODEL_ROUTER_SEAL";
+/** The one file a sealed session of the queue may write, as `<run>/<session>.result.json`: it ends with that (`result_check` of the queue's plugin). */
+const RESULT = "MODEL_ROUTER_SEAL_RESULT";
+const NAME = /^[a-z0-9][a-z0-9._-]*$/i;
 const CONFIG = "OPENCODE_CONFIG_CONTENT";
 
 /** The queue's orchestrators and those that only read too. A session Paseo runs for itself counts as `orche` by default, and is none. */
@@ -52,8 +56,9 @@ function withDenials(own: string | undefined): string {
 }
 
 /** What the launch of a sealed session gets. Paseo saves none of it: a chat given another category opens without. */
-export async function sealedLaunch({ provider, env, wrap }: OpenRequest): Promise<Pick<OpenRequest, "env" | "wrap">> {
-  const marked = { ...env, [MARK]: "1" };
+export async function sealedLaunch({ provider, env, wrap, labels }: OpenRequest): Promise<Pick<OpenRequest, "env" | "wrap">> {
+  const [run, sid] = [labels?.[QUEUE_WORKER_LABEL] ?? "", labels?.["sq.sid"] ?? ""];
+  const marked = { ...env, [MARK]: "1", ...(NAME.test(run) && NAME.test(sid) ? { [RESULT]: `${run}/${sid}.result.json` } : {}) };
   const isOpenCode = provider.toLowerCase() === "opencode";
   const script = path.join(pluginDir(), "seal", isOpenCode ? "exec-wrap.mjs" : "pre-tool-use.mjs");
   await access(script).catch((err) => {
