@@ -479,11 +479,13 @@ const REFUSED = [
   ...["Bash", "PowerShell", "Monitor", "mcp__paseo__create_terminal", "mcp__paseo__send_terminal_keys", "mcp__paseo__start_workspace_script", "mcp__paseo__update_agent", "mcp__paseo__browser_evaluate"].map((name) => ["claude", call(name), name]),
   ...["mcp__chrome-devtools__evaluate_script", "mcp__blender__execute_blender_code", "mcp__unity-mcp__script_eval", "mcp__unityMCP__x", "mcp__ai-game-developer__x"].map((name) => ["claude", call(name), name]),
   ...["Bash", "shell", "exec_command", "shell_command", "local_shell", "write_stdin", "mcp__unity_mcp__script_eval", "mcp__node_repl__js", "mcp__cua_repl__x"].map((name) => ["codex", call(name), name]),
-  ...["run_command", "run_workflow"].map((name) => ["antigravity", agy(name), name]),
+  ...["Edit", "Write", "NotebookEdit"].map((name) => ["claude", call(name), name]),
+  ["codex", call("apply_patch"), "apply_patch"],
+  ...["run_command", "run_workflow", "write_to_file", "replace_file_content", "edit_file"].map((name) => ["antigravity", agy(name), name]),
   ...[["paseo", "create_terminal"], ["paseo_0a1b2c3d", "create_terminal"], ["blender_91e21b0c", "execute_blender_code"], ["chrome-devtools", "evaluate_script"]].map(([server, tool]) => ["antigravity", agyMcp(server, tool), tool]),
 ];
 const PASSED = [
-  ...["Read", "Edit", "mcp__paseo__pick_model", "mcp__paseo__list_terminals", "mcp__paseo__browser_snapshot", "mcp__chrome-devtools__list_pages", "mcp__other__create_terminal"].map((name) => ["claude", call(name)]),
+  ...["Read", "Grep", "mcp__paseo__pick_model", "mcp__paseo__list_terminals", "mcp__paseo__browser_snapshot", "mcp__chrome-devtools__list_pages", "mcp__other__create_terminal"].map((name) => ["claude", call(name)]),
   ["codex", call("mcp__paseo__read_file")],
   ["antigravity", agy("view_file")],
   ["antigravity", agyMcp("paseo", "create_agent")],

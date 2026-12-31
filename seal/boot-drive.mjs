@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path/win32";
 
 // A file and even its parents may not exist yet. Resolve both directions of a junction.
-function physical(file) {
+export function physical(file) {
   let parent = file;
   while (true) {
     try {
@@ -18,10 +18,10 @@ function physical(file) {
 /** What stood in quotes, so that it is not taken for syntax: `"`, a `-` that begins a word, and a comma. `plain` gives the text back.
  *  A command in quotes, `"$(…)"`, is put aside by its number between U+0004 and U+0005. */
 const HELD = "\u0001", DASH = "\u0002", COMMA = "\u0003";
-const plain = (text) => text.replace(/\u0004\d+\u0005/g, "$()").replaceAll(HELD, '"').replaceAll(DASH, "-").replaceAll(COMMA, ",");
+export const plain = (text) => text.replace(/\u0004\d+\u0005/g, "$()").replaceAll(HELD, '"').replaceAll(DASH, "-").replaceAll(COMMA, ",");
 
 /** The path as Node reads it; null = it hangs on a variable only the shell knows. A bare `$name` counts only when shells set it. */
-function absolute(target, cwd) {
+export function absolute(target, cwd) {
   const expanded = plain(target)
     .replace(/^(?:%(\w+)%|\$\{?env:(\w+)\}?|\$\{?(HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP)\}?|~)(?=[\\/]|$)/i, (token, cmd, ps, bare) => {
       const name = (cmd || ps || bare || "HOME").toUpperCase();
@@ -180,7 +180,10 @@ function* cmdletTargets(cmdlet, args, cwd) {
   for (const file of target?.split(",") ?? []) yield { target: file, cwd };
 }
 
-/** The targets one command writes to, each with the folder it runs in. `at` follows `cd`; its `cwd` null = unknown. */
+/**
+ * The targets one command writes to, each with the folder it runs in. `at` follows `cd`; its `cwd` null = unknown. Before them comes
+ * the command itself, as `cmd` with its `args`: this guard makes nothing of it, `live-data.mjs` does.
+ */
 function* destinations(words, at) {
   if (words[0] === "case") words = words.slice(3);
   // What stands before a command: `then`, `X=1`, `$x =`, an opening parenthesis.
@@ -192,6 +195,7 @@ function* destinations(words, at) {
   program = plain(program).replace(/^(?:\[void\])?\(+/i, "");
   if (/^[a-z]:$/i.test(program)) return void (at.cwd = `${program}\\`);
   const cmd = path.basename(program).toLowerCase().replace(/\.exe$/, "");
+  yield { cmd, args: args.map((arg) => arg.replaceAll(DASH, "-")), cwd: at.cwd };
   if (/^(?:cd|chdir|sl|pushd|popd|(?:set|push|pop)-location)$/.test(cmd)) return changeFolder(cmd, args, at);
   const shared = SHARED_NAMES[cmd];
   const isPowerShell = shared && args.some((arg) => {
@@ -419,20 +423,25 @@ function* shell(command, cwd, isBash, lifted) {
 
 const patched = (patch) => [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to):[ \t]*(.+)$/gm)].map(([, file]) => file.trim());
 
-/** `provider` as the hook is started with it; it tells the shell apart, as Codex calls its PowerShell `Bash`. */
-export function bootWrite(call, provider) {
+/**
+ * What a call writes to and which commands it runs, as `destinations` gives them; before those of a command line comes the `line` itself.
+ * `provider` as the hook is started with it; it tells the shell apart, as Codex calls its PowerShell `Bash`. `prepare` may change a line first.
+ */
+export function* written(call, provider, prepare = (line) => line) {
   const tool = call?.toolCall?.name ?? call?.tool_name;
   const args = call?.toolCall?.args ?? call?.tool_input ?? {};
   const cwd = args.workdir || args.cwd || args.Cwd || call?.cwd || process.cwd();
-  const blocked = (file) => onBootDrive(file, cwd);
+  const to = (target) => ({ target, cwd });
   switch (tool) {
     case "Write": case "Edit": case "NotebookEdit": case "write_file": case "edit_file":
     case "write_to_file": case "replace_file_content": case "multi_replace_file_content":
       // Each provider spells it its own way: file_path, notebook_path, TargetFile, Path (agy 1.6.6).
-      return Object.entries(args).some(([key, value]) => /^(?:(?:file|notebook)_?path|path|target_?file)$/i.test(key) && blocked(value));
+      yield* Object.entries(args).filter(([key]) => /^(?:(?:file|notebook)_?path|path|target_?file)$/i.test(key)).map(([, value]) => to(value));
+      break;
     case "apply_patch": {
       const patch = typeof args === "string" ? args : args.patch ?? args.input ?? args.command;
-      return typeof patch === "string" && patched(patch).some(blocked);
+      if (typeof patch === "string") yield* patched(patch).map(to);
+      break;
     }
     case "Bash": case "PowerShell": case "shell": case "shell_command": case "local_shell":
     case "exec_command": case "run_command": case "Monitor": {
@@ -442,13 +451,17 @@ export function bootWrite(call, provider) {
       const isList = Array.isArray(command) && command.length > 1;
       const line = Array.isArray(command) ? command.join(" ") : command;
       if (typeof line === "string") {
-        const found = isList ? destinations(command.map((word) => String(word).replaceAll(",", COMMA)), { cwd, isBash, last: null, stacks: {} }) : shell(line, cwd, isBash);
-        for (const { target, cwd: folder } of found) if (onBootDrive(target, folder)) return true;
+        yield { line: prepare(line), cwd };
+        yield* isList ? destinations(command.map((word) => prepare(String(word)).replaceAll(",", COMMA)), { cwd, isBash, last: null, stacks: {} }) : shell(prepare(line), cwd, isBash);
         // Codex also takes a patch as a command.
-        if (/^\s*apply_patch\b/m.test(line)) return patched(line).some(blocked);
+        if (/^\s*apply_patch\b/m.test(line)) yield* patched(line).map(to);
       }
       break;
     }
   }
+}
+
+export function bootWrite(call, provider) {
+  for (const { target, cwd } of written(call, provider)) if (onBootDrive(target, cwd)) return true;
   return false;
 }
