@@ -7,8 +7,6 @@ import path from "node:path";
 import { execCommand } from "@getpaseo/plugin/server";
 import { setOutside } from "./outside.ts";
 
-const WINDOWS_BIN = "Z:\\Work\\paseo\\resources\\bin\\paseo.cmd";
-
 setOutside({
   paseoHome: process.env.PASEO_HOME?.trim() || path.join(os.homedir(), ".paseo"),
   usualPluginDir: "Z:\\Work\\Project\\paseo-model-router",
@@ -16,7 +14,12 @@ setOutside({
   usageRecorder: "Z:\\Work\\tools\\usage-ledger\\record.py",
   /** Looked for at each use: an update of Paseo takes the file away for a while. */
   get paseoBin() {
-    return process.env.PASEO_BIN?.trim() || (process.platform === "win32" && existsSync(WINDOWS_BIN) ? WINDOWS_BIN : "paseo");
+    return process.env.PASEO_BIN?.trim() || (process.platform === "win32" && [
+        process.env.PASEO_CLI?.trim(),
+        ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean).map(dir => path.join(dir, "paseo.cmd")),
+        process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs/Paseo/resources/bin/paseo.cmd"),
+        process.env.ProgramFiles && path.join(process.env.ProgramFiles, "Paseo/resources/bin/paseo.cmd"),
+      ].find(file => file && existsSync(file))) || "paseo";
   },
   get opencodeBin() {
     if (process.platform !== "win32") return "opencode";
