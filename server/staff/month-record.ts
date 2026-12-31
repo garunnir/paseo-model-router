@@ -20,7 +20,8 @@ export async function countMonths(exec: Exec, repo: string = outside().gameRepo,
   try {
     const archive = path.join(dir, "tool.tar");
     await mkdir(path.join(dir, "tool"));
-    await exec("git", ["-C", repo, "archive", "--format=tar", "-o", archive, "main:Tools", "model-eval", "session-queue/src/core/paths.ts"], { timeout: 60_000, env });
+    // The whole folder it imports from, not the files of today: one more import would stop the count.
+    await exec("git", ["-C", repo, "archive", "--format=tar", "-o", archive, "main:Tools", "model-eval", "session-queue/src/core"], { timeout: 60_000, env });
     // Relative path: GNU tar takes a drive letter for a remote host.
     await exec("tar", ["-xf", "../tool.tar"], { cwd: path.join(dir, "tool"), timeout: 60_000, env });
     await exec("node", [path.join(dir, "tool", "model-eval", "model-eval.mjs"), "months", "--repo", repo], { timeout: 10 * 60_000, env });

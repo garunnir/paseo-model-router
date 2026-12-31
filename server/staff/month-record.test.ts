@@ -64,7 +64,7 @@ test("the count unpacks into a folder of its own where it is told to, and leaves
     const used: string[] = [];
     const count = countMonths(async (command, args, { cwd, env }) => {
       if (command === "git") {
-        assert.deepEqual(args.slice(-3), ["main:Tools", "model-eval", "session-queue/src/core/paths.ts"]);
+        assert.deepEqual(args.slice(-3), ["main:Tools", "model-eval", "session-queue/src/core"]);
         used.push(path.dirname(args[args.indexOf("-o") + 1]));
       }
       if (command === "tar") used.push(path.dirname(cwd ?? ""));
