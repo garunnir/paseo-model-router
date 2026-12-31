@@ -185,3 +185,18 @@ test("opencode-go shares one quota pool while separating DeepSeek and Grok famil
   assert.deepEqual([by.oc_grok.pool, by.oc_grok.status], ["opencode-go", "available"]);
   assert.deepEqual([by.oc_google.pool, by.oc_google.status, by.oc_google.windows.length], ["opencode", "unreported", 0]);
 });
+
+test("the windows OpenCode Go reports are short, weekly and weekly, with their length or without it", async () => {
+  const go = [{ id: "oc_grok", name: "Grok 4.7", provider: "opencode", model: "opencode-go/grok-4.7" }];
+  const live = [{ id: "rolling", label: "Rolling", remainingPct: 0 }, { id: "weekly", label: "Weekly", remainingPct: 60 }, { id: "monthly", label: "Monthly", remainingPct: 80 }];
+  const lengths = [18_000, 604_800, 2_592_000];
+  for (const windows of [live, live.map((window, at) => ({ ...window, durationSeconds: lengths[at] }))]) {
+    const [candidate] = await readPasCandidates(candidatesHost([report("opencode-go", windows)], go), open);
+    assert.equal(candidate.pool, "opencode-go");
+    assert.deepEqual(candidate.windows.map(({ id, kind, remainingPct }) => [id, kind, remainingPct]), [["rolling", "short", 0], ["weekly", "weekly", 60], ["monthly", "weekly", 80]]);
+    assert.deepEqual([candidate.shortWindow, candidate.weeklyWindow], ["observed", "observed"]);
+  }
+  // A long window that rolls is still a long one.
+  const [long] = await readPasCandidates(candidatesHost([report("opencode-go", [{ id: "rolling", label: "Rolling 7 days", remainingPct: 5 }])], go), open);
+  assert.deepEqual([long.windows[0].kind, long.shortWindow], ["weekly", "none"]);
+});
