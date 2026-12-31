@@ -14,7 +14,7 @@ import { pluginDir } from "../paseo/plugin-dir.ts";
 type OpenRequest = PluginHooks["agent.open.before"]["request"];
 
 const MARK = "MODEL_ROUTER_SEAL";
-/** The one file a sealed session of the queue may write, as `<run>/<session>.result.json`: it ends with that (`result_check` of the queue's plugin). */
+/** The one file a sealed session of the queue may write, with its full path: it ends with that (`runsRoot` and `result_check` of the queue's plugin). */
 const RESULT = "MODEL_ROUTER_SEAL_RESULT";
 const NAME = /^[a-z0-9][a-z0-9._-]*$/i;
 const CONFIG = "OPENCODE_CONFIG_CONTENT";
@@ -58,7 +58,7 @@ function withDenials(own: string | undefined): string {
 /** What the launch of a sealed session gets. Paseo saves none of it: a chat given another category opens without. */
 export async function sealedLaunch({ provider, env, wrap, labels }: OpenRequest): Promise<Pick<OpenRequest, "env" | "wrap">> {
   const [run, sid] = [labels?.[QUEUE_WORKER_LABEL] ?? "", labels?.["sq.sid"] ?? ""];
-  const marked = { ...env, [MARK]: "1", ...(NAME.test(run) && NAME.test(sid) ? { [RESULT]: `${run}/${sid}.result.json` } : {}) };
+  const marked = { ...env, [MARK]: "1", ...(NAME.test(run) && NAME.test(sid) ? { [RESULT]: path.join(outside().gameRepo, "Logs", "session-queue", run, `${sid}.result.json`) } : {}) };
   const isOpenCode = provider.toLowerCase() === "opencode";
   const script = path.join(pluginDir(), "seal", isOpenCode ? "exec-wrap.mjs" : "pre-tool-use.mjs");
   await access(script).catch((err) => {

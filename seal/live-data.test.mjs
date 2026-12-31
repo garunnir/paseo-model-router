@@ -39,6 +39,10 @@ const WRITES = [
   "echo x > <db>", "echo x >> <db>-wal", "cp Z:/Temp/new.db <db>", "cp Z:/Temp/new.db <db>-wal", "mv <db> Z:/Temp/old.db", "mv Z:/Temp/new.db <db>", "rm <db>", "rm -f <db>-wal <db>-shm", "rm <db>*", "unlink <db>", "truncate -s 0 <db>", "dd if=/dev/zero of=<db>", "sed -i s/a/b/ <db>", "touch <db>",
   "del <db>", "Remove-Item <db>", "Remove-Item -Path <db> -Force", "Remove-Item -LiteralPath:<db>", "Remove-Item Z:/a, <db>", "Set-Content <db> x", "'x' | Out-File <db>", "Clear-Content <db>", "Move-Item <db> Z:/Temp/x", "Copy-Item Z:/Temp/new.db <db> -Force", "Rename-Item <db> old.db", "Get-ChildItem <db>* | Remove-Item", "ls <db>* | xargs rm",
   "sqlite3 <db> \"delete from pas_cards\"", "sqlite3 <db> 'UPDATE pas_cards SET status = 1'", "sqlite3 -cmd '.timeout 5' <db> 'insert into t values (1)'", "sqlite3 <db> 'pragma journal_mode=delete'", "sqlite3 <db> '.restore Z:/Temp/x.db'", "sqlite3 <db> < Z:/q.sql", "echo 'drop table t' | sqlite3 <db>", "sqlite3 file:<db> 'vacuum'", "sqlite3 Z:/Temp/new.db '.backup <db>'", "sqlite3 Z:/Temp/new.db \"attach '<db>' as l; delete from l.t\"",
+  "sqlite3 <db> 'UPDATE t AS x SET a = 1'", "sqlite3 <db> 'update main.t indexed by i set a = 1'", "sqlite3 <db> 'ANALYZE'", "sqlite3 <db> 'select 1; analyze t'", "sqlite3 <db> 'pragma optimize'", "sqlite3 <db> 'pragma user_version(3)'",
+  "python -c \"import sqlite3; sqlite3.connect('<db>').execute('update t as x set a = 1')\"", "python -c \"import sqlite3; c = sqlite3.connect('<db>'); c.execute('ANALYZE')\"", "node -e \"const d = new DatabaseSync('<db>'); d.exec('analyze')\"",
+  "python -c \"import sqlite3; c = sqlite3.connect('<db>'); k = c.cursor(); k.execute('delete from t')\"", "python - <<E\nimport sqlite3\nwith sqlite3.connect('<db>') as c:\n  c.execute('delete from t')\nE", "python - <<E\nimport sqlite3\nc = sqlite3.connect('<db>')\nsql = 'delete from t'\nc.execute(sql)\nE", "python - <<E\nimport sqlite3\nc = sqlite3.connect('<db>')\nwipe(c, 'delete from t')\nE",
+  "python - <<E\nimport sqlite3\na = sqlite3.connect('Z:/Temp/a.db')\nb = sqlite3.connect('<db>')\na.backup(b)\nE", "python - <<E\np = '<db>'\np = p + '-wal'\nos.remove(p)\nE", "python -c \"import os; os.remove(os.path.abspath('<db>'))\"",
   "DB=<db>; rm $DB", "DB=\"<db>\" && sqlite3 \"$DB\" 'delete from t'", "$db = '<db>'; Remove-Item $db", "powershell -Command \"Remove-Item '<db>'\"", "bash -c 'rm <db>'",
   "python -c \"import sqlite3; c = sqlite3.connect('<db>'); c.execute('delete from t'); c.commit()\"", "python - <<'E'\nimport sqlite3\ndb = r'<db>'\nc = sqlite3.connect(db, timeout=5)\nc.execute(\"update t set a = 1\")\nE", "python -c \"import os; os.remove('<db>')\"", "python -c \"open('<db>', 'wb').write(b'')\"", "python -c \"from pathlib import Path; Path('<db>').unlink()\"", "python -c \"import shutil; shutil.copy('Z:/Temp/a.db', '<db>')\"", "python - <<E\nimport os\nfor f in ['<db>', '<db>-wal']:\n  os.remove(f)\nE",
   "node -e \"new (require('node:sqlite').DatabaseSync)('<db>').exec('delete from t')\"", "node --input-type=module <<'E'\nimport { DatabaseSync } from 'node:sqlite';\nconst db = new DatabaseSync('<db>');\ndb.exec(`INSERT INTO t VALUES (1)`);\nE", "node -e \"require('fs').writeFileSync('<db>', '')\"", "node -e \"const f = '<db>'; require('fs').unlinkSync(f)\"", "node -e \"fs.copyFileSync('Z:/Temp/a.db', '<db>')\"", "@'\nimport os\nos.remove(r'<db>')\n'@ | python -", "[IO.File]::Delete('<db>')", "python -c \"import os; os.replace('Z:/Temp/a.db', '<db>')\"",
@@ -49,6 +53,13 @@ const READS = [
   "python -c \"import sqlite3; print(sqlite3.connect('file:<db>?mode=ro', uri=True).execute('select 1').fetchall())\"", "python -c \"import sqlite3; print(sqlite3.connect('<db>').execute('select 1').fetchall())\"", "python -c \"print(len(open('<db>', 'rb').read()))\"",
   "node -e \"const db = new DatabaseSync('<db>', { readOnly: true }); console.log(db.prepare('select 1').get())\"", "node Z:/x/report.mjs <db>", "git commit -m 'rm <db> is refused; delete from t'", "grep -rn 'delete from' Z:/x --include=<db>",
   "python - <<'E'\ns = open('Z:/x/a.ts').read().replace('b', '<db>')\nopen('Z:/x/a.ts', 'w').write(s)\nE",
+  "python - <<'E'\nfor f in ['<db>']:\n  c = sqlite3.connect('file:' + f.replace('\\\\', '/') + '?mode=ro', uri=True)\nE",
+  // The live one is read and only the copy changed, each by a connection of its own.
+  "python - <<'E'\nimport sqlite3\nlive = sqlite3.connect('<db>')\nrows = live.execute('select * from t').fetchall()\ncopy = sqlite3.connect('Z:/Temp/c.db')\ncopy.executemany('insert into t values (?)', rows)\ncopy.commit()\nlive.close()\nE",
+  "python - <<'E'\nimport sqlite3\nlive = sqlite3.connect('<db>')\ncur = live.cursor()\ncur.execute(\"\"\"select a from t\"\"\")\ncopy = sqlite3.connect('Z:/Temp/c.db')\nk = copy.cursor()\nk.execute('delete from t')\ncopy.commit()\nE",
+  "python - <<'E'\nimport sqlite3\nwith sqlite3.connect('<db>') as a, sqlite3.connect('Z:/Temp/c.db') as b:\n  a.backup(b)\n  b.execute('update t as x set a = 1')\nE",
+  "python - <<'E'\nimport sqlite3\nc = sqlite3.connect('<db>')\nprint(c.execute('select 1').fetchone())\nc = sqlite3.connect('Z:/Temp/c.db')\nc.execute('drop table t')\nE",
+  "node -e \"const a = new DatabaseSync('<db>'); const rows = a.prepare('select * from t').all(); const b = new DatabaseSync('Z:/Temp/c.db'); b.exec('delete from t')\"",
   // A copy is made and changed in one go.
   "python - <<'E'\nimport shutil, sqlite3\nshutil.copy('<db>', 'Z:/Temp/try/c.db')\nc = sqlite3.connect('Z:/Temp/try/c.db')\nc.execute('delete from t')\nc.commit()\nE", "node -e \"const live = '<db>'; fs.copyFileSync(live, 'Z:/Temp/c.db'); new DatabaseSync('Z:/Temp/c.db').exec('drop table t')\"", "cp <db> Z:/Temp/c.db && sqlite3 Z:/Temp/c.db 'delete from t' && rm Z:/Temp/c.db",
 ];
@@ -74,13 +85,29 @@ describe("live data and commands", () => {
     for (const command of [`rm -rf ${HOME}/plugin-data/model-router/x`, `mkdir -p ${HOME}/plugin-data/pas`, `cp a.json ${HOME}/plugin-data/pas/`, `rm ${HOME}/plugin-data/pas/*.log`, `Get-ChildItem ${HOME} -Filter *.log | Remove-Item`, "rm -rf Z:/Temp/try", "rm -rf node_modules dist"]) assert.equal(refuses(command), false, command);
   });
   it("lets Git read the backup and no more", () => {
-    for (const does of ["log --oneline -5", "show HEAD:knowledge.sql", "diff HEAD~1", "status", "branch -a", "branch", "config --get atom.backup", "remote -v", "stash list", "reflog"]) for (const command of [`git -C ${REPO} ${does}`, `cd ${REPO} && git ${does}`]) assert.equal(refuses(command), false, command);
-    for (const does of ["reset --hard HEAD~1", "commit -am x", "add .", "checkout HEAD~1 -- knowledge.sql", "clean -fd", "gc --prune=now", "push origin main", "branch -D main", "branch new", "config user.name x", "rebase main", "stash", "remote add o url", "update-ref -d HEAD", "reflog expire --all"]) {
+    for (const does of ["log --oneline -5", "show HEAD:knowledge.sql", "diff HEAD~1", "status", "branch -a", "branch", "config --get atom.backup", "remote -v", "stash list", "reflog", "remote", "remote show origin", "remote -v show origin", "branch --contains HEAD", "branch -a --list x", "tag", "tag -l v1", "config --local --list", "reflog show HEAD", "archive -o Z:/Temp/a.zip HEAD", "diff --output=Z:/Temp/d.txt"]) for (const command of [`git -C ${REPO} ${does}`, `cd ${REPO} && git ${does}`]) assert.equal(refuses(command), false, command);
+    for (const does of ["reset --hard HEAD~1", "commit -am x", "add .", "checkout HEAD~1 -- knowledge.sql", "clean -fd", "gc --prune=now", "push origin main", "branch -D main", "branch new", "config user.name x", "rebase main", "stash", "remote add o url", "update-ref -d HEAD", "reflog expire --all", "remote -v remove origin", "remote --verbose rename a b", "branch -v -D main", "branch -a new", "branch --list -D main", "tag v1", "tag -l -d v1", "config --list --unset a.b", "config --local a.b c", "config --get a.b --unset", "worktree prune", "stash -u list"]) {
       for (const command of [`git -C ${REPO} ${does}`, `cd ${REPO} && git ${does}`, `git --git-dir=${REPO}/.git ${does}`]) assert.equal(refuses(command), true, command);
       for (const command of [`git -C Z:/Temp/clone ${does}`, `git ${does}`]) assert.equal(refuses(command), false, command);
     }
-    for (const command of [`rm -rf ${REPO}/.git`, `echo x > ${REPO}/knowledge.sql`, `cd ${REPO} && rm knowledge.sql`]) assert.equal(refuses(command), true, command);
+    for (const command of [`rm -rf ${REPO}/.git`, `echo x > ${REPO}/knowledge.sql`, `cd ${REPO} && rm knowledge.sql`, `git -C ${REPO} diff --output=knowledge.sql`, `git -C ${REPO} archive -o knowledge.sql HEAD`]) assert.equal(refuses(command), true, command);
     for (const command of [`git clone ${REPO} Z:/Temp/clone`, `cat ${REPO}/knowledge.sql > Z:/Temp/k.sql`]) assert.equal(refuses(command), false, command);
+  });
+  it("takes a path in code from the folder it runs in", () => {
+    for (const code of ["python -c \"open('knowledge.sql', 'w').write('x')\"", "node -e \"fs.writeFileSync('knowledge.sql', 'x')\"", "node -e \"require('fs').rmSync('.git', { recursive: true })\"", "python - <<'E'\nfrom pathlib import Path\nPath('knowledge.sql').write_text('x')\nE", "python - <<'E'\np = './knowledge.sql'\nwith open(p, 'a') as f: f.write('x')\nE", "python -c \"import os; os.remove(os.path.join('.git', 'HEAD'))\""]) {
+      for (const [command, cwd] of [[code, REPO], [`cd ${REPO} && ${code}`]]) assert.equal(refuses(command, cwd), true, command);
+      for (const [command, cwd] of [[code, "Z:/Temp/clone"], [`cd Z:/Temp/clone && ${code}`], [code]]) assert.equal(refuses(command, cwd), false, command);
+    }
+    for (const command of ["python -c \"print(open('knowledge.sql').read())\"", "python -c \"open('Z:/Temp/k.sql', 'w').write(open('knowledge.sql').read())\"", "node -e \"fs.writeFileSync('Z:/Temp/k.sql', 'w')\"", "python -c \"import shutil; shutil.copy('knowledge.sql', 'Z:/Temp/k.sql')\""]) assert.equal(refuses(command, REPO), false, command);
+    assert.equal(refuses(`python -c "import os; os.chdir('${REPO}'); os.remove('knowledge.sql')"`), true);
+    assert.equal(refuses(`python -c "import shutil; shutil.rmtree('${HOME}/plugin-data/pas')"`), true);
+    assert.equal(refuses(`python -c "import shutil; shutil.rmtree('${HOME}/plugin-data/x')"`), false);
+  });
+  it("looks for no computer on the network", () => {
+    const start = performance.now();
+    for (const text of ["\\\\\\\\nowhere\\\\x", "//nowhere/x", "\\\\\\\\n"]) assert.equal(refuses(`python -c "f('${text}')"; [IO.Directory]::Delete('${text}')`), false);
+    assert.equal(refuses("[IO.Directory]::Delete('\\\\\\\\?\\\\Z:\\\\Work\\\\x', $true)"), false);
+    assert.ok(performance.now() - start < 1000);
   });
   it("answers in time to long text", () => {
     const start = performance.now();
@@ -125,12 +152,12 @@ describe("the hook, as each provider starts it", { concurrency: 6 }, () => {
     assert.equal(await ask("claude", file("Write", { file_path: path.join(dir, "git", "x") })), null);
   });
   it("a sealed session of the queue writes its result file and nothing else", async () => {
-    const env = { MODEL_ROUTER_SEAL: "1", MODEL_ROUTER_SEAL_RESULT: "run1/a.result.json" };
+    const env = { MODEL_ROUTER_SEAL: "1", MODEL_ROUTER_SEAL_RESULT: path.join(dir, "run1", "a.result.json") };
     const patch = (...files) => ({ cwd: dir, tool_name: "apply_patch", tool_input: { command: files.map((name) => `*** Add File: ${name}\n+x`).join("\n") } });
     for (const [provider, call] of [["claude", file("Write", { file_path: path.join(dir, "run1", "a.result.json") })], ["codex", patch("run1/a.result.json")], ["antigravity", { toolCall: { name: "write_to_file", args: { TargetFile: path.join(dir, "run1", "a.result.json") } } }]]) {
       assert.equal(await ask(provider, call, env), null);
       assert.match(await ask(provider, call, { MODEL_ROUTER_SEAL: "1" }), /orche-seal/);
     }
-    for (const [provider, call] of [["claude", file("Write", { file_path: path.join(dir, "run1", "b.result.json") })], ["codex", patch("run1/a.result.json", "x.ts")], ["claude", bash("echo x > run1/a.result.json")]]) assert.match(await ask(provider, call, env), /orche-seal/);
+    for (const [provider, call] of [["claude", file("Write", { file_path: path.join(dir, "run1", "b.result.json") })], ["claude", file("Edit", { file_path: path.join(dir, "other", "run1", "a.result.json") })], ["claude", file("Write", { file_path: "Z:/Temp/run1/a.result.json" })], ["codex", patch("run1/a.result.json", "x.ts")], ["claude", bash("echo x > run1/a.result.json")]]) assert.match(await ask(provider, call, env), /orche-seal/);
   });
 });

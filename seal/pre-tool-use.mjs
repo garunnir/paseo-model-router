@@ -34,8 +34,10 @@ function named(call) {
 /** Whether a file tool writes only the result file of an orchestrator of the queue, which ends its run with it (`sealedLaunch`). */
 function isResult(call) {
   const file = process.env.MODEL_ROUTER_SEAL_RESULT;
-  const targets = file ? [...written(call, process.argv[2])] : [];
-  return targets.length > 0 && targets.every(({ target, cwd }) => typeof target === "string" && physical(path.resolve(cwd, target)).replaceAll("\\", "/").endsWith(`/${file}`));
+  if (!file || !path.isAbsolute(file)) return false;
+  const real = (name) => physical(path.resolve(name)).toLowerCase();
+  const targets = [...written(call, process.argv[2])];
+  return targets.length > 0 && targets.every(({ target, cwd }) => typeof target === "string" && real(path.resolve(cwd, target)) === real(file));
 }
 
 /** What the seal refuses of the call, by its name: commands, and file tools that write. null = it may run. */
