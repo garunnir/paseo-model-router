@@ -128,3 +128,60 @@ test("each Antigravity pool has its own windows, a mobilized pool comes first, a
   const [first] = (await readPasCandidates(candidatesHost([agy]), open, { usage: cli })).filter(({ pool }) => pool === "antigravity:3p");
   assert.deepEqual([first.observedAt, first.refresh, first.windows[0].remainingPct, first.eligible], ["2026-12-30T02:00:00.000Z", "manual", 0, true]);
 });
+
+test("opencode-go shares one quota pool while separating DeepSeek and Grok families for independent review", async () => {
+  const ocProfiles = [
+    { id: "oc_deepseek", name: "DeepSeek V4.1", provider: "opencode", model: "opencode-go/deepseek-v4.1-flash-fast", modeId: "build", thinkingOptionId: "max", options: { auto_accept: true } },
+    { id: "oc_grok", name: "Grok 4.7", provider: "opencode", model: "opencode-go/grok-4.7", modeId: "build", thinkingOptionId: "xhigh", options: { auto_accept: true } },
+    { id: "oc_google", name: "Gemini (OpenCode)", provider: "opencode", model: "google-ai-plan/gemini-4-neon", modeId: "build", thinkingOptionId: "default" },
+    PROFILES[1], // direct_claude
+  ];
+  const ocUsage = [
+    report("opencode-go", [
+      { id: "weekly", label: "Weekly", remainingPct: 100, resetsAt: "2027-01-04T00:00:00Z" },
+      { id: "monthly", label: "Monthly", remainingPct: 90, resetsAt: "2027-01-31T11:10:04Z" },
+    ]),
+    report("claude", [{ id: "weekly", label: "Weekly", remainingPct: 50, resetsAt: "2027-01-03T05:00:00Z" }]),
+  ];
+  const ocHost = (profiles = ocProfiles, providers = ocUsage) => ({
+    config: { get: async () => ({ config: { agentProfiles: profiles, providers: {} } }) },
+    providers: { listUsage: async () => ({ fetchedAt: FETCHED, providers }) },
+  }) as never;
+
+  const ocPolicy = policyFolder({
+    blockedProviders: [],
+    entries: ruleLists({
+      dev: [
+        { profileId: "oc_deepseek", enabled: true, roles: ["primary", "light", "reader"] },
+        { profileId: "oc_grok", enabled: true, roles: ["light", "reader"] },
+        { profileId: "oc_google", enabled: true, roles: ["primary"] },
+        { profileId: "direct_claude", enabled: true, roles: ["primary", "advisor"] },
+      ],
+    }),
+  });
+
+  // DeepSeek work reviewed by Grok on OpenCode -> independent: true, auto_accept stripped for readOnly.
+  const reviewDeepSeek = await pasPickReviewer(ocHost([ocProfiles[0], ocProfiles[1]]), ocPolicy, "opencode/opencode-go/deepseek-v4.1-flash-fast");
+  assert.deepEqual(reviewDeepSeek, {
+    launch: { provider: "opencode/opencode-go/grok-4.7", settings: { modeId: "build", thinkingOptionId: "xhigh" }, labels: { mr: "dev:reviewer" } },
+    independent: true,
+  });
+
+  // Same-family OpenCode fallback review (only DeepSeek available) -> independent: false.
+  const reviewSame = await pasPickReviewer(ocHost([ocProfiles[0]]), ocPolicy, "opencode/opencode-go/deepseek-v4-pro");
+  assert.equal(reviewSame?.independent, false);
+
+  // Fallback after opencode-go limit skips OTHER opencode-go models (shared pool) and moves to another pool (claude).
+  const fallback = await pasPickFallback(ocHost(), ocPolicy, {
+    labels: { mr: "dev:delegated" },
+    spent: ["opencode/opencode-go/deepseek-v4.1-flash-fast"],
+  });
+  assert.equal(fallback?.provider, "claude/claude-opus-5-5");
+
+  // readPasCandidates maps opencode-go/* to pool "opencode-go" with real windows, leaving google-ai-plan/* unreported in pool "opencode".
+  const candidates = await readPasCandidates(ocHost(), ocPolicy);
+  const by = Object.fromEntries(candidates.map((c) => [c.profileId, c]));
+  assert.deepEqual([by.oc_deepseek.pool, by.oc_deepseek.status, by.oc_deepseek.weeklyWindow, by.oc_deepseek.windows.length], ["opencode-go", "available", "observed", 2]);
+  assert.deepEqual([by.oc_grok.pool, by.oc_grok.status], ["opencode-go", "available"]);
+  assert.deepEqual([by.oc_google.pool, by.oc_google.status, by.oc_google.windows.length], ["opencode", "unreported", 0]);
+});

@@ -80,4 +80,57 @@ test("computePoolWindows splits 5h and weekly per pool; 30-day windows count as 
   assert.deepEqual(map.claude, { fiveHour: 70, weekly: 3 });
   assert.deepEqual(map.codex, { fiveHour: null, weekly: 95 });
   assert.deepEqual(map.opencode, { fiveHour: null, weekly: null });
+  assert.deepEqual(map["opencode-go"], { fiveHour: null, weekly: null });
+});
+
+test("opencode-go usage maps exclusively to opencode-go/* models and keeps non-Go opencode models unknown", () => {
+  const usage = [
+    ...makeCliUsage({
+      agy3p5h: 80,
+      agy3pWk: 80,
+      agyGem5h: 80,
+      agyGemWk: 80,
+      claude5h: 80,
+      claudeWk: 80,
+    }),
+    {
+      providerId: "opencode-go",
+      status: "available" as const,
+      fetchedAt: "2026-12-31T13:08:43.645Z",
+      refresh: null,
+      windows: [
+        { id: "weekly", label: "Weekly", remainingPct: 64, usedPct: 36, resetsAt: "2027-01-04T00:00:00.000Z" },
+        { id: "monthly", label: "Monthly", remainingPct: 22, usedPct: 78, resetsAt: "2027-01-31T11:10:04.000Z" },
+      ],
+    },
+  ];
+
+  // opencode-go/* resolves weekly/monthly (limiting weekly = min(64, 22) = 22).
+  const deepseek = matchQuotaWindows("opencode", "opencode-go/deepseek-v4.1-flash-fast", usage, NOW);
+  const grok = matchQuotaWindows("opencode", "opencode-go/grok-4.7", usage, NOW);
+  assert.equal(deepseek.status, "available");
+  assert.deepEqual(deepseek.remaining, { fiveHour: null, weekly: 22 });
+  assert.equal(deepseek.minRemainingPct, 22);
+  assert.equal(deepseek.limiting.weekly?.id, "monthly");
+  assert.deepEqual(grok.remaining, { fiveHour: null, weekly: 22 });
+
+  // Non-Go OpenCode models must never inherit opencode-go quota.
+  for (const model of ["google-ai-plan/gemini-4-neon", "anthropic/claude-opus-5-6", "opencode/deepseek-v4.1-flash-free", null]) {
+    const nonGo = matchQuotaWindows("opencode", model, usage, NOW);
+    assert.equal(nonGo.status, "unknown", String(model));
+    assert.equal(nonGo.minRemainingPct, null, String(model));
+  }
+
+  // Per-pool floor override for opencode-go applies cleanly.
+  const settings: RouterSettings = {
+    ...DEFAULT_ROUTER_SETTINGS,
+    quotaThresholdsByPool: { "opencode-go": { weekly: 25 } },
+  };
+  const violation = evaluateQuotaThreshold(deepseek, "opencode", "opencode-go/deepseek-v4.1-flash-fast", settings);
+  assert.deepEqual(violation?.kinds, ["weekly"]);
+  assert.ok(violation?.reason.includes("weekly quota <= 25%"));
+
+  const windows = computePoolWindows(["antigravity", "claude", "codex", "opencode"], usage, settings, NOW);
+  assert.deepEqual(remainingOf(windows["opencode-go"]), { fiveHour: null, weekly: 22 });
+  assert.deepEqual(remainingOf(windows.opencode), { fiveHour: null, weekly: null });
 });
