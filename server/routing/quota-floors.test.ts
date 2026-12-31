@@ -142,3 +142,26 @@ test("opencode-go usage maps exclusively to opencode-go/* models and keeps non-G
   assert.deepEqual(remainingOf(windows["opencode-go"]), { fiveHour: null, weekly: 22 });
   assert.deepEqual(remainingOf(windows.opencode), { fiveHour: null, weekly: null });
 });
+
+test("the rolling window of opencode-go is held to the 5h floor, weekly and monthly to the weekly one, with their length or without it", () => {
+  const model = "opencode-go/grok-4.7";
+  const lengths = { rolling: 18_000, weekly: 604_800, monthly: 2_592_000 };
+  const settings: RouterSettings = { ...DEFAULT_ROUTER_SETTINGS, quotaThresholds: { fiveHour: 3, weekly: 3 }, quotaThresholdsByPool: { "opencode-go": { fiveHour: 10, weekly: 25 } } };
+  for (const timed of [false, true]) {
+    const usage = (left: Record<keyof typeof lengths, number>) => [{
+      providerId: "opencode-go", status: "available" as const, fetchedAt: new Date(NOW).toISOString(), refresh: null,
+      windows: (["rolling", "weekly", "monthly"] as const).map((id) => ({
+        id, label: id, remainingPct: left[id], usedPct: 100 - left[id], resetsAt: null, ...(timed ? { durationSeconds: lengths[id] } : {}),
+      })),
+    }];
+    const broken = (left: Record<keyof typeof lengths, number>) =>
+      evaluateQuotaThreshold(matchQuotaWindows("opencode", model, usage(left), NOW), "opencode", model, settings)?.kinds ?? null;
+    assert.deepEqual(broken({ rolling: 0, weekly: 60, monthly: 80 }), ["fiveHour"]);
+    assert.deepEqual(broken({ rolling: 90, weekly: 60, monthly: 20 }), ["weekly"]);
+    // Under the weekly floor but over its own.
+    assert.equal(broken({ rolling: 15, weekly: 60, monthly: 80 }), null);
+
+    const pools = computePoolWindows(["opencode"], usage({ rolling: 0, weekly: 60, monthly: 80 }), settings, NOW);
+    assert.deepEqual([remainingOf(pools["opencode-go"]), remainingOf(pools.opencode)], [{ fiveHour: 0, weekly: 60 }, { fiveHour: null, weekly: null }]);
+  }
+});

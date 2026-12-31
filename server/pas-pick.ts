@@ -105,7 +105,7 @@ function windowKind({ id, label, durationSeconds }: NormalizedUsageWindow): PasW
   if (typeof durationSeconds === "number") return durationSeconds < DAY_SECONDS ? "short" : "weekly";
   const words = `${id} ${label}`.toLowerCase();
   if (/week|month|\b\d+[ -]?d(?:ays?)?\b/.test(words)) return "weekly";
-  return /five.?hour|session|\b\d+[ -]?h(?:ours?)?\b/.test(words) ? "short" : "unknown";
+  return /five.?hour|session|\brolling\b|\b\d+[ -]?h(?:ours?)?\b/.test(words) ? "short" : "unknown";
 }
 
 function windowState(kind: "short" | "weekly", status: PasCandidate["status"], windows: PasCandidate["windows"]): PasWindowState {
