@@ -1,4 +1,4 @@
-// A quota pool is what runs out together: one per provider, but Antigravity has two.
+// A quota pool is what runs out together: one per provider, except Antigravity (3p vs Gemini) and OpenCode Go (`opencode-go/*`).
 
 import type { NormalizedUsageWindow } from "./usage.ts";
 
@@ -11,10 +11,18 @@ export interface QuotaPoolDescriptor {
   label: string;
 }
 
+/** OpenCode Go subscription models share Paseo's `opencode-go` usage source; other OpenCode models do not. */
+export function isOpenCodeGoModel(model?: string | null): boolean {
+  return /^opencode-go\//i.test((model ?? "").trim());
+}
+
 export function quotaPoolKey(provider: string, model?: string | null): string {
   const prov = provider.toLowerCase();
   if (prov === "antigravity") {
     return /gemini/i.test(model ?? "") ? "antigravity:gemini" : "antigravity:3p";
+  }
+  if (prov === "opencode" && isOpenCodeGoModel(model)) {
+    return "opencode-go";
   }
   return prov;
 }
@@ -45,6 +53,28 @@ export function listQuotaPools(
           label: "antigravity (Gemini)",
         });
       }
+    } else if (prov === "opencode") {
+      if (!seen.has("opencode-go")) {
+        seen.add("opencode-go");
+        pools.push({
+          key: "opencode-go",
+          provider: "opencode",
+          label: "OpenCode Go",
+        });
+      }
+      if (!seen.has("opencode")) {
+        seen.add("opencode");
+        pools.push({ key: "opencode", provider: rawProv, label: rawProv });
+      }
+    } else if (prov === "opencode-go") {
+      if (!seen.has("opencode-go")) {
+        seen.add("opencode-go");
+        pools.push({
+          key: "opencode-go",
+          provider: "opencode",
+          label: "OpenCode Go",
+        });
+      }
     } else if (!seen.has(prov)) {
       seen.add(prov);
       pools.push({ key: prov, provider: rawProv, label: rawProv });
@@ -55,8 +85,8 @@ export function listQuotaPools(
     const normalized = key.toLowerCase();
     if (seen.has(normalized)) continue;
     seen.add(normalized);
-    const provider = normalized.split(":")[0] || normalized;
-    pools.push({ key: normalized, provider, label: normalized });
+    const provider = normalized === "opencode-go" ? "opencode" : normalized.split(":")[0] || normalized;
+    pools.push({ key: normalized, provider, label: normalized === "opencode-go" ? "OpenCode Go" : normalized });
   }
 
   return pools;

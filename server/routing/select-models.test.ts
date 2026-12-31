@@ -501,3 +501,118 @@ test("a mobilized pool goes before the priority order, and before nothing else",
   const plan = planReroute({ ...chat, settings, urgentPool: "antigravity:gemini" });
   assert.equal(plan.kind === "move" && plan.target.profileId, "agy_neon");
 });
+
+test("opencode-go models resolve opencode-go quota under skip policy while non-Go opencode models stay skipped", () => {
+  const goProfiles: RouterProfile[] = [
+    { id: "oc_google", name: "Gemini (OpenCode)", provider: "opencode", model: "google-ai-plan/gemini-4-neon", modeId: "build", thinkingOptionId: "default" },
+    { id: "oc_anthropic", name: "Opus (OpenCode)", provider: "opencode", model: "anthropic/claude-opus-5-6", modeId: "build", thinkingOptionId: "default" },
+    { id: "oc_free", name: "DeepSeek Free", provider: "opencode", model: "opencode/deepseek-v4.1-flash-free", modeId: "build", thinkingOptionId: "default" },
+    { id: "oc_deepseek", name: "DeepSeek Go", provider: "opencode", model: "opencode-go/deepseek-v4.1-flash-fast", modeId: "build", thinkingOptionId: "max" },
+    { id: "oc_grok", name: "Grok Go", provider: "opencode", model: "opencode-go/grok-4.7", modeId: "build", thinkingOptionId: "xhigh" },
+  ];
+  const usage = [
+    {
+      providerId: "opencode-go",
+      status: "available" as const,
+      fetchedAt: "2026-12-31T13:08:43.645Z",
+      refresh: null,
+      windows: [
+        { id: "weekly", label: "Weekly", remainingPct: 100, usedPct: 0, resetsAt: "2027-01-04T00:00:00.000Z" },
+        { id: "monthly", label: "Monthly", remainingPct: 85, usedPct: 15, resetsAt: "2027-01-31T11:10:04.000Z" },
+      ],
+    },
+  ];
+  const settings: RouterSettings = {
+    ...DEFAULT_ROUTER_SETTINGS,
+    blockedProviders: [],
+    unknownUsagePolicy: "skip",
+    entries: listsOf({
+      oc_google: { dev: ["primary"] },
+      oc_anthropic: { dev: ["primary"] },
+      oc_free: { dev: ["primary"] },
+      oc_deepseek: { dev: ["primary", "light", "reader"] },
+      oc_grok: { dev: ["light", "reader"] },
+    }),
+  };
+
+  const primary = selectModels({ profiles: goProfiles, usage, settings, category: "dev", role: "primary", count: 5, nowMs: NOW });
+  assert.deepEqual(ids(primary), ["oc_deepseek", "oc_grok"]);
+  assert.equal(primary.picks[0].minRemainingPct, 85);
+  assert.deepEqual(primary.picks[0].remaining, { fiveHour: null, weekly: 85 });
+  for (const skippedId of ["oc_google", "oc_anthropic", "oc_free"]) {
+    assert.ok(primary.skipped.some((s) => s.profileId === skippedId && s.reason.includes("usage unknown")), skippedId);
+  }
+
+  // Reader keeps build mode (plan does not block shell writes) and emits STRICTLY READ-ONLY warning.
+  const reader = selectModels({ profiles: goProfiles, usage, settings, category: "dev", role: "reader", nowMs: NOW });
+  assert.equal(reader.picks[0].profileId, "oc_deepseek");
+  assert.equal(reader.picks[0].modeId, "build");
+  assert.ok(reader.warnings.some((w) => w.includes("STRICTLY READ-ONLY")));
+});
+
+test("reviewOf and diverse treat opencode-go model companies (DeepSeek, Grok, GLM, Kimi, Qwen, MiniMax, Step) as distinct families", () => {
+  const ocProfiles: RouterProfile[] = [
+    { id: "oc_deepseek", name: "DeepSeek V4.1", provider: "opencode", model: "opencode-go/deepseek-v4.1-flash-fast", modeId: "build", thinkingOptionId: "max" },
+    { id: "oc_deepseek_pro", name: "DeepSeek Pro", provider: "opencode", model: "opencode-go/deepseek-v4-pro", modeId: "build", thinkingOptionId: "max" },
+    { id: "oc_grok", name: "Grok 4.7", provider: "opencode", model: "opencode-go/grok-4.7", modeId: "build", thinkingOptionId: "xhigh" },
+    { id: "oc_glm", name: "GLM 5.4", provider: "opencode", model: "opencode-go/glm-5.4", modeId: "build", thinkingOptionId: null },
+    { id: "oc_kimi", name: "Kimi K3", provider: "opencode", model: "opencode-go/kimi-k3", modeId: "build", thinkingOptionId: null },
+    { id: "oc_qwen", name: "Qwen 4", provider: "opencode", model: "opencode-go/qwen4-max", modeId: "build", thinkingOptionId: null },
+    { id: "oc_minimax", name: "MiniMax M4", provider: "opencode", model: "opencode-go/minimax-m4", modeId: "build", thinkingOptionId: null },
+    { id: "oc_step", name: "Step 5", provider: "opencode", model: "opencode-go/step-5", modeId: "build", thinkingOptionId: null },
+  ];
+  const usage = [
+    {
+      providerId: "opencode-go",
+      status: "available" as const,
+      fetchedAt: "2026-12-31T13:08:43.645Z",
+      refresh: null,
+      windows: [{ id: "weekly", label: "Weekly", remainingPct: 90, usedPct: 10, resetsAt: "2027-01-04T00:00:00.000Z" }],
+    },
+  ];
+  const settings: RouterSettings = {
+    ...DEFAULT_ROUTER_SETTINGS,
+    blockedProviders: [],
+    entries: listsOf(Object.fromEntries(ocProfiles.map((p) => [p.id, { dev: ["primary", "advisor"] }]))),
+  };
+
+  // DeepSeek work reviewed by Grok (same opencode provider, different family) -> independent, no warning.
+  const reviewDeepSeek = selectModels({
+    profiles: [ocProfiles[0], ocProfiles[1], ocProfiles[2]],
+    usage,
+    settings,
+    role: "advisor",
+    author: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash-fast" },
+    nowMs: NOW,
+  });
+  assert.equal(reviewDeepSeek.picks[0].profileId, "oc_grok");
+  assert.deepEqual(reviewDeepSeek.warnings, []);
+
+  // Reverse: Grok work reviewed by DeepSeek -> independent, no warning.
+  const reviewGrok = selectModels({
+    profiles: [ocProfiles[2], ocProfiles[0]],
+    usage,
+    settings,
+    role: "advisor",
+    author: { provider: "opencode", model: "opencode-go/grok-4.7" },
+    nowMs: NOW,
+  });
+  assert.equal(reviewGrok.picks[0].profileId, "oc_deepseek");
+  assert.deepEqual(reviewGrok.warnings, []);
+
+  // Same family (DeepSeek Pro reviewing DeepSeek Flash) -> warned as NOT independent.
+  const sameFamily = selectModels({
+    profiles: [ocProfiles[1]],
+    usage,
+    settings,
+    role: "advisor",
+    author: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash-fast" },
+    nowMs: NOW,
+  });
+  assert.equal(sameFamily.picks[0].profileId, "oc_deepseek_pro");
+  assert.match(sameFamily.warnings.join(), NOT_INDEPENDENT);
+
+  // diverse picks one from each distinct family before repeating DeepSeek.
+  const diverse = selectModels({ profiles: ocProfiles, usage, settings, role: "diverse", count: 5, nowMs: NOW });
+  assert.deepEqual(ids(diverse), ["oc_deepseek", "oc_grok", "oc_glm", "oc_kimi", "oc_qwen"]);
+});
