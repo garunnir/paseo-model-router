@@ -1,5 +1,5 @@
 // The seal on orchestrators, as Claude Code, Codex and Antigravity run it before each tool call: `node pre-tool-use.mjs
-// <claude|codex|antigravity>`, named in the user's own settings of each (AGENTS.md). The guards of the boot drive and of the
+// <claude|codex|antigravity>`, named in the user's own settings of each (AGENTS.md). `opencode-guard.mjs` runs it for OpenCode, for the guards alone. The guards of the boot drive and of the
 // live databases (`live-data.mjs`) run in every session. The separate orchestrator seal uses `server/work/sealed-tools.json`, which
 // OpenCode is given as permissions instead. In a marked session, a call it cannot read is refused.
 // The same hook holds a worker of the PAS plugin back while its card waits for the user's answer (`waiting` below).

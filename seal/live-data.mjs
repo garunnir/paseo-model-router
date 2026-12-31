@@ -1,7 +1,7 @@
 // The live databases of Paseo, its plugins and the usage ledger, and the Git backup of Atom: a session changes them by the tools
 // made for it, never by a file tool or a command. Reading them is free, and so is all that is done to a copy elsewhere.
 // It judges what a call says, as `boot-drive.mjs` does, whose reading of commands it shares. Let through: what a script file or a
-// program does by itself, paths put together in code, `-EncodedCommand`, and OpenCode, which has no hook.
+// program does by itself, paths put together in code, and `-EncodedCommand`.
 
 import { homedir } from "node:os";
 import path from "node:path/win32";
