@@ -130,6 +130,14 @@ test("opencode-go usage maps exclusively to opencode-go/* models and keeps non-G
   assert.deepEqual(violation?.kinds, ["weekly"]);
   assert.ok(violation?.reason.includes("weekly quota <= 25%"));
 
+  // An override on the separate `opencode` pool must NOT leak into `opencode-go/*`: unset `opencode-go` inherits global defaults.
+  const opencodeFloorOnly: RouterSettings = {
+    ...DEFAULT_ROUTER_SETTINGS,
+    quotaThresholds: { fiveHour: 3, weekly: 3 },
+    quotaThresholdsByPool: { opencode: { fiveHour: 40, weekly: 50 } },
+  };
+  assert.equal(evaluateQuotaThreshold(deepseek, "opencode", "opencode-go/deepseek-v4.1-flash-fast", opencodeFloorOnly), null);
+
   const windows = computePoolWindows(["antigravity", "claude", "codex", "opencode"], usage, settings, NOW);
   assert.deepEqual(remainingOf(windows["opencode-go"]), { fiveHour: null, weekly: 22 });
   assert.deepEqual(remainingOf(windows.opencode), { fiveHour: null, weekly: null });
