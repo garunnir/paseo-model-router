@@ -1,13 +1,14 @@
-// Registers `pre-tool-use.mjs` in the user's own settings of Claude Code, Codex and Antigravity: `node seal/sync-hooks.mjs [--check]`.
+// Registers `pre-tool-use.mjs` in the user's own settings of Claude Code, Codex and Antigravity, and `opencode-guard.mjs` as a
+// plugin of OpenCode: `node seal/sync-hooks.mjs [--check]`.
 // It is the only thing to write those entries: by hand, one wrong quote keeps a provider from starting. Everything else in the
-// files stays as it is. No file is written before the new text of all three was parsed again and says what it should.
+// files stays as it is. No file is written before the new text of all was made, and that of the three parsed again and says what it should.
 // `--check` writes nothing; exit code 1 = an entry is missing or wrong, or a file cannot be read.
 
 import { existsSync, readFileSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { replaceFile } from "../server/replace-file.ts";
@@ -42,6 +43,12 @@ export const PROVIDERS = {
     // Every set of hooks has a name there; ours is the first of these.
     events: (config) => [(config["orche-seal"] ??= {}), ...Object.entries(config).filter(([name]) => name !== "orche-seal").map(([, set]) => set)],
   },
+};
+
+/** OpenCode loads each file of this folder. Ours is a file of its own that only passes the plugin on, so nothing in it is the user's. */
+const OPENCODE = {
+  folder: ".config/opencode", file: "plugins/model-router-guard.js",
+  text: (script) => `// Written by seal/sync-hooks.mjs of the Paseo plugin model-router: do not edit.\nexport { default } from ${JSON.stringify(pathToFileURL(script).href)};\n`,
 };
 
 /** One text for settings that say the same, whatever the order of their keys and the classes of the parser. */
@@ -144,11 +151,20 @@ function plan(name, home, script) {
   }
 }
 
-/** The hook of the plugin as it is installed: this file may be run from a worktree, which is gone some day. */
-function installedScript(paseoHome) {
+function planOpenCode(home, script) {
+  const name = "opencode";
+  if (!existsSync(path.join(home, OPENCODE.folder))) return { name, state: "not installed" };
+  const file = path.join(home, OPENCODE.folder, OPENCODE.file);
+  const text = OPENCODE.text(script);
+  const saved = existsSync(file) ? readFileSync(file, "utf8") : null;
+  return { name, file, state: saved === text ? "up to date" : "to write", saved, text, says: (candidate) => candidate === text };
+}
+
+/** A script of the plugin as it is installed: this file may be run from a worktree, which is gone some day. */
+function installedScript(paseoHome, name) {
   const dir = JSON.parse(readFileSync(path.join(paseoHome, "config.json"), "utf8")).plugins?.["model-router"]?.path;
   if (typeof dir !== "string") throw new Error("Paseo's config.json names no folder for the plugin model-router");
-  const script = path.join(dir, "seal", "pre-tool-use.mjs").replaceAll("\\", "/");
+  const script = path.join(dir, "seal", name).replaceAll("\\", "/");
   if (!existsSync(script)) throw new Error(`${script} is not there; nothing is registered`);
   if (/\s/.test(script)) throw new Error(`${script}: a path with a space does not work in the settings of Codex and Antigravity`);
   return script;
@@ -156,8 +172,9 @@ function installedScript(paseoHome) {
 
 /** Answers what became of each file. Throws before any is written when one cannot be. */
 export async function syncHooks({ home, paseoHome, check = false }) {
-  const script = installedScript(paseoHome);
-  const plans = Object.keys(PROVIDERS).map((name) => plan(name, home, script));
+  const script = installedScript(paseoHome, "pre-tool-use.mjs");
+  const guard = installedScript(paseoHome, "opencode-guard.mjs");
+  const plans = [...Object.keys(PROVIDERS).map((name) => plan(name, home, script)), planOpenCode(home, guard)];
   if (check) return plans.map(({ name, file, state }) => ({ name, file, state }));
   for (const todo of plans.filter(({ state }) => state === "to write")) {
     const { file, saved, says, text } = todo;

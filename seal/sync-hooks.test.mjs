@@ -3,13 +3,13 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { testFolder } from "../server/test-folder.ts";
 import { PROVIDERS, syncHooks } from "./sync-hooks.mjs";
 
-const FILES = { claude: ".claude/settings.json", codex: ".codex/config.toml", antigravity: ".gemini/config/hooks.json" };
+const FILES = { claude: ".claude/settings.json", codex: ".codex/config.toml", antigravity: ".gemini/config/hooks.json", opencode: ".config/opencode/plugins/model-router-guard.js" };
 
 /** A home with the plugin installed in it and the files as given. */
 function homeWith(files = {}) {
@@ -19,6 +19,7 @@ function homeWith(files = {}) {
     writeFileSync(path.join(home, file), text);
   };
   put("plugin/seal/pre-tool-use.mjs", "");
+  put("plugin/seal/opencode-guard.mjs", "export default { id: \"the guard\" };");
   put(".paseo/config.json", JSON.stringify({ plugins: { "model-router": { path: path.join(home, "plugin") } } }));
   for (const [name, text] of Object.entries(files)) put(FILES[name], text);
   return {
@@ -73,7 +74,7 @@ describe("the entries of the hook in the settings of the providers", () => {
   it("are written beside the user's own, once", async () => {
     const at = homeWith({ claude: CLAUDE, codex: CODEX, antigravity: ANTIGRAVITY });
     const ours = Object.fromEntries(Object.entries(PROVIDERS).map(([name, { groups }]) => [name, groups(at.script)]));
-    const all = (state) => ({ claude: state, codex: state, antigravity: state });
+    const all = (state) => ({ claude: state, codex: state, antigravity: state, opencode: "not installed" });
     assert.deepEqual(await at.states(true), all("to write"));
     assert.deepEqual([at.read("claude"), at.read("codex"), at.read("antigravity")], [CLAUDE, CODEX, ANTIGRAVITY]);
     assert.deepEqual(await at.states(), all("written"));
@@ -100,15 +101,27 @@ describe("the entries of the hook in the settings of the providers", () => {
   it("go at the end of a file without any, with its line ends, and make a file that is not there", async () => {
     const at = homeWith({ codex: 'model = "x"\r\n', claude: "{}" });
     mkdirSync(path.join(at.home, ".gemini"));
-    assert.deepEqual(await at.states(), { claude: "written", codex: "written", antigravity: "written" });
+    assert.deepEqual(await at.states(), { claude: "written", codex: "written", antigravity: "written", opencode: "not installed" });
     assert.match(at.read("codex"), /^model = "x"\r\n\r\n\[\[hooks\.PreToolUse\]\]\r\n/);
     assert.doesNotMatch(at.read("codex"), /[^\r]\n/);
-    assert.deepEqual(await at.states(), { claude: "up to date", codex: "up to date", antigravity: "up to date" });
+    assert.deepEqual(await at.states(), { claude: "up to date", codex: "up to date", antigravity: "up to date", opencode: "not installed" });
   });
   it("a provider that is not installed is left out", async () => {
     const at = homeWith({ claude: "{}" });
-    assert.deepEqual(await at.states(), { claude: "written", codex: "not installed", antigravity: "not installed" });
+    assert.deepEqual(await at.states(), { claude: "written", codex: "not installed", antigravity: "not installed", opencode: "not installed" });
     assert.ok(!existsSync(path.join(at.home, ".codex")));
+  });
+  it("OpenCode gets a file that passes the installed plugin on, and an old one is replaced", async () => {
+    const at = homeWith();
+    at.put(".config/opencode/plugins/mine.js", "mine");
+    assert.equal((await at.states(true)).opencode, "to write");
+    assert.ok(!existsSync(path.join(at.home, FILES.opencode)));
+    assert.equal((await at.states()).opencode, "written");
+    assert.equal((await import(pathToFileURL(path.join(at.home, FILES.opencode)))).default.id, "the guard");
+    assert.equal((await at.states(true)).opencode, "up to date");
+    at.put(FILES.opencode, 'export { default } from "file:///Z:/old/seal/opencode-guard.mjs";');
+    assert.equal((await at.states()).opencode, "written");
+    assert.deepEqual(readdirSync(path.join(at.home, ".config/opencode/plugins")), ["mine.js", "model-router-guard.js"]);
   });
   it("one file that cannot be read keeps all three from being written", async () => {
     for (const broken of [{ antigravity: "{ broken" }, { codex: "[tui\nquiet = true\n" }, { codex: "hooks = { PreToolUse = [] }\n" }]) {

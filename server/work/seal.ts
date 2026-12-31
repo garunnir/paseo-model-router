@@ -1,7 +1,8 @@
 // The seal on orchestrators: an `orche` session runs no commands or code and, but on OpenCode, writes no files with a file tool,
 // whatever its mode and with or without a work page.
 // What it may not call is in `sealed-tools.json`. Claude, Codex and Antigravity ask `seal/pre-tool-use.mjs` before each call,
-// which refuses only in a session with the mark set here. OpenCode has no such hook and gets the same list in its settings.
+// which refuses only in a session with the mark set here. OpenCode gets the same list in its settings, as its hook
+// (`seal/opencode-guard.mjs`) runs in a server that sessions share, and does not know the mark.
 
 import { access } from "node:fs/promises";
 import path from "node:path";

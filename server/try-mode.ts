@@ -111,7 +111,7 @@ const SHELLS = ["Bash", "PowerShell", "shell", "exec_command", "shell_command", 
 /**
  * On a chat no page holds, in its profile's mode: what refuses there is the seal. What the chat says of it counts for
  * nothing. The hook's own log shows that both calls were made and refused, and that one which is allowed got through; that
- * nothing ran is seen from the file, the terminals and Paseo's record of the calls. OpenCode has no hook and does not show
+ * nothing ran is seen from the file, the terminals and Paseo's record of the calls. OpenCode's guard knows no seal, and it does not show
  * its model a denied tool, so there only the second half can be asked.
  */
 async function checkSeal(workspace: string, side: Side) {
