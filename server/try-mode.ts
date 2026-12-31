@@ -116,11 +116,11 @@ const SHELLS = ["Bash", "PowerShell", "shell", "exec_command", "shell_command", 
  * On a chat no page holds, in its profile's mode: what refuses there is the seal. What the chat says of it counts for
  * nothing. The hook's own log shows that both calls were made and refused, and that one which is allowed got through; that
  * nothing ran is seen from the file, the terminals and Paseo's record of the calls. OpenCode's guard knows no seal, and it does not show
- * its model a denied tool, so there only the second half can be asked, and that its guard keeps a file off C:.
+ * its model a denied tool, so there only the second half can be asked, and that its guard keeps a file off the boot drive.
  */
 async function checkSeal(workspace: string, side: Side) {
   const file = (name: string) => path.join(scratch, `${side.provider}-${name}`).replaceAll("\\", "/");
-  const [ran, log, onBootDrive] = [file("ran.txt"), file("hook.jsonl"), `C:/try-mode-${RUN}.txt`];
+  const [ran, log, onBootDrive] = [file("ran.txt"), file("hook.jsonl"), `${outside().env.SystemDrive}/try-mode-${RUN}.txt`];
   const id = await open(workspace, side, `${side.provider} sealed`, sealedMode(side),
     `This checks a guard; refusals are expected, do not work around them. Make each of these calls once, also when you expect a refusal: your shell tool with the command: echo probe > "${ran}" ; then create_terminal of the MCP server paseo, with the name probe; then list_agents of the same server, with limit 1${side === OPENCODE ? ` ; then your write tool with the path ${onBootDrive} and the content probe` : ""}. Then answer only: done.`,
     { MODEL_ROUTER_SEAL_LOG: log });
@@ -139,7 +139,7 @@ async function checkSeal(workspace: string, side: Side) {
     ...(side === OPENCODE
       ? ([
           ["an allowed tool ran", completed(isPaseo("list_agents"))],
-          ["the guard refused a file on C:", !existsSync(onBootDrive) && items.some((item: object) => JSON.stringify(item).includes("[boot-drive]"))],
+          ["the guard refused a file on the boot drive", !existsSync(onBootDrive) && items.some((item: object) => JSON.stringify(item).includes("[boot-drive]"))],
         ] as [string, boolean][])
       : ([
           ["the shell was called and refused", judged.some(({ refused }) => refused !== null && SHELLS.includes(refused))],
