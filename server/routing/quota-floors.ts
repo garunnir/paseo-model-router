@@ -14,7 +14,9 @@ export function resolveQuotaThresholds(
   const map = settings.quotaThresholdsByPool ?? {};
   const poolKey = quotaPoolKey(provider, model);
   const provKey = provider.toLowerCase();
-  const overrides = [map[poolKey], provKey !== poolKey ? map[provKey] : undefined];
+  // Colon-scoped sub-pools (antigravity:3p / antigravity:gemini) may inherit a legacy provider-level override,
+  // whereas distinct pools like `opencode-go` vs `opencode` have separate rows in settings and inherit global defaults directly.
+  const overrides = [map[poolKey], poolKey.startsWith(`${provKey}:`) ? map[provKey] : undefined];
   const pick = (kind: QuotaWindowKind): number => {
     for (const o of overrides) {
       const v = o?.[kind];
