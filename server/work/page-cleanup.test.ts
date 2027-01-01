@@ -4,10 +4,10 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { type LiveWorkspace, paseoDatabase, type PinSource } from "../paseo/workspace-pins.ts";
+import { type LiveWorkspace, paseoDatabase, type PinSource, type PinStream } from "../paseo/workspace-pins.ts";
 import { testOutside } from "../test-folder.ts";
-import { cancelRepinned, GRACE_MS, sweepWorkPages } from "./page-cleanup.ts";
-import { endWorkPage, namedPage, pagesFolder, readMark, readWorkPage, workIsOpen, writeWorkPage } from "./work-pages.ts";
+import { cancelOnRepin, cancelRepinned, GRACE_MS, sweepWorkPages } from "./page-cleanup.ts";
+import { clearMark, endWorkPage, namedPage, pagesFolder, readMark, readWorkPage, workIsOpen, writeWorkPage } from "./work-pages.ts";
 
 testOutside();
 const start = Date.UTC(2026, 11, 28);
@@ -122,6 +122,46 @@ test("expiry rechecks the daemon, the row, the revision and the mark after waits
   await writeFile(path.join(pagesFolder(), id + ".unpinned"), stamp);
   await sweep(24, async () => active);
   assert.ok(!workIsOpen(id));
+});
+
+test("a pin taken back before anybody looked cancels the grace, and the next unpin seen starts seven new days", async () => {
+  const workspaceId = "wks_briefly";
+  const page = { ...active, workspaceId };
+  await writeWorkPage(workspaceId, "overview");
+  save(page);
+  await sweep(0);
+  type Observer = Parameters<ReturnType<PinStream["observeWorkspaces"]>["subscribe"]>[0];
+  let observer: Observer | undefined;
+  let stopped = false;
+  const stream = { observeWorkspaces: () => ({ subscribe: (given: Observer) => { observer = given; } }) } as unknown as PinStream;
+  const stop = cancelOnRepin((_, follow) => { follow(stream); return () => { stopped = true; }; }, through(daemon));
+  const tell = (payload: object) => observer?.update({ type: "workspace_update", payload } as Parameters<Observer["update"]>[0]);
+  const settle = () => clearMark("wks_other"); // Changes of marks are made one after the other.
+
+  // What does not say pinned leaves the mark.
+  tell({ kind: "upsert", workspace: { id: workspaceId, pinnedAt: null } });
+  tell({ kind: "upsert", workspace: { id: workspaceId } });
+  tell({ kind: "upsert", workspace: { id: "wks_other", pinnedAt: stamp } });
+  tell({ kind: "remove", id: workspaceId });
+  await settle();
+  assert.equal(await readMark(workspaceId), stamp);
+
+  // Fifty seconds before the end it is pinned, twenty before it is not: each look at the state sees it unpinned.
+  const second = 1 / 86_400;
+  await cancelRepinned(through(daemon));
+  tell({ kind: "upsert", workspace: { id: workspaceId, pinnedAt: stamp } });
+  tell({ kind: "upsert", workspace: { id: workspaceId, pinnedAt: null } });
+  await settle();
+  await cancelRepinned(through(daemon));
+  await sweep(7);
+  assert.ok(workIsOpen(workspaceId));
+  assert.equal(await readMark(workspaceId), new Date(start + GRACE_MS).toISOString());
+  await sweep(14 - second);
+  assert.ok(workIsOpen(workspaceId));
+  await sweep(14);
+  assert.ok(!workIsOpen(workspaceId));
+  stop();
+  assert.ok(stopped);
 });
 
 test("the page of a named work is no workspace's: the sweep neither marks it, nor speaks of it, nor deletes it", async (t) => {

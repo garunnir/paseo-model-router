@@ -1,4 +1,4 @@
-// A short connection to the local daemon for what the plugin API cannot do, or not outside a hook.
+// Connections to the local daemon for what the plugin API cannot do, or not outside a hook.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -30,15 +30,37 @@ export async function daemonAddress(): Promise<string> {
   return listen;
 }
 
-export async function withDaemon<T>(clientId: string, use: (daemon: HostClient) => Promise<T>): Promise<T> {
+async function clientOf(clientId: string, reconnect: boolean): Promise<HostClient> {
   const listen = await daemonAddress();
   const password = outside().env.PASEO_PASSWORD?.trim();
-  const daemon = createHostClient(listen, {
+  return createHostClient(listen, {
     clientId,
     ...(password ? { password } : {}),
     connectTimeoutMs: 10_000,
-    reconnect: { enabled: false },
+    reconnect: { enabled: reconnect },
   });
+}
+
+/** A connection that stays and is made again when it is lost. `follow` gets it before it is connected, to subscribe. Returns stop(). */
+export function followDaemon(clientId: string, follow: (daemon: HostClient) => void, failed: (err: unknown) => void): () => void {
+  let stopped = false;
+  let daemon: HostClient | undefined;
+  const start = async () => {
+    const client = await clientOf(clientId, true);
+    if (stopped) return;
+    daemon = client;
+    follow(client);
+    await client.connect();
+  };
+  start().catch((err) => stopped || failed(err));
+  return () => {
+    stopped = true;
+    daemon?.close().catch(() => {});
+  };
+}
+
+export async function withDaemon<T>(clientId: string, use: (daemon: HostClient) => Promise<T>): Promise<T> {
+  const daemon = await clientOf(clientId, false);
   try {
     await daemon.connect();
     return await use(daemon);
