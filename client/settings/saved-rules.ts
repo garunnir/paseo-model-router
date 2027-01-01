@@ -1,4 +1,8 @@
-import type { ProfileRule } from "../../shared/policy.ts";
+import type { ProfileRule, RouterSettings } from "../../shared/policy.ts";
+
+/** The document to save after an edit. A key patched to undefined is left out: Paseo does not save a document that holds one. */
+export const withPatch = (values: RouterSettings, patch: Partial<RouterSettings>): RouterSettings =>
+  Object.fromEntries(Object.entries({ ...values, ...patch }).filter(([, value]) => value !== undefined)) as RouterSettings;
 
 /**
  * The list to save after an edit: the saved list, where the rules on screen take, in their order, the places of the
