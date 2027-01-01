@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { testFolder } from "../server/test-folder.ts";
-import { check, placesOf } from "./c-drive-check.mjs";
+import { check, placesOf, report } from "./c-drive-check.mjs";
 
 const SCRIPT = fileURLToPath(new URL("c-drive-check.mjs", import.meta.url));
 
@@ -35,6 +35,15 @@ describe("what is new on the boot drive", () => {
     const { changes, now } = await look(first.now);
     assert.deepEqual(changes.map(({ path: file, isNew, grown, files }) => [file, isNew, grown, files]), [[at("planted"), true, 500, 1], [at("cache"), false, 30, 2]]);
     assert.deepEqual((await look(now)).changes, []);
+  });
+  it("says so when more files hold fewer bytes", async () => {
+    const { put, places, look } = placeWith();
+    put("place/cache/a/1", 3_000_000);
+    const { now } = await look();
+    put("place/cache/a/1", 1);
+    put("place/cache/a/2", 1);
+    const result = await look(now);
+    assert.match(report(result, 1, places), /grown -3\.0 MB \(now 0\.0 MB, 2 files/);
   });
   it("follows no junction, neither in a place nor to one", async () => {
     const { home, put, look, at } = placeWith();
