@@ -12,27 +12,41 @@ const LIMITS = [
   /(?:^|\b(?:status(?: code)?|http|error|code)[\s:=(]*)429\b/i,
 ];
 
-// A provider that is busy for some seconds, though it says 429 or "rate limit" too. A bare 429 is not among them: nobody knows then.
+// A provider that is busy for a moment, though it says 429 or "rate limit" too. A bare 429 is not among them: nobody knows then.
 const BUSY = [
   /prefill_cap_refused|at capacity|(?:too|currently|temporarily) busy|busy right now|(?:high|heavy) (?:demand|load|traffic)|temporarily (?:limiting requests|rate.?limited)|not your usage limit/i,
   /would exceed your (?:account|organization)(?:'s)? rate limit/i,
-  // A limit on the pace, not on the amount.
-  /per[ -]?(?:minute|min\b|second|sec\b)/i,
-  /(?:try again|retry) (?:in|after) (?:\d+(?:\.\d+)? ?(?:ms|s|sec(?:ond)?s?)\b|a (?:moment|minute|few seconds))/i,
+  /(?:try again|retry|resets?) (?:in|after) (?:\d+(?:\.\d+)? ?ms\b|a (?:moment|minute|few (?:seconds|moments)))/i,
 ];
-// Words of a quota that is spent, whatever else the message says. A limit on the pace is none, also when the turn "hit" it.
-const SPENT = [
-  /(?<!not your )usage.?limit|(?<!disk )quota(?!.{0,160}per[ -]?(?:min|sec))/i,
+// So soon only a limit on the pace is over, unless the message calls it a quota.
+const SHORT_MS = 5 * 60_000;
+// A limit on the pace, not on the amount. Beside a limit by the day it says nothing: both may be refused at once.
+const PACE = [/(?:per[ _-]?|(?:requests|tokens) ?\/ ?)(?:minute|min\b|second|sec\b)/i, /\b[RT]PM\b/];
+const PER_DAY = /per[ _-]?day/i;
+// Words of an amount that is used up, wherever they stand, unless the same text names a pace.
+const AMOUNT = [
+  /(?<!not your )usage.?limit|(?<!disk )quota/i,
   /(?:hit|reached) your (?!.{0,20}(?:rate|minute|second)).{0,20}limit/i,
-  /(?:hour|daily|weekly|monthly|session|spend(?:ing)?|opus|sonnet|fable) limit (?:has been )?reached/i,
+];
+// Spent, whatever else the message says.
+const SPENT = [
+  /insufficient.?quota/i,
+  /(?:hour|daily|weekly|monthly|session|spend(?:ing)?|opus|sonnet|fable) limit/i,
   /out of credits|insufficient (?:credits|balance)|credit balance is too low/i,
 ];
 
 interface TurnError { message: string; code?: string }
-const says = (words: readonly RegExp[], { message, code = "" }: TurnError) => words.some((word) => word.test(code) || word.test(message));
+const matches = (words: readonly RegExp[], text: string) => words.some((word) => word.test(text));
+const says = (words: readonly RegExp[], { message, code = "" }: TurnError) => matches(words, code) || matches(words, message);
+const namesPace = (text: string) => matches(PACE, text) && !PER_DAY.test(text);
+const isSpent = (text: string) => matches(SPENT, text) || (matches(AMOUNT, text) && !namesPace(text));
 
-/** The provider refused the turn for some seconds only: its quota is not spent. */
-export const isBusyError = (error: TurnError): boolean => says(BUSY, error) && !says(SPENT, error);
+/** The provider refused the turn for a moment only: its quota is not spent. */
+export function isBusyError(error: TurnError): boolean {
+  const { message, code = "" } = error;
+  if (isSpent(message) || isSpent(code)) return false;
+  return says(BUSY, error) || namesPace(message) || namesPace(code) || (resetSpanMs(message) ?? Infinity) <= SHORT_MS;
+}
 
 /** The provider's own words, across Claude, Codex, Antigravity and OpenCode. */
 export const isLimitError = (error: TurnError): boolean => says(LIMITS, error) && !isBusyError(error);
