@@ -14,14 +14,16 @@ const LIMITS = [
 
 // A provider that is busy for some seconds, though it says 429 or "rate limit" too. A bare 429 is not among them: nobody knows then.
 const BUSY = [
-  /prefill_cap_refused|at capacity|temporarily (?:limiting requests|rate.?limited)|not your usage limit/i,
+  /prefill_cap_refused|at capacity|(?:too|currently|temporarily) busy|busy right now|(?:high|heavy) (?:demand|load|traffic)|temporarily (?:limiting requests|rate.?limited)|not your usage limit/i,
   /would exceed your (?:account|organization)(?:'s)? rate limit/i,
-  /(?:requests|tokens)[ -]per[ -]min(?:ute)?\b/i,
-  /(?:try again|retry) (?:in|after) \d+(?:\.\d+)? ?(?:ms|s|sec(?:ond)?s?)\b/i,
+  // A limit on the pace, not on the amount.
+  /per[ -]?(?:minute|min\b|second|sec\b)/i,
+  /(?:try again|retry) (?:in|after) (?:\d+(?:\.\d+)? ?(?:ms|s|sec(?:ond)?s?)\b|a (?:moment|minute|few seconds))/i,
 ];
-// Words of a quota that is spent, whatever else the message says.
+// Words of a quota that is spent, whatever else the message says. A limit on the pace is none, also when the turn "hit" it.
 const SPENT = [
-  /(?<!not your )usage.?limit|(?<!disk )quota|(?:hit|reached) your .{0,20}limit/i,
+  /(?<!not your )usage.?limit|(?<!disk )quota(?!.{0,160}per[ -]?(?:min|sec))/i,
+  /(?:hit|reached) your (?!.{0,20}(?:rate|minute|second)).{0,20}limit/i,
   /(?:hour|daily|weekly|monthly|session|spend(?:ing)?|opus|sonnet|fable) limit (?:has been )?reached/i,
   /out of credits|insufficient (?:credits|balance)|credit balance is too low/i,
 ];
