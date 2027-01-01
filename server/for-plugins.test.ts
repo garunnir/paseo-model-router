@@ -108,16 +108,19 @@ describe("the usage they share", () => {
     let now = 0;
     const { call, world } = start(["direct_claude"], () => now);
     const spent = (ageMs: number) => async () => ({ providers: [{ providerId: "claude", fetchedAt: new Date(Date.now() - ageMs).toISOString(), ...left(0) }] });
-    const launch = async () => Boolean((await call("pick.fallback", { labels: { mr: "dev:delegated" }, spent: [] })).launch);
-    world.usage = spent(30_000);
-    assert.deepEqual([await launch(), asked], [false, []]);
-    world.usage = spent(61_000);
-    refreshed = async () => JSON.stringify([{ sourceId: "claude", fetchedAt: new Date().toISOString(), report: left(50) }]);
+    const launch = async (ask = call) => Boolean((await ask("pick.fallback", { labels: { mr: "dev:delegated" }, spent: [] })).launch);
+    const recent = start(["direct_claude"]);
+    recent.world.usage = spent(30_000);
+    assert.deepEqual([await launch(recent.call), asked], [false, []]);
+    world.usage = spent(90_000);
+    refreshed = async () => JSON.stringify([{ sourceId: "claude", fetchedAt: new Date(Date.now() - 80_000).toISOString(), report: left(50) }]);
     now = 20_000;
     // Who reads the candidates decides by itself when to ask anew.
     await call("pick.candidates");
     assert.deepEqual(asked, []);
     assert.deepEqual([await launch(), await launch(), asked], [true, true, [REFRESH]]);
+    // Spent again since, and nobody can be asked.
+    world.usage = spent(61_000);
     refreshed = async () => { throw new Error("timed out"); };
     now = 90_000;
     assert.deepEqual([await launch(), await launch(), asked.length], [false, false, 2]);
@@ -134,6 +137,22 @@ describe("the usage they share", () => {
     refreshed = async () => JSON.stringify([{ sourceId: "claude", fetchedAt: old.fetchedAt, report: left(0) }, { sourceId: "codex", fetchedAt: at(1_000), report: left(0) }]);
     await call("usage.read", { refresh: true });
     assert.deepEqual([await next(), asked.length], [null, 2]);
+  });
+  it("an asking that brings older figures of a provider undoes its newer ones for nobody", async () => {
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const [claude, codexNow] = [{ fetchedAt: at(-120_000), ...left(0) }, { fetchedAt: at(0), ...left(0) }];
+    refreshed = async () => JSON.stringify([{ sourceId: "claude", fetchedAt: claude.fetchedAt, report: left(0) }, { sourceId: "codex", fetchedAt: at(-90_000), report: left(80) }]);
+    let now = 0;
+    const { call, world } = start(["direct_claude", "codex_luna"], () => now);
+    world.usage = async () => ({ providers: [{ providerId: "claude", ...claude }, { providerId: "codex", ...codexNow }] });
+    const next = async () => (await call("pick.fallback", { labels: { mr: "dev:delegated" }, spent: [] })).launch;
+    const codexLeft = async (input = {}) => (await call("usage.read", input)).providers.find(({ providerId }: any) => providerId === "codex").windows[0].remainingPct;
+    assert.deepEqual([await next(), await next(), asked], [null, null, [REFRESH]]);
+    // Nor for who reads what is kept, waits for the same asking, or reads Paseo's own figures later.
+    assert.deepEqual([await codexLeft(), ...(await Promise.all([codexLeft({ refresh: true }), codexLeft()]))], [0, 0, 0]);
+    world.usage = async () => ({ providers: [{ providerId: "claude", ...claude }, { providerId: "codex", fetchedAt: at(-90_000), ...left(80) }] });
+    now = 20_000;
+    assert.deepEqual([await codexLeft(), await next()], [0, null]);
   });
   it("a refresh that fails is answered with Paseo's last figures and says so", async () => {
     refreshed = async () => { throw new Error("timed out"); };
