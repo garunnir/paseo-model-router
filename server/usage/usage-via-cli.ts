@@ -1,6 +1,7 @@
 // Usage read through the paseo binary, for code without a daemon connection.
 
 import { outside } from "../outside.ts";
+import { REFRESH_TIMEOUT_MS } from "../paseo/daemon-state.ts";
 import { normalizeUsageReports } from "./normalize.ts";
 
 export async function fetchUsageViaCli(paseoHome: string, refresh: boolean): Promise<{
@@ -21,7 +22,7 @@ export async function fetchUsageViaCli(paseoHome: string, refresh: boolean): Pro
 
   if (refresh) {
     try {
-      const raw = await runUsage(true, 15_000);
+      const raw = await runUsage(true, REFRESH_TIMEOUT_MS);
       return { usage: normalizeUsageReports(raw), warnings };
     } catch {
       warnings.push("paseo usage --refresh failed or timed out; fell back to cached usage.");

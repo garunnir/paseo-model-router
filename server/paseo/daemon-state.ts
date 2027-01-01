@@ -60,10 +60,13 @@ export interface UsageReading {
   refreshed: boolean;
 }
 
+/** Codex alone was seen to take over 9 seconds. */
+export const REFRESH_TIMEOUT_MS = 45_000;
+
 let refreshing: Promise<NormalizedUsageProvider[]> | undefined;
 /** Asks every provider anew, which takes seconds: who asks meanwhile gets the same answer. Empty = it failed. */
 function refreshedUsage(): Promise<NormalizedUsageProvider[]> {
-  refreshing ??= outside().run(outside().paseoBin, ["usage", "--json", "--refresh"], { timeout: 15_000 })
+  refreshing ??= outside().run(outside().paseoBin, ["usage", "--json", "--refresh"], { timeout: REFRESH_TIMEOUT_MS })
     .then(({ stdout }) => (stdout.trim().startsWith("[") ? normalizeUsageReports(JSON.parse(stdout)) : []))
     .catch(() => [])
     .finally(() => { refreshing = undefined; });

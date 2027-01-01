@@ -23,3 +23,30 @@ test("SDK listUsage shape normalizes identically to CLI usage shape", () => {
   assert.equal(claudeEval.minRemainingPct, 70);
   assert.equal(gemEval.minRemainingPct, 20);
 });
+
+test("a window whose reset has passed since the reading is full, and the others stay as read", () => {
+  const at = Date.parse("2026-12-31T13:00:00Z");
+  for (const refresh of ["automatic", "manual"]) {
+    const usage = normalizeUsageReports([{ sourceId: "claude", refresh, fetchedAt: "2026-12-31T12:50:00Z", report: { status: "available", windows: [
+      { id: "five_hour", label: "Session", remainingPct: 0, resetsAt: "2026-12-31T13:00:00Z", durationSeconds: 18_000 },
+      { id: "weekly", label: "Weekly", remainingPct: 60, resetsAt: "2027-01-03T05:00:00Z", durationSeconds: 604_800 },
+    ] } }]);
+    const seen = (nowMs: number) => {
+      const { remaining, limiting } = matchQuotaWindows("claude", "claude-opus-5-6", usage, nowMs);
+      return [remaining.fiveHour, limiting.fiveHour?.resetsAt, remaining.weekly];
+    };
+    assert.deepEqual(seen(at - 1), [0, "2026-12-31T13:00:00Z", 60]);
+    assert.deepEqual(seen(at), [100, null, 60]);
+  }
+});
+
+test("any model family that Claude limits apart is limited by its own weekly window alone", () => {
+  const usage = normalizeUsageReports({ providers: [{ providerId: "claude", status: "available", windows: [
+    { id: "weekly", label: "Weekly", remainingPct: 80 },
+    { id: "weekly_model_fable", label: "Weekly · Fable", remainingPct: 30 },
+    { id: "weekly_model_haiku", label: "Weekly · Haiku", remainingPct: 20 },
+    { id: "weekly_model_new_kind", label: "Weekly · New Kind", remainingPct: 10 },
+  ] }] });
+  const left = (model: string | null) => matchQuotaWindows("claude", model, usage, NOW).remaining.weekly;
+  assert.deepEqual(["claude-fable-5-2", "claude-haiku-5-5", "claude-new-kind-1", "claude-opus-5-6", null].map(left), [30, 20, 10, 80, 80]);
+});

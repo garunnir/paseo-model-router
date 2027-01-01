@@ -10,12 +10,14 @@ export function answerPlugins(server: PluginServerContext, shared: SharedUsage):
   const home = outside().paseoHome;
   type Paseo = Parameters<SharedUsage["read"]>[0];
   const usageFor = (paseo: Paseo, refresh?: boolean) => ({ usage: shared.read(paseo, { refresh }).then(({ usage }) => usage) });
+  /** For a pick, which the quota decides. Who reads the candidates decides on it by itself and says when to ask anew. */
+  const forPick = (paseo: Paseo, refresh?: boolean) => ({ ...usageFor(paseo, refresh), ...(refresh ? {} : { heldBack: () => shared.forHeldBack(paseo) }) });
 
-  server.handle(pickAssistantRpc, ({ refresh }, { paseo }) => pasPickAssistant(paseo, home, usageFor(paseo, refresh)));
-  server.handle(pickReviewerRpc, ({ reviewOf, refresh }, { paseo }) => findReviewer(paseo, home, reviewOf, usageFor(paseo, refresh)));
-  server.handle(pickFallbackRpc, ({ refresh, ...work }, { paseo }) => findFallback(paseo, home, work, usageFor(paseo, refresh)));
+  server.handle(pickAssistantRpc, ({ refresh }, { paseo }) => pasPickAssistant(paseo, home, forPick(paseo, refresh)));
+  server.handle(pickReviewerRpc, ({ reviewOf, refresh }, { paseo }) => findReviewer(paseo, home, reviewOf, forPick(paseo, refresh)));
+  server.handle(pickFallbackRpc, ({ refresh, ...work }, { paseo }) => findFallback(paseo, home, work, forPick(paseo, refresh)));
   server.handle(pickCandidatesRpc, async ({ refresh }, { paseo }) => ({ candidates: await readPasCandidates(paseo, home, usageFor(paseo, refresh)) }));
-  server.handle(pickDraftRpc, ({ refresh }, { paseo }) => pickDraft(paseo, home, usageFor(paseo, refresh)));
+  server.handle(pickDraftRpc, ({ refresh }, { paseo }) => pickDraft(paseo, home, forPick(paseo, refresh)));
   server.handle(readUsageRpc, async ({ refresh }, { paseo }) => {
     const { usage, refreshed } = await shared.read(paseo, { refresh });
     return { refreshed, providers: usage };
