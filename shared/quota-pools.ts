@@ -123,12 +123,11 @@ export function selectWindowsForPool(
 
   if (pool === "claude") {
     const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const matched = windows.filter(({ id }) => {
-      // One per model family that Claude limits apart, whichever it is.
-      const family = /^weekly_model_(.+)$/i.exec(id)?.[1];
-      return family ? words(model ?? "").includes(words(family)) : /^(?:five_hour|weekly)$/i.test(id);
-    });
-    return matched.length > 0 ? matched : [...windows];
+    // One per model family that Claude limits apart, whichever it is. That of another family never limits this model.
+    const familyOf = ({ id }: NormalizedUsageWindow) => /^weekly_model_(.+)$/i.exec(id)?.[1];
+    const own = windows.filter((w) => words(model ?? "").includes(words(familyOf(w) ?? "")));
+    const known = own.filter((w) => familyOf(w) || /^(?:five_hour|weekly)$/i.test(w.id));
+    return known.length > 0 ? known : own;
   }
 
   return [...windows];

@@ -112,6 +112,7 @@ describe("the usage they share", () => {
     world.usage = spent(30_000);
     assert.deepEqual([await launch(), asked], [false, []]);
     world.usage = spent(61_000);
+    refreshed = async () => JSON.stringify([{ sourceId: "claude", fetchedAt: new Date().toISOString(), report: left(50) }]);
     now = 20_000;
     // Who reads the candidates decides by itself when to ask anew.
     await call("pick.candidates");
@@ -120,6 +121,19 @@ describe("the usage they share", () => {
     refreshed = async () => { throw new Error("timed out"); };
     now = 90_000;
     assert.deepEqual([await launch(), await launch(), asked.length], [false, false, 2]);
+  });
+  it("what was read of a provider after the last asking is not undone by it", async () => {
+    const { call, world } = start(["direct_claude", "codex_luna"]);
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const old = { providerId: "claude", fetchedAt: at(-120_000), ...left(0) };
+    // Claude says nothing new when asked; Codex has 80 % then, and is spent by the next reading.
+    refreshed = async () => JSON.stringify([{ sourceId: "claude", fetchedAt: old.fetchedAt, report: left(0) }, { sourceId: "codex", fetchedAt: at(0), report: left(80) }]);
+    world.usage = async () => ({ providers: [old, { providerId: "codex", fetchedAt: at(-120_000), ...left(0) }] });
+    const next = async () => (await call("pick.fallback", { labels: { mr: "dev:delegated" }, spent: [] })).launch?.provider ?? null;
+    assert.equal(await next(), "codex/gpt-6-luna");
+    refreshed = async () => JSON.stringify([{ sourceId: "claude", fetchedAt: old.fetchedAt, report: left(0) }, { sourceId: "codex", fetchedAt: at(1_000), report: left(0) }]);
+    await call("usage.read", { refresh: true });
+    assert.deepEqual([await next(), asked.length], [null, 2]);
   });
   it("a refresh that fails is answered with Paseo's last figures and says so", async () => {
     refreshed = async () => { throw new Error("timed out"); };

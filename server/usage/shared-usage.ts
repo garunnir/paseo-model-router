@@ -14,8 +14,19 @@ const WAIT_MS = 10_000;
 export interface SharedUsage {
   /** Rejects when no usage can be read. `refresh` = have the providers asked anew; `live` = not the kept reading, though one under way will do. */
   read(paseo: PaseoApi, asked?: { refresh?: boolean; live?: boolean }): Promise<UsageReading>;
-  /** What the providers say now, for a pick that an old reading keeps somebody from (`routing/held-back.ts`). They are asked once a minute at most; null = no answer, or not in time. */
-  forHeldBack(paseo: PaseoApi): Promise<NormalizedUsageProvider[] | null>;
+  /** What the providers say now, for a pick that an old reading keeps somebody from (`routing/held-back.ts`). They are asked once a minute at most.
+   * Of each provider the newest is given, `known` or what it says now: another reading may have come after the last asking. */
+  forHeldBack(paseo: PaseoApi, known: readonly NormalizedUsageProvider[]): Promise<NormalizedUsageProvider[]>;
+}
+
+/** Of each provider the reports that were read last; `asked` where nobody says when. A provider can have several, one per account. */
+function newestOf(known: readonly NormalizedUsageProvider[], asked: readonly NormalizedUsageProvider[]): NormalizedUsageProvider[] {
+  const of = (reports: readonly NormalizedUsageProvider[], id: string) => reports.filter(({ providerId }) => providerId === id);
+  const readAt = (reports: readonly NormalizedUsageProvider[]) => Math.max(0, ...reports.map(({ fetchedAt }) => Date.parse(fetchedAt ?? "") || 0));
+  return [...new Set([...known, ...asked].map(({ providerId }) => providerId))].flatMap((id) => {
+    const [before, now] = [of(known, id), of(asked, id)];
+    return now.length > 0 && readAt(now) >= readAt(before) ? now : before;
+  });
 }
 
 export function createSharedUsage(now: () => number = Date.now): SharedUsage {
@@ -38,14 +49,15 @@ export function createSharedUsage(now: () => number = Date.now): SharedUsage {
       reading.then(ended, () => ended());
       return reading;
     },
-    forHeldBack(paseo) {
+    async forHeldBack(paseo, known) {
       if (!lastAsked || now() - lastAsked.at >= HELD_BACK_MS) {
         const usage = shared.read(paseo, { refresh: true }).then(({ usage, refreshed }) => (refreshed ? usage : null), () => null);
         lastAsked = { usage, at: now() };
       }
       let timer: NodeJS.Timeout;
       const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, WAIT_MS, null); });
-      return Promise.race([lastAsked.usage, late]).finally(() => clearTimeout(timer));
+      const asked = await Promise.race([lastAsked.usage, late]).finally(() => clearTimeout(timer));
+      return newestOf(known, asked ?? []);
     },
   };
   return shared;

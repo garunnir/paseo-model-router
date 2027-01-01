@@ -49,4 +49,8 @@ test("any model family that Claude limits apart is limited by its own weekly win
   ] }] });
   const left = (model: string | null) => matchQuotaWindows("claude", model, usage, NOW).remaining.weekly;
   assert.deepEqual(["claude-fable-5-2", "claude-haiku-5-5", "claude-new-kind-1", "claude-opus-5-6", null].map(left), [30, 20, 10, 80, 80]);
+  // Also when Claude names no window for all models: then nothing is known of the others.
+  const haikuAlone = normalizeUsageReports({ providers: [{ providerId: "claude", status: "available", windows: [{ id: "weekly_model_haiku", label: "Weekly · Haiku", remainingPct: 0 }] }] });
+  const of = (model: string | null) => { const { status, remaining } = matchQuotaWindows("claude", model, haikuAlone, NOW); return [status, remaining.weekly]; };
+  assert.deepEqual(["claude-haiku-5-5", "claude-opus-5-6", null].map(of), [["available", 0], ["unknown", null], ["unknown", null]]);
 });

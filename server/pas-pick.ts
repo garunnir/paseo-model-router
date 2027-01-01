@@ -20,7 +20,7 @@ import { matchQuotaPool } from "./usage/remaining.ts";
  * `usage` = reports the caller has or is reading, in any shape `normalizeUsageReports` takes; else those at hand. `heldBack` has
  * the providers asked anew, when an old reading keeps somebody from work.
  */
-interface Asked { usage?: unknown; heldBack?: () => Promise<NormalizedUsageProvider[] | null> }
+interface Asked { usage?: unknown; heldBack?: (known: NormalizedUsageProvider[]) => Promise<NormalizedUsageProvider[]> }
 
 /** What every pick here is chosen from. The policy is read after the waits, so the answer is of the one saved then. */
 async function routerState(paseo: PaseoApi, home: string, { usage, heldBack }: Asked = {}) {
@@ -35,7 +35,7 @@ async function routerState(paseo: PaseoApi, home: string, { usage, heldBack }: A
   /** The provider a user-made one is built on; null for Paseo's own. */
   const baseOf = (provider: string) => (config.providers?.[provider] as { extends?: string } | undefined)?.extends ?? null;
   const state = { profiles, disabledProviders, usage: normalizeUsageReports(reports), urgentPool: urgent.activePoolKey, baseOf };
-  if (heldBack && isHeldByOldReading(state, saved())) state.usage = (await heldBack()) ?? state.usage;
+  if (heldBack && isHeldByOldReading(state, saved())) state.usage = await heldBack(state.usage);
   return { ...state, settings: saved() };
 }
 

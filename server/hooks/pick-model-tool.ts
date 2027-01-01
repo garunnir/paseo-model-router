@@ -132,7 +132,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
           .refresh()
           .catch(() => null),
       ]);
-      if (!input.refreshUsage && isHeldByOldReading(state, before)) state.usage = (await shared.forHeldBack(context.paseo)) ?? state.usage;
+      if (!input.refreshUsage && isHeldByOldReading(state, before)) state.usage = await shared.forHeldBack(context.paseo, state.usage);
       const caller = callerRefetch && { ...callerRefetch.agent, background: context.agent.background };
       // An orchestrator builds nothing itself, but whoever hands over is to know of a passed kill line.
       const readsOnly = input.category === "orche" || Boolean(input.readOnly) || input.role === "reader";
