@@ -4,6 +4,7 @@ import type { Category } from "../../shared/policy.ts";
 import type { RouteAnswer } from "../../shared/route.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaRemaining } from "../../shared/usage.ts";
 import { KIND_LABEL, ROLE_LABEL, ROLES } from "../labels.ts";
+import { restText } from "../schedule-text.ts";
 import { FONT_SMALL, mutedText } from "./form-style.ts";
 import type { PolicyForm } from "./policy-form.ts";
 
@@ -24,7 +25,7 @@ function formatDecisionLine(decision: RouteAnswer): string {
 
 function decisionHint(decision: RouteAnswer): string | undefined {
   const first = decision.picks[0];
-  if (!first) return undefined;
+  if (!first) return decision.nextAvailableAt && restText({ active: false, nextChangeAt: Date.parse(decision.nextAvailableAt) }, Date.now());
   const summary = formatRemainingSummary(first.remaining) ?? "사용량 미확인";
   const fellBack = first.outsideRole ? " · 역할 밖 대체" : "";
   const emerg = first.emergencyFallback ? " · 모든 후보가 하한 이하라 잔여 최대 후보를 반환" : "";

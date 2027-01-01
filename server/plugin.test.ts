@@ -277,6 +277,26 @@ describe("pick_model", () => {
     assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings", "labels"]);
     assert.doesNotMatch(JSON.stringify(result), /opus/i);
   });
+  it("who rests by schedule is passed over, works when named, and when all rest the answer says until when", async () => {
+    const at = (ms: number) => new Date(ms).toISOString();
+    const end = Math.floor(Date.now() / 60_000) * 60_000 + 2 * 3_600_000;
+    const start2 = end - 4 * 3_600_000;
+    const rest = { mode: "block" as const, windows: [{ days: [new Date(start2).getUTCDay()], start: at(start2).slice(11, 16), end: at(end).slice(11, 16), timezone: "UTC" as const }] };
+    const plugin = start({ policy: { schedules: { opus: rest } } });
+    const { text, structuredContent } = await plugin.pick({});
+    assert.deepEqual([structuredContent.picks[0].profileId, structuredContent.warnings, "nextAvailableAt" in structuredContent], ["neon", [], false]);
+    assert.doesNotMatch(text, /Opus/);
+    const named = await plugin.pick({ staff: "Opus 5.6" });
+    assert.deepEqual([named.isError, named.structuredContent.picks[0].profileId], [false, "opus"]);
+    assert.match(named.text, /Warnings: Opus is resting on its schedule, back at .*asked for by name/);
+    const nobody = await start({ policy: { schedules: { opus: rest, neon: rest, astra: rest } } }).pick({});
+    assert.deepEqual([nobody.isError, nobody.structuredContent.picks, nobody.structuredContent.nextAvailableAt], [true, [], at(end)]);
+    assert.match(nobody.text, /The first to be back from rest: 20/);
+    // The screens: each profile with its state, and no chat is taken off a model that rests.
+    const preview = PreviewSnapshotSchema.parse(await plugin.call("router.preview", {}));
+    assert.deepEqual(preview.rows.dev.map(({ schedule }) => schedule), [{ active: false, nextChangeAt: end }, null, null]);
+    assert.deepEqual(preview.takeovers, []);
+  });
   it("an answer holds the labels the new agent is to carry, as text too", async () => {
     const plugin = start({});
     const labels = async (input: object) => {

@@ -17,7 +17,7 @@ interface Held {
 }
 
 interface Told {
-  /** Changes we were told of: the policy saved (as this client hears of it), Paseo's config written, a pool mobilized or not any more, the usage fetched again. */
+  /** Changes we were told of: the policy saved (as this client hears of it), Paseo's config written, a pool mobilized or not any more, the usage fetched again, a schedule turned. */
   changes: number;
   /** The saved policy as this client holds it. */
   revision: string | null;
@@ -87,6 +87,20 @@ export function changed(queryClient: QueryClient): void {
   void queryClient
     .cancelQueries({ queryKey: PREVIEW_KEY })
     .then(() => queryClient.invalidateQueries({ queryKey: PREVIEW_KEY }, { cancelRefetch: false }));
+}
+
+/** In how many ms a schedule turns that `shown` tells of, a second late to be past it; null = none does. Past already = the server's clock is behind ours. */
+export function untilScheduleTurns(shown: PreviewSnapshot | undefined, nowMs: number): number | null {
+  const turns = shown?.effectiveRows.flatMap(({ schedule }) => schedule?.nextChangeAt ?? []) ?? [];
+  if (turns.length === 0) return null;
+  const next = Math.min(...turns);
+  return next > nowMs ? next - nowMs + 1000 : 15_000;
+}
+
+/** A schedule told of in `shown` has turned, which is a change like any other. Every screen waits for it by itself: the first one tells. */
+export function scheduleTurned(queryClient: QueryClient, shown: PreviewSnapshot): void {
+  const held = queryClient.getQueryState<Held>(PREVIEW_KEY)?.data;
+  if (held?.answer === shown && held.asked === toldOf(queryClient).changes) changed(queryClient);
 }
 
 /** The screens hold the policy as saved under `revision`. Hearing of another one is a change like any other. */

@@ -14,7 +14,7 @@ import {
   urgentChangedSubscription,
 } from "../shared/contracts.ts";
 import { EMPTY_ROSTER, type Roster } from "../shared/staff/roster.ts";
-import { changed, previewQuery, type ProfileRows, profileRows, savedAs } from "./preview-rows.ts";
+import { changed, previewQuery, type ProfileRows, profileRows, savedAs, scheduleTurned, untilScheduleTurns } from "./preview-rows.ts";
 import { limitModelRows } from "./web/model-rows.ts";
 
 /** The saved roster; line names without pictures until it has loaded. */
@@ -40,7 +40,15 @@ export function useProfileRows(staleTime = 60_000): ProfileRows {
     enabled: policy.status !== "loading",
     staleTime,
   });
-  return profileRows(queryClient, revision);
+  const rows = profileRows(queryClient, revision);
+  const { shown } = rows;
+  useEffect(() => {
+    const wait = untilScheduleTurns(shown, Date.now());
+    if (!shown || wait === null) return;
+    const timer = setTimeout(() => scheduleTurned(queryClient, shown), wait);
+    return () => clearTimeout(timer);
+  }, [queryClient, shown]);
+  return rows;
 }
 
 /** Keeps Paseo's model lists on the models the server names. Mounted with every composer. */

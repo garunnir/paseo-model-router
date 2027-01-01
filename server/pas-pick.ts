@@ -3,9 +3,10 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { Launch, PasBlockedReason, PasCandidate, PasWindowKind, PasWindowState } from "../shared/for-plugins.ts";
 import { quotaPoolKey, selectWindowsForPool } from "../shared/quota-pools.ts";
-import { type RoutePick, toAnswer } from "../shared/route.ts";
+import { firstBack, type RoutePick, toAnswer } from "../shared/route.ts";
 import { labeledReadOnly, sessionCategory } from "../shared/session-category.ts";
 import type { NormalizedUsageProvider, NormalizedUsageWindow } from "../shared/usage.ts";
+import { isResting } from "../shared/verdict.ts";
 import { loadSettings } from "./paseo/policy-file.ts";
 import { evaluateProfiles } from "./routing/profile-rows.ts";
 import { modelFamily } from "./routing/provider-traits.ts";
@@ -36,15 +37,15 @@ export async function pickAssistant(paseo: PaseoApi, home: string) {
 
 /** The same as a session is created with. */
 export async function pasPickAssistant(paseo: PaseoApi, home: string, asked?: Asked) {
-  const { picks, warnings } = selectModels({ ...(await routerState(paseo, home, asked)), category: "orche", role: "primary", count: 1 });
-  return { launch: picks[0]?.model ? launchOf(picks[0], {}, false) : null, warnings };
+  const { picks, warnings, nextAvailableAt } = selectModels({ ...(await routerState(paseo, home, asked)), category: "orche", role: "primary", count: 1 });
+  return { launch: picks[0]?.model ? launchOf(picks[0], {}, false) : null, warnings, nextAvailableAt };
 }
 
 /** Everybody a development chat that opens with a draft may be made with, best first. The asker says what kind of session it is. */
 export async function pickDraft(paseo: PaseoApi, home: string, asked?: Asked) {
   const state = await routerState(paseo, home, asked);
-  const { picks, warnings } = selectModels({ ...state, category: "dev", role: "primary", count: Math.max(1, state.profiles.length) });
-  return { launches: picks.filter(({ model }) => model).map((pick) => launchOf(pick, {}, false)), warnings };
+  const { picks, warnings, nextAvailableAt } = selectModels({ ...state, category: "dev", role: "primary", count: Math.max(1, state.profiles.length) });
+  return { launches: picks.filter(({ model }) => model).map((pick) => launchOf(pick, {}, false)), warnings, nextAvailableAt };
 }
 
 /** `provider/model` in its two parts; a bare model has provider "". */
@@ -67,38 +68,49 @@ function launchOf({ provider, model, modeId, thinkingOptionId, options = {} }: R
 
 /**
  * Who reviews what `reviewOf` (`provider/model`) made, as `pick_model` answers for an advisor that only reads. `independent` = of
- * another model family than the maker; null = nobody can be started.
+ * another model family than the maker; no `launch` = nobody can be started.
  */
-export async function pasPickReviewer(paseo: PaseoApi, home: string, reviewOf: string, asked?: Asked) {
+export async function findReviewer(paseo: PaseoApi, home: string, reviewOf: string, asked?: Asked) {
   const author = parts(reviewOf);
-  const [pick] = selectModels({ ...(await routerState(paseo, home, asked)), category: "dev", role: "advisor", author, readOnly: true, count: 1 }).picks;
-  if (!pick?.model) return null;
+  const { picks: [pick], nextAvailableAt } = selectModels({ ...(await routerState(paseo, home, asked)), category: "dev", role: "advisor", author, readOnly: true, count: 1 });
+  if (!pick?.model) return { launch: null, independent: false, nextAvailableAt };
   return {
     launch: launchOf(pick, { mr: "dev:reviewer" }, true),
     independent: modelFamily(pick.provider, pick.model) !== modelFamily(author.provider, author.model),
   };
 }
 
+/** The same for a caller that loads this file: null = nobody. */
+export async function pasPickReviewer(...asked: Parameters<typeof findReviewer>) {
+  const { launch, independent } = await findReviewer(...asked);
+  return launch && { launch, independent };
+}
+
 /**
  * Who goes on with the work of a session whose provider has no quota left: somebody of the category and kind its labels name,
  * which the new session keeps. `spent` = the models (`provider/model`) that refused this work; nobody of their quota pools is
  * taken, whatever the usage says, nor anybody at the floor. `reviewOf` = the work is a review of what this model made, so only
- * another model family will do. Null = nobody.
+ * another model family will do. No `launch` = nobody.
  */
-export async function pasPickFallback(paseo: PaseoApi, home: string, { labels, spent, reviewOf }: { labels: Record<string, string>; spent: string[]; reviewOf?: string }, asked?: Asked) {
+export async function findFallback(paseo: PaseoApi, home: string, { labels, spent, reviewOf }: { labels: Record<string, string>; spent: string[]; reviewOf?: string }, asked?: Asked) {
   const state = await routerState(paseo, home, asked);
   const pools = new Set(spent.map(parts).map(({ provider, model }) => quotaPoolKey(provider, model)));
   const readOnly = labeledReadOnly({ labels });
   const author = reviewOf === undefined ? undefined : parts(reviewOf);
-  const pick = selectModels({
+  const { picks, resting } = selectModels({
     // Every candidate: the conditions below may turn down any number of the first ones.
     ...state, category: sessionCategory({ labels }), role: readOnly ? "advisor" : "primary", author, readOnly, count: Math.max(1, state.profiles.length),
-  }).picks.find(({ provider, model, modeId, emergencyFallback }) =>
+  });
+  const canTake = ({ provider, model, modeId, emergencyFallback }: RoutePick) =>
     model && !emergencyFallback && !pools.has(quotaPoolKey(provider, model)) &&
     // Work that only reads never moves to a mode that writes.
-    (!readOnly || modeId === "plan") && (!author || modelFamily(provider, model) !== modelFamily(author.provider, author.model)));
-  return pick ? launchOf(pick, labels, readOnly) : null;
+    (!readOnly || modeId === "plan") && (!author || modelFamily(provider, model) !== modelFamily(author.provider, author.model));
+  const pick = picks.find(canTake);
+  return pick ? { launch: launchOf(pick, labels, readOnly) } : { launch: null, ...firstBack(resting.filter((one) => canTake(one.pick))) };
 }
+
+/** The same for a caller that loads this file. */
+export const pasPickFallback = async (...asked: Parameters<typeof findFallback>) => (await findFallback(...asked)).launch;
 
 const DAY_SECONDS = 86_400;
 function windowKind({ id, label, durationSeconds }: NormalizedUsageWindow): PasWindowKind {
@@ -137,21 +149,25 @@ export async function readPasCandidates(paseo: PaseoApi, home: string, asked?: A
   // `orche` goes on with development profiles, so one is off only when it is off in both.
   const allowed = new Set(evaluateProfiles("dev", state.profiles, new Set(state.disabledProviders), state.usage, state.settings).filter(({ verdict }) => verdict !== "off").map(({ profile }) => profile.id));
   return rows
-    .map(({ profile, verdict }): Omit<PasCandidate, "rank"> => {
+    .map((row): Omit<PasCandidate, "rank"> => {
+      const { profile, verdict, schedule } = row;
       const { id: profileId, name, provider, model, modeId, thinkingOptionId, options = {} } = profile;
       const blockedReason = (): PasBlockedReason | null => {
         if (places.has(profileId)) return null;
         if (verdict === "provider-blocked" || verdict === "provider-disabled") return verdict;
         if (verdict === "off" && !allowed.has(profileId)) return "off";
-        return model ? "same-model-listed-before" : "no-model";
+        if (!model) return "no-model";
+        return isResting(row) ? "resting" : "same-model-listed-before";
       };
+      const reason = blockedReason();
       const pool = quotaPoolKey(provider, model);
       const report = reportFor(pool, model, state.usage);
       const status = report?.status ?? "unreported";
       const windows = selectWindowsForPool(pool, report?.windows ?? [], model).map((window) => ({ ...window, durationSeconds: window.durationSeconds ?? null, kind: windowKind(window) }));
       return {
         observedAt: report?.fetchedAt ?? null, profileId, name, provider, baseProvider: baseOf(provider), model, modeId, thinkingOptionId, options, pool,
-        eligible: places.has(profileId), blockedReason: blockedReason(),
+        eligible: places.has(profileId), blockedReason: reason,
+        ...(reason === "resting" ? firstBack([{ until: schedule?.nextChangeAt ?? null }]) : {}),
         windows, shortWindow: windowState("short", status, windows), weeklyWindow: windowState("weekly", status, windows),
         refresh: report?.refresh ?? null, status,
       };

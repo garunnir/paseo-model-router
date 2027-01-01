@@ -1,12 +1,18 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { isUsable } from "../../shared/verdict.ts";
+import { isResting, isUsable } from "../../shared/verdict.ts";
 import type { ProfileRole } from "../../shared/policy.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
+import type { ProfileSchedule } from "../../shared/schedule.ts";
 import { QUOTA_WINDOW_KINDS, type QuotaWindowKind } from "../../shared/usage.ts";
 import { KIND_LABEL, ROLE_LABEL, ROLES, VERDICT_TEXT } from "../labels.ts";
+import { RestBadge } from "../schedule-badge.tsx";
+import { scheduleText } from "../schedule-text.ts";
 import { DraggableRow } from "./drag-reorder.tsx";
 import { CARD_PADDING, FONT_BASE, FONT_SMALL, mutedText, remainingColor } from "./form-style.ts";
+import { ScheduleEditor } from "./schedule-editor.tsx";
 import type { PriorityOrder } from "./use-priority-order.ts";
 
 const KIND_SHORT: Record<QuotaWindowKind, string> = { fiveHour: "5h", weekly: "주" };
@@ -17,14 +23,23 @@ function toggleRole(roles: readonly ProfileRole[], role: ProfileRole): ProfileRo
   return next.length > 0 ? next : [role];
 }
 
-export function ProfileRow({ row, index, order, locked, theme }: {
+/** What a profile that is switched off would do by its schedule is nothing to tell. */
+const routableRest = (row: EffectiveProfileRow) => (isUsable(row) && isResting(row) ? row.schedule : null);
+
+export function ProfileRow({ row, index, order, locked, schedule, saving, onSaveSchedule, theme }: {
   row: EffectiveProfileRow;
   index: number;
   order: PriorityOrder;
   /** A save is under way, or the rows are still those of the policy before. */
   locked: boolean;
+  /** As saved; the row says what it means for now. */
+  schedule: ProfileSchedule | undefined;
+  saving: boolean;
+  onSaveSchedule(schedule: ProfileSchedule | null): Promise<boolean>;
   theme: PluginTheme;
 }) {
+  const [editing, setEditing] = useState(false);
+  const resting = routableRest(row);
   const { dragged, y } = order.offsetOf(index);
   const routable = isUsable(row);
   // A profile switched off still shows its quota: that is what the user weighs before switching it on.
@@ -84,6 +99,16 @@ export function ProfileRow({ row, index, order, locked, theme }: {
             {row.profile.model ? `/${row.profile.model}` : ""}
           </Text>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${row.profile.name} 시간표 ${schedule ? "고치기" : "정하기"}`}
+          accessibilityState={{ expanded: editing }}
+          hitSlop={6}
+          onPress={() => setEditing(!editing)}
+          style={{ padding: 4, opacity: schedule || editing ? 1 : 0.5 }}
+        >
+          <Icon name="Clock" size={16} color={resting ? theme.colors.statusWarning : schedule || editing ? theme.colors.accent : theme.colors.foregroundMuted} />
+        </Pressable>
         <Pressable
           accessibilityRole="switch"
           accessibilityState={{ checked: row.rule.enabled }}
@@ -174,6 +199,15 @@ export function ProfileRow({ row, index, order, locked, theme }: {
           })
         )}
       </View>
+      {schedule && !editing ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, opacity: routable ? 1 : 0.55 }}>
+          {resting ? <RestBadge state={resting} theme={theme} /> : null}
+          <Text numberOfLines={1} style={{ ...mutedText(theme), flexShrink: 1 }}>{scheduleText(schedule)}</Text>
+        </View>
+      ) : null}
+      {editing ? (
+        <ScheduleEditor name={row.profile.name} saved={schedule} locked={saving} theme={theme} onSave={onSaveSchedule} onClose={() => setEditing(false)} />
+      ) : null}
     </View>
   );
 }

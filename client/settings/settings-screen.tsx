@@ -16,6 +16,7 @@ import type { PolicyForm } from "./policy-form.ts";
 import { PreviewSection } from "./preview-section.tsx";
 import { PrioritySection } from "./priority-section.tsx";
 import { ProvidersSection } from "./providers-section.tsx";
+import { withPatch } from "./saved-rules.ts";
 
 export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(routerSettings);
@@ -53,7 +54,7 @@ export function ModelRouterSettingsScreen({ theme, layout }: PluginSurfaceProps)
 
   const save = async (patch: Partial<RouterSettings>): Promise<boolean> => {
     // The preview follows by itself: it is asked again for the policy saved (useProfileRows).
-    const ok = await settings.save({ ...settings.values, ...patch }, settings.revision);
+    const ok = await settings.save(withPatch(settings.values, patch), settings.revision);
     if (!ok) toast.error(settings.saveError ?? "설정 저장에 실패했습니다.");
     return ok;
   };

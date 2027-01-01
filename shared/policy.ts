@@ -3,6 +3,7 @@
 // misspelt would let a profile work that the user switched off.
 
 import { z } from "zod";
+import { ProfileScheduleSchema } from "./schedule.ts";
 
 /** What the work is. `orche` = the user's own chat and planning. */
 export const CategorySchema = z.enum(["dev", "art", "writing", "orche"]);
@@ -63,7 +64,7 @@ export const PoolThresholdOverrideSchema = z.strictObject({
 });
 export type PoolThresholdOverride = z.infer<typeof PoolThresholdOverrideSchema>;
 
-/** The document as saved. Nothing in it has a default. */
+/** The document as saved. Nothing in it has a default; `schedules` alone may be missing, which says that nobody has one. */
 export const SavedRouterSettingsSchema = z.strictObject({
   entries: RuleListsSchema,
   quotaThresholds: QuotaThresholdsSchema,
@@ -75,6 +76,8 @@ export const SavedRouterSettingsSchema = z.strictObject({
   /** Model pickers show only the models of the agent profiles (server/picker/). */
   profileModelsOnly: z.boolean(),
   injectSystemPromptHint: z.boolean(),
+  /** By the ID of the profile: when it works, in every category alike. One that is not here always does. */
+  schedules: z.record(z.string().min(1), ProfileScheduleSchema).optional(),
 });
 export type RouterSettings = z.infer<typeof SavedRouterSettingsSchema>;
 

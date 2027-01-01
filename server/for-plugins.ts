@@ -3,7 +3,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { pickAssistantRpc, pickCandidatesRpc, pickDraftRpc, pickFallbackRpc, pickReviewerRpc, readUsageRpc } from "../shared/contracts.ts";
 import { outside } from "./outside.ts";
-import { pasPickAssistant, pasPickFallback, pasPickReviewer, pickDraft, readPasCandidates } from "./pas-pick.ts";
+import { findFallback, findReviewer, pasPickAssistant, pickDraft, readPasCandidates } from "./pas-pick.ts";
 import type { SharedUsage } from "./usage/shared-usage.ts";
 
 export function answerPlugins(server: PluginServerContext, shared: SharedUsage): void {
@@ -12,9 +12,8 @@ export function answerPlugins(server: PluginServerContext, shared: SharedUsage):
   const usageFor = (paseo: Paseo, refresh?: boolean) => ({ usage: shared.read(paseo, { refresh }).then(({ usage }) => usage) });
 
   server.handle(pickAssistantRpc, ({ refresh }, { paseo }) => pasPickAssistant(paseo, home, usageFor(paseo, refresh)));
-  server.handle(pickReviewerRpc, async ({ reviewOf, refresh }, { paseo }) =>
-    (await pasPickReviewer(paseo, home, reviewOf, usageFor(paseo, refresh))) ?? { launch: null, independent: false });
-  server.handle(pickFallbackRpc, async ({ refresh, ...work }, { paseo }) => ({ launch: await pasPickFallback(paseo, home, work, usageFor(paseo, refresh)) }));
+  server.handle(pickReviewerRpc, ({ reviewOf, refresh }, { paseo }) => findReviewer(paseo, home, reviewOf, usageFor(paseo, refresh)));
+  server.handle(pickFallbackRpc, ({ refresh, ...work }, { paseo }) => findFallback(paseo, home, work, usageFor(paseo, refresh)));
   server.handle(pickCandidatesRpc, async ({ refresh }, { paseo }) => ({ candidates: await readPasCandidates(paseo, home, usageFor(paseo, refresh)) }));
   server.handle(pickDraftRpc, ({ refresh }, { paseo }) => pickDraft(paseo, home, usageFor(paseo, refresh)));
   server.handle(readUsageRpc, async ({ refresh }, { paseo }) => {

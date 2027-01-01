@@ -3,6 +3,7 @@
 import { defaultRule } from "../../shared/default-rules.ts";
 import { CATEGORIES, type Category, type ProfileRule, type RouterSettings } from "../../shared/policy.ts";
 import type { EffectiveProfileRow, RouterProfile } from "../../shared/route.ts";
+import { scheduleState } from "../../shared/schedule.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
 import { type ChatModel, isUsable, type Unusable, unusable, type Verdict } from "../../shared/verdict.ts";
 import { matchQuotaWindows, type QuotaEvaluation } from "../usage/remaining.ts";
@@ -53,14 +54,14 @@ function providerVerdict(provider: string, disabledProviders: ReadonlySet<string
   return disabledProviders.has(id) ? "provider-disabled" : null;
 }
 
-/** Every profile once, in the category's order, with the one verdict there that the router and the screens go by. */
+/** Every profile once, in the category's order, with the one verdict there that the router and the screens go by, and whether it rests. */
 export function evaluateProfiles(
   category: Category,
   profiles: readonly RouterProfile[],
   disabledProviders: ReadonlySet<string>,
   usage: readonly NormalizedUsageProvider[],
   settings: RouterSettings,
-  nowMs?: number,
+  nowMs: number = Date.now(),
 ): EvaluatedProfile[] {
   return resolveEffectiveRules(category, profiles, settings).map(({ profile, rule }) => {
     const provider = profile.provider.toLowerCase();
@@ -74,10 +75,12 @@ export function evaluateProfiles(
       return violation ? "at-floor" : "ok";
     };
     const decided = verdict();
+    const schedule = settings.schedules?.[profile.id];
     return {
       profile,
       rule,
       verdict: decided,
+      schedule: schedule ? scheduleState(schedule, nowMs) : null,
       remaining: { ...quota.remaining },
       windows: quota.limiting,
       thresholds: resolveQuotaThresholds(provider, profile.model, settings),

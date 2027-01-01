@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProfileRule } from "../../shared/policy.ts";
-import { withUnseen } from "./saved-rules.ts";
+import { DEFAULT_ROUTER_SETTINGS } from "../../shared/policy.ts";
+import { withPatch, withUnseen } from "./saved-rules.ts";
 
 const rule = (profileId: string, enabled: boolean): ProfileRule => ({ profileId, enabled, roles: ["primary"] });
 
@@ -18,4 +19,13 @@ test("a profile with no saved rule comes after the saved ones, in the order of t
   assert.deepEqual(withUnseen([], [rule("y", true)]), [rule("y", true)]);
   const saved = [rule("gone", false), rule("y", true)];
   assert.deepEqual(withUnseen(saved, [rule("new", true), rule("y", true)]), [rule("gone", false), rule("new", true), rule("y", true)]);
+});
+
+test("the last schedule taken away leaves the document without the key, as before there were any", () => {
+  const schedules = { a: { mode: "block" as const, windows: [{ days: [1], start: "10:00", end: "13:00", timezone: "local" as const }] } };
+  const withOne = withPatch(DEFAULT_ROUTER_SETTINGS, { schedules });
+  assert.deepEqual(withOne, { ...DEFAULT_ROUTER_SETTINGS, schedules });
+  const without = withPatch(withOne, { schedules: undefined });
+  assert.equal(Object.hasOwn(without, "schedules"), false);
+  assert.deepEqual(without, DEFAULT_ROUTER_SETTINGS);
 });

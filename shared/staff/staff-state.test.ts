@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { EffectiveProfileRow } from "../route.ts";
 import { weeklyHeadroom, weeklySurplus } from "../surplus.ts";
 import { NOT_URGENT } from "../urgent.ts";
+import { restOf } from "../verdict.ts";
 import { ROSTER_VERSION, RosterSchema } from "./roster.ts";
 import { staffCard, staffKeys } from "./staff-card.ts";
 import { slotFor, staffState } from "./staff-state.ts";
@@ -40,6 +41,11 @@ test("mobilized comes before at work, at work before rest, and only a profile th
   for (const verdict of ["at-floor", "off", "provider-blocked", "provider-disabled", "usage-unknown"]) {
     assert.equal(kind([row(week(90, 1), verdict)], false, "claude"), "plain", verdict);
   }
+  const offDuty = { ...spare, schedule: { active: false, nextChangeAt: NOW + DAY } };
+  assert.deepEqual([kind([offDuty], false, "claude"), kind([offDuty], true, "claude")], ["plain", "working"]);
+  // All of them rest: the first to be back is told of. One at work, or none that may work: nothing.
+  const later = { ...offDuty, schedule: { active: false, nextChangeAt: null } };
+  assert.deepEqual([restOf([later, offDuty]), restOf([offDuty, spare]), restOf([{ ...offDuty, verdict: "off" }]), restOf([])], [offDuty.schedule, null, null, null]);
   // Antigravity's two pools are two.
   const gemini = row(null, "ok", "antigravity", "gemini-4-neon");
   assert.deepEqual([kind([gemini], false, "antigravity:gemini"), kind([gemini], false, "antigravity:3p")], ["urgent", "plain"]);

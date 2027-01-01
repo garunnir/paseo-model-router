@@ -1,11 +1,12 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Text, View } from "react-native";
-import { isUsable } from "../../shared/verdict.ts";
+import { isResting, isUsable } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import type { SpendReport } from "../../shared/spend.ts";
 import { quotaText } from "../labels.ts";
+import { RestBadge, ScheduleMark } from "../schedule-badge.tsx";
 
-/** One line per provider the employee works through. */
+/** One line per provider the employee works through. Where only some of them rest it says which; that all do is said of the employee. */
 export function QuotaLines({
   rows,
   spend,
@@ -17,11 +18,13 @@ export function QuotaLines({
   theme: PluginTheme;
   currentProvider?: string | null;
 }) {
+  const someWork = rows.some((row) => isUsable(row) && !isResting(row));
   return (
     <View style={{ gap: 3 }}>
       {rows.map((row) => {
         const low = row.verdict === "at-floor";
         const off = !isUsable(row);
+        const rest = !off && someWork && isResting(row) ? row.schedule : null;
         const current = row.profile.provider === currentProvider;
         return (
           <View key={row.profile.id} style={{ flexDirection: "row", gap: 8, opacity: off ? 0.55 : 1 }}>
@@ -36,6 +39,7 @@ export function QuotaLines({
             >
               {row.profile.provider}
             </Text>
+            {rest ? <RestBadge state={rest} theme={theme} /> : row.schedule && !off ? <ScheduleMark state={row.schedule} theme={theme} /> : null}
             <Text style={{ color: low ? theme.colors.statusDanger : theme.colors.foreground, fontSize: 12 }}>
               {quotaText(row, spend)}
             </Text>
