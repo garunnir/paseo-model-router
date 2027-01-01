@@ -23,6 +23,8 @@ export const paseoDatabase = (): string => path.join(outside().paseoHome, "paseo
 interface WorkspaceRow {
   pinned: boolean;
   archived: boolean;
+  /** When it was last changed after it was archived, which a change of the pin does and hardly anything else (2 of 981 on 2027-01-01). */
+  changedInArchive: string | null;
 }
 
 /** Null when there is no such row or it does not plainly say. Throws when the database cannot be read or has another shape. */
@@ -31,20 +33,26 @@ function readRow(workspaceId: string): WorkspaceRow | null {
   try {
     // The type tells a pin that is null, which is a statement, from a key that is not there.
     const row = db
-      .prepare("SELECT archived_at AS archivedAt, json_type(record_json, '$.pinnedAt') AS pinnedAt FROM workspaces WHERE workspace_id = ?")
+      .prepare("SELECT archived_at AS archivedAt, updated_at AS updatedAt, json_type(record_json, '$.pinnedAt') AS pinnedAt FROM workspaces WHERE workspace_id = ?")
       .get(workspaceId);
     if (!row || (row.pinnedAt !== "text" && row.pinnedAt !== "null")) return null;
-    return { pinned: row.pinnedAt === "text", archived: row.archivedAt !== null };
+    const { archivedAt, updatedAt } = row;
+    const changed = typeof archivedAt === "string" && typeof updatedAt === "string" && updatedAt > archivedAt;
+    return { pinned: row.pinnedAt === "text", archived: archivedAt !== null, changedInArchive: changed ? updatedAt : null };
   } finally {
     db.close();
   }
 }
 
-/** What the daemon said and the row, read now, say together. Either alone is enough for pinned; unpinned takes both. */
-export function pinState(live: LiveWorkspace | null, workspaceId: string): PinState {
+/**
+ * What the daemon said and the row, read now, say together. Either alone is enough for pinned; unpinned takes both.
+ * `since` = when it was first seen unpinned. The daemon tells nobody of a pin in the archive, so an archived workspace that
+ * changed after that counts as pinned: it may have been for a moment, and its grace then starts anew.
+ */
+export function pinState(live: LiveWorkspace | null, workspaceId: string, since: string | null): PinState {
   if (live?.pinnedAt != null) return "pinned";
   const row = readRow(workspaceId);
-  if (row?.pinned) return "pinned";
+  if (row?.pinned || (since !== null && row?.changedInArchive && row.changedInArchive > since)) return "pinned";
   if (!row || row.archived !== (live === null)) return "unknown";
   return live === null || live.pinnedAt === null ? "unpinned" : "unknown";
 }
@@ -53,11 +61,12 @@ export type PinStream = Pick<ReturnType<typeof createHostClient>, "observeWorksp
 
 /**
  * Says each time the daemon tells of a workspace that is pinned, so a pin that is soon taken back is known too, which a
- * look at the state now and then misses. It tells nothing of archived or background workspaces. `started` = it tells from now on,
- * after each connection: what changed before has to be looked up.
+ * look at the state now and then misses. Of background workspaces it tells only who asks for them, of archived ones nobody.
+ * `started` = it tells from now on, after each connection: what changed before has to be looked up. The daemon has to be
+ * connected: the client throws before, as it does not know yet whether this daemon has background workspaces.
  */
 export function followPins(daemon: PinStream, pinned: (workspaceId: string) => void, started: () => void): void {
-  daemon.observeWorkspaces({ page: { limit: 1 } }).subscribe({
+  daemon.observeWorkspaces({ filter: { includeBackground: true }, page: { limit: 1 } }).subscribe({
     snapshot: started,
     update: (message) => {
       if (message.type !== "workspace_update" || message.payload.kind !== "upsert") return;
