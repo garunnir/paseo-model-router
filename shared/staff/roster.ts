@@ -17,6 +17,7 @@ export const StaffMemberSchema = z.object({
   restingPortrait: PortraitSchema,
   busyPortrait: PortraitSchema,
   urgentPortrait: PortraitSchema,
+  inactivePortrait: PortraitSchema,
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 
