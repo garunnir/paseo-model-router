@@ -11,7 +11,9 @@ import { monthLabel, type MonthRecord, scoreLine } from "../../shared/staff/awar
 import type { StaffMember } from "../../shared/staff/roster.ts";
 import type { StaffCard } from "../../shared/staff/staff-card.ts";
 import { PORTRAIT_SLOTS, type PortraitSlot, slotFor, type StaffState } from "../../shared/staff/staff-state.ts";
+import { restOf } from "../../shared/verdict.ts";
 import { countdownText } from "../labels.ts";
+import { RestBadge } from "../schedule-badge.tsx";
 import { canPickPicture, pickPortrait } from "../web/portrait-file.ts";
 import { EditableText } from "./editable-text.tsx";
 import { Portrait } from "./portrait.tsx";
@@ -52,6 +54,7 @@ export function StaffCardView({ card, state, nowMs, theme, compact, editing, mon
   // The picture that is seen is the one that is changed or taken away.
   const slot = (editing ? viewed : null) ?? slotFor(card, state.kind);
   const urgent = state.kind === "urgent";
+  const rest = restOf(rows);
   const stateColor = { urgent: theme.colors.statusDanger, working: theme.colors.foreground, resting: theme.colors.statusSuccess, plain: theme.colors.foregroundMuted }[state.kind];
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
   /** Lines the plain texts up with the text inside the fields. */
@@ -115,6 +118,7 @@ export function StaffCardView({ card, state, nowMs, theme, compact, editing, mon
             <Text numberOfLines={1} style={{ ...muted, flex: 1, textAlign: "right" }}>{countdownText(state.surplus.resetsAt, nowMs)}</Text>
           </>
         ) : null}
+        {rest ? <RestBadge state={rest} theme={theme} /> : null}
       </View>
       {editing ? (
         <View accessibilityRole="radiogroup" accessibilityLabel={`${card.name} 사진`} style={{ flexDirection: "row", borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, overflow: "hidden" }}>

@@ -1,6 +1,7 @@
 // What the router works on and answers with.
 
 import { z } from "zod";
+import { ScheduleStateSchema } from "./schedule.ts";
 import { type Category, CategorySchema, DelegateRoleSchema, ProfileRoleSchema, ProfileRuleSchema, QuotaThresholdsSchema } from "./policy.ts";
 import { UrgentStateSchema } from "./urgent.ts";
 import { LimitingWindowsSchema, MatchedQuotaWindowSchema, QuotaRemainingSchema } from "./usage.ts";
@@ -42,6 +43,8 @@ export const RouteAnswerSchema = z.object({
   role: DelegateRoleSchema,
   picks: z.array(RoutePickSchema),
   warnings: z.array(z.string()),
+  /** Only when nobody is picked and somebody only rests by schedule: when the first of them is back (ISO). */
+  nextAvailableAt: z.string().optional(),
 });
 export type RouteAnswer = z.infer<typeof RouteAnswerSchema>;
 
@@ -51,19 +54,37 @@ export interface RouteSkipped {
   reason: string;
 }
 
+/** Somebody whom only their schedule kept from being picked. */
+export interface RouteResting {
+  pick: RoutePick;
+  /** In ms; null = the schedule never lets them work. */
+  until: number | null;
+}
+
+/** When the first of them is back, as a part of an answer; nothing when nobody is known to come back. */
+export function firstBack(resting: readonly Pick<RouteResting, "until">[]): { nextAvailableAt?: string } {
+  const times = resting.flatMap(({ until }) => until ?? []);
+  return times.length > 0 ? { nextAvailableAt: new Date(Math.min(...times)).toISOString() } : {};
+}
+
 export interface RouteDecision extends RouteAnswer {
   skipped: RouteSkipped[];
+  resting: RouteResting[];
   /** Whether the request was for a session that only reads: asked for as such, or by its role. */
   readOnly: boolean;
 }
 
 /** Without the models passed over: they matter only when nobody is picked, and then a warning names them. */
-export const toAnswer = ({ category, role, picks, warnings }: RouteDecision): RouteAnswer => ({ category, role, picks, warnings });
+export const toAnswer = ({ category, role, picks, warnings, nextAvailableAt }: RouteDecision): RouteAnswer => ({
+  category, role, picks, warnings, ...(nextAvailableAt ? { nextAvailableAt } : {}),
+});
 
 export const EffectiveProfileRowSchema = z.object({
   profile: RouterProfileSchema,
   rule: ProfileRuleSchema,
   verdict: VerdictSchema,
+  /** Null = it has no schedule. */
+  schedule: ScheduleStateSchema.nullable(),
   remaining: QuotaRemainingSchema,
   windows: LimitingWindowsSchema,
   thresholds: QuotaThresholdsSchema,

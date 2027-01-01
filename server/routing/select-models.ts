@@ -1,9 +1,10 @@
 // The choice itself: who gets the work.
 
 import { CATEGORIES, type Category, type DelegateRole, type RouterSettings } from "../../shared/policy.ts";
-import type { RouteDecision, RoutePick, RouterProfile, RouteSkipped } from "../../shared/route.ts";
+import { firstBack, type RouteDecision, type RoutePick, type RouterProfile, type RouteResting, type RouteSkipped } from "../../shared/route.ts";
 import { quotaPoolKey } from "../../shared/quota-pools.ts";
 import type { NormalizedUsageProvider } from "../../shared/usage.ts";
+import { isResting } from "../../shared/verdict.ts";
 import { evaluateAllCategories, type EvaluatedProfile } from "./profile-rows.ts";
 import { modelFamily, readOnlyModeForProvider, unattendedModeForProvider } from "./provider-traits.ts";
 import { formatWindowsSummary } from "./quota-floors.ts";
@@ -16,7 +17,7 @@ export interface SelectModelsInput {
   /** Default "dev". */
   category?: Category;
   role?: DelegateRole;
-  /** The user named who does it: being on in another category will do, except that `orche` alone stays the user's chat. */
+  /** The user named who does it: being on in another category will do, except that `orche` alone stays the user's chat. Nor does a schedule stand in the way. */
   named?: boolean;
   count?: number;
   callerProvider?: string | null;
@@ -54,6 +55,16 @@ function openCategories(category: Category, named: boolean): Category[] {
   return category === "orche" ? ["orche", "dev"] : [category];
 }
 
+/** "2027-01-04T13:00+09:00": a moment by the computer's clock. */
+function clockText(ms: number): string {
+  const offset = -new Date(ms).getTimezoneOffset();
+  const two = (value: number) => String(value).padStart(2, "0");
+  const zone = `${offset < 0 ? "-" : "+"}${two(Math.floor(Math.abs(offset) / 60))}:${two(Math.abs(offset) % 60)}`;
+  return new Date(ms + offset * 60_000).toISOString().slice(0, 16) + zone;
+}
+
+const restText = (until: number | null) => `resting on its schedule, ${until === null ? "which never lets it work" : `back at ${clockText(until)}`}`;
+
 export function selectModels(input: SelectModelsInput): RouteDecision {
   const { settings } = input;
   const category = input.category ?? "dev";
@@ -66,7 +77,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   const excludedProviders = new Set((input.excludeProviders ?? []).map((p) => p.toLowerCase()));
   const excludedModels = new Set((input.excludeModels ?? []).map((m) => m.toLowerCase()));
 
-  const lists = evaluateAllCategories(input.profiles, disabled, input.usage, settings, input.nowMs);
+  const lists = evaluateAllCategories(input.profiles, disabled, input.usage, settings, input.nowMs ?? Date.now());
   const placeIn = (c: Category, profileId: string) => {
     const index = lists[c].findIndex((row) => row.profile.id === profileId);
     return { index, row: lists[c][index] };
@@ -78,13 +89,16 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
   });
   const eligible: Candidate[] = [];
   const exhaustedPool: Candidate[] = [];
+  /** Whom nothing but their schedule stands in the way of. */
+  const offDuty: Candidate[] = [];
   const skipped: RouteSkipped[] = [];
   const warnings: string[] = [];
   if (rows.some(({ row }) => row.quota.stale && row.profile.provider.toLowerCase() === "antigravity")) {
     warnings.push("Antigravity usage cache is older than 30m (manual refresh source); consider refreshing usage.");
   }
 
-  const refusal = ({ profile, verdict, quota, floorReason }: EvaluatedProfile): string | null => {
+  /** What no schedule and no quota changes. */
+  const refusal = ({ profile, verdict }: EvaluatedProfile): string | null => {
     const provider = profile.provider.toLowerCase();
     const model = (profile.model ?? "").toLowerCase();
     if (verdict === "provider-blocked") return `provider '${profile.provider}' is blocked`;
@@ -97,6 +111,9 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     if (excludedProviders.has(provider) || (model && excludedModels.has(model)) || excludedModels.has(`${provider}/${model}`)) {
       return "excluded by caller";
     }
+    return null;
+  };
+  const quotaRefusal = ({ verdict, quota, floorReason }: EvaluatedProfile): string | null => {
     if (input.ignoreQuota) return null;
     if (verdict === "usage-unknown") return settings.unknownUsagePolicy === "skip" ? `usage ${quota.status} (policy: skip)` : null;
     return floorReason;
@@ -104,7 +121,8 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
 
   rows.forEach(({ row, at, index }) => {
     const { profile, rule } = row;
-    const reason = refusal(row);
+    const refused = refusal(row);
+    const short = quotaRefusal(row);
     const candidate: Candidate = {
       ...row,
       modeId: readOnly
@@ -118,8 +136,12 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       urgent: row.verdict === "ok" && !!input.urgentPool && quotaPoolKey(profile.provider, profile.model) === input.urgentPool,
       family: modelFamily(profile.provider, profile.model),
     };
+    const offNow = !input.named && isResting(row);
+    const reason = refused ?? (offNow ? restText(row.schedule?.nextChangeAt ?? null) : short);
     if (reason === null) return void eligible.push(candidate);
     skipped.push({ profileId: profile.id, name: profile.name, reason });
+    if (refused !== null) return;
+    if (offNow) return void (short === null && offDuty.push(candidate));
     // Only the floor stands in the way: these are the emergency fallback.
     if (reason === row.floorReason) exhaustedPool.push(candidate);
   });
@@ -173,6 +195,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
         : `usage ${c.quota.status}`;
     const roleNote = c.roleRank > 0 ? `, fallback outside ${category}/${role}` : "";
     const urgentNote = c.urgent ? ", first while its quota pool is mobilized by the user" : "";
+    const restNote = isResting(c) ? `, ${restText(c.schedule?.nextChangeAt ?? null)}` : "";
     const emergNote = emergencyFallback ? " [emergency fallback: all candidates <= threshold]" : "";
     return {
       profileId: c.profile.id,
@@ -185,7 +208,7 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
       minRemainingPct: c.quota.minRemainingPct,
       remaining: { ...c.quota.remaining },
       matchedWindows: c.quota.windows,
-      reason: `${quotaText}${roleNote}${urgentNote}${emergNote}`,
+      reason: `${quotaText}${roleNote}${urgentNote}${restNote}${emergNote}`,
       outsideRole: c.roleRank > 0,
       emergencyFallback,
     };
@@ -195,17 +218,26 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
 
   // Category by category, best first. `diverse` takes one of each model family before the rest of a category.
   const passes = role === "diverse" && count > 1 ? [true, false] : [false];
-  for (const rank of new Set(sortedEligible.map((c) => c.categoryRank))) {
-    for (const newFamiliesOnly of passes) {
-      for (const c of sortedEligible) {
-        if (picks.length >= count) break;
-        const key = keyOf(c);
-        if (c.categoryRank !== rank || usedKeys.has(key) || (newFamiliesOnly && usedFamilies.has(c.family))) continue;
-        usedKeys.add(key);
-        usedFamilies.add(c.family);
-        picks.push(toPick(c, false));
+  const take = (from: readonly Candidate[]) => {
+    for (const rank of new Set(from.map((c) => c.categoryRank))) {
+      for (const newFamiliesOnly of passes) {
+        for (const c of from) {
+          if (picks.length >= count) break;
+          const key = keyOf(c);
+          if (c.categoryRank !== rank || usedKeys.has(key) || (newFamiliesOnly && usedFamilies.has(c.family))) continue;
+          usedKeys.add(key);
+          usedFamilies.add(c.family);
+          picks.push(toPick(c, false));
+        }
       }
     }
+  };
+  take(sortedEligible.filter((c) => !isResting(c)));
+  // Those asked for by name, and only where none of their profiles is at work.
+  const atRest = sortedEligible.filter(isResting);
+  take(atRest);
+  for (const { profile, schedule } of atRest.filter(({ profile }) => picks.some((pick) => pick.profileId === profile.id))) {
+    warnings.push(`${profile.name} is ${restText(schedule?.nextChangeAt ?? null)}; picked all the same because it was asked for by name. Its hours off are usually those its quota burns faster in: tell the user.`);
   }
 
   // Emergency fallback if zero eligible candidates exist because every non-blocked candidate was <= threshold.
@@ -249,16 +281,18 @@ export function selectModels(input: SelectModelsInput): RouteDecision {
     }
   }
 
+  const resting: RouteResting[] = sortForRole(offDuty).map((c) => ({ pick: toPick(c, false), until: c.schedule?.nextChangeAt ?? null }));
+  const back = picks.length === 0 ? firstBack(resting) : {};
   if (picks.length === 0) {
     // The switch alone: a blocked provider is a reason only for a profile that would have been asked.
     const inCategory = new Set(open.flatMap((c) => lists[c].filter((row) => row.rule.enabled).map((row) => row.profile.id)));
     const reasons = skipped.filter((s) => inCategory.has(s.profileId)).map((s) => `${s.name}: ${s.reason}`);
     warnings.push(
       reasons.length > 0
-        ? `Nobody is available for ${category} work. ${reasons.join("; ")}.`
+        ? `Nobody is available for ${category} work. ${reasons.join("; ")}.${back.nextAvailableAt ? ` The first to be back from rest: ${clockText(Date.parse(back.nextAvailableAt))}.` : ""}`
         : `No agent profile is switched on for '${category}'. The user does that in Settings → Plugins → Model Router.`,
     );
   }
 
-  return { category, role, picks, skipped, warnings, readOnly };
+  return { category, role, picks, skipped, resting, warnings, readOnly, ...back };
 }

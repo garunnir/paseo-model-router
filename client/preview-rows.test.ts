@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { PreviewSnapshot } from "../shared/route.ts";
-import { changed, previewQuery, profileRows, refreshUsage, savedAs } from "./preview-rows.ts";
+import { changed, previewQuery, profileRows, refreshUsage, savedAs, scheduleTurned, untilScheduleTurns } from "./preview-rows.ts";
 
 /** Lets everything that is not waiting for the server happen. */
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -161,6 +161,39 @@ test("the config written again while the re-read for the first write is under wa
     await w.answer();
     assert.equal(w.current()?.config, 3);
   }
+});
+
+test("a schedule turns: every screen tells of it, the preview is read again once, and the answer from before is not acted on", async (t) => {
+  const w = await opened(t);
+  const before = w.rows().shown!;
+  for (let screen = 0; screen < 3; screen++) scheduleTurned(w.client, before);
+  assert.equal(w.current(), undefined);
+  await tick();
+  assert.equal(w.reads(), 2);
+  await w.answer();
+  assert.notEqual(w.rows().current, undefined);
+  // The timer of a screen that still waited for the answer before asks for nothing.
+  scheduleTurned(w.client, before);
+  await tick();
+  assert.deepEqual([w.reads(), w.rows().current !== undefined], [2, true]);
+});
+
+test("a policy saved while a schedule turns: what comes is of the policy as saved", async (t) => {
+  const w = await opened(t);
+  scheduleTurned(w.client, w.rows().shown!);
+  await tick();
+  w.server.revision = "b";
+  w.see("b");
+  await w.answer();
+  assert.equal(w.current()?.revision, "b");
+});
+
+test("the next schedule to turn is waited for, and a server whose clock is behind is not asked without a pause", () => {
+  const shown = (...turns: (number | null | undefined)[]) =>
+    ({ effectiveRows: turns.map((nextChangeAt) => ({ schedule: nextChangeAt === undefined ? null : { active: true, nextChangeAt } })) }) as unknown as PreviewSnapshot;
+  assert.deepEqual([undefined, shown(), shown(undefined, null)].map((one) => untilScheduleTurns(one, 1000)), [null, null, null]);
+  assert.equal(untilScheduleTurns(shown(undefined, 90_000, 61_000, null), 1000), 61_000);
+  assert.equal(untilScheduleTurns(shown(1000), 1000), 15_000);
 });
 
 test("a policy saved back to an earlier one does not bring back the answer shown for it then", async (t) => {

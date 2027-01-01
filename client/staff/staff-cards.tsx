@@ -3,12 +3,13 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginComposer } from "@getpaseo/plugin/client";
 import { Pressable, Text, View } from "react-native";
-import { isUsable, profileFor } from "../../shared/verdict.ts";
+import { isResting, isUsable, profileFor } from "../../shared/verdict.ts";
 import type { EffectiveProfileRow } from "../../shared/route.ts";
 import type { SpendReport } from "../../shared/spend.ts";
 import { staffCard, type StaffCard, staffKeys } from "../../shared/staff/staff-card.ts";
 import { staffKey } from "../../shared/staff/staff-key.ts";
 import { quotaText } from "../labels.ts";
+import { restText } from "../schedule-text.ts";
 import { useProfileRows, useRoster, useSpend } from "../profile-queries.ts";
 import { Portrait } from "./portrait.tsx";
 
@@ -104,7 +105,7 @@ function Candidate({ card, rows, spend, stayOn, active, activeProvider, theme, o
           accessibilityRole="button"
           accessibilityLabel={`${card.name}, ${row.profile.name} 프로필로 맡기기`}
           onPress={() => onPick(row)}
-          style={{ flexDirection: "row", gap: 8 }}
+          style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 8 }}
         >
           <Text
             numberOfLines={1}
@@ -121,6 +122,9 @@ function Candidate({ card, rows, spend, stayOn, active, activeProvider, theme, o
           <Text style={{ fontSize: 12, color: row.verdict === "at-floor" ? theme.colors.statusDanger : theme.colors.foreground }}>
             {quotaText(row, spend)}
           </Text>
+          {row.schedule && isResting(row) ? (
+            <Text style={{ width: "100%", fontSize: 12, color: theme.colors.statusWarning }}>{restText(row.schedule, Date.now())}</Text>
+          ) : null}
         </Pressable>
       ))}
     </Pressable>

@@ -29,7 +29,7 @@ export function AdvancedSection({ values, saving, save, onReset }: PolicyForm & 
         />
         <SettingsAction
           label="기본값으로 되돌리기"
-          hint="우선순위·하한·차단 목록을 포함한 모든 설정을 초기화합니다."
+          hint="우선순위·시간표·하한·차단 목록을 포함한 모든 설정을 초기화합니다."
           actionLabel="초기화"
           disabled={saving}
           onPress={onReset}

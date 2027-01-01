@@ -21,8 +21,8 @@ export type PasWindowKind = z.infer<typeof PasWindowKindSchema>;
  */
 const PasWindowStateSchema = z.enum(["observed", "disabled", "unobserved", "none", "unknown"]);
 export type PasWindowState = z.infer<typeof PasWindowStateSchema>;
-/** Why the user's settings keep a profile from the assistant's chat. The quota is never a reason here. */
-const PasBlockedReasonSchema = z.enum(["provider-blocked", "provider-disabled", "off", "no-model", "same-model-listed-before"]);
+/** Why the user's settings keep a profile from the assistant's chat. The quota is never a reason here. `resting` = by its schedule, for now: it takes no new chat, and one it is in goes on. */
+const PasBlockedReasonSchema = z.enum(["provider-blocked", "provider-disabled", "off", "resting", "no-model", "same-model-listed-before"]);
 export type PasBlockedReason = z.infer<typeof PasBlockedReasonSchema>;
 
 export const PasCandidateSchema = z.object({
@@ -43,6 +43,8 @@ export const PasCandidateSchema = z.object({
   /** Whether the user's settings let it take the chat. Whether it has quota is for the asker to judge. */
   eligible: z.boolean(),
   blockedReason: PasBlockedReasonSchema.nullable(),
+  /** Only while it is `resting`: when it is back (ISO), if ever. */
+  nextAvailableAt: z.string().optional(),
   /** As reported, with no number made up. Only those that limit this model. */
   windows: z.array(NormalizedUsageWindowSchema.extend({ durationSeconds: z.number().nullable(), kind: PasWindowKindSchema })),
   shortWindow: PasWindowStateSchema,

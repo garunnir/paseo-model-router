@@ -83,26 +83,28 @@ export const sendToStaffRpc = defineRpc({
 // For other plugins, by `DaemonClient.invokePluginRpc("model-router", name, input)`: do not rename. An error (no policy, no
 // config, no usage to be read) rejects; an empty answer means that nobody will do. `refresh` = have the providers asked anew.
 const refresh = z.boolean().optional();
+/** Only where nobody is picked and somebody who would do only rests by schedule: when the first of them is back (ISO). */
+const nextAvailableAt = z.string().optional();
 
 /** The model for the resident assistant's own chat. `warnings` say why there is none. */
 export const pickAssistantRpc = defineRpc({
   name: "pick.assistant",
   input: z.object({ refresh }),
-  output: z.object({ launch: LaunchSchema.nullable(), warnings: z.array(z.string()) }),
+  output: z.object({ launch: LaunchSchema.nullable(), warnings: z.array(z.string()), nextAvailableAt }),
 });
 
 /** Who reviews what `reviewOf` (`provider/model`) made, read-only. `independent` = of another model family than the maker. */
 export const pickReviewerRpc = defineRpc({
   name: "pick.reviewer",
   input: z.object({ reviewOf: z.string().min(1), refresh }),
-  output: z.object({ launch: LaunchSchema.nullable(), independent: z.boolean() }),
+  output: z.object({ launch: LaunchSchema.nullable(), independent: z.boolean(), nextAvailableAt }),
 });
 
 /** Who goes on with work whose models (`spent`, as `provider/model`) refused it. `labels` = those of its session, which the new one keeps. `reviewOf` = it reviews what this model made. */
 export const pickFallbackRpc = defineRpc({
   name: "pick.fallback",
   input: z.object({ labels: z.record(z.string(), z.string()), spent: z.array(z.string().min(1)), reviewOf: z.string().min(1).optional(), refresh }),
-  output: z.object({ launch: LaunchSchema.nullable() }),
+  output: z.object({ launch: LaunchSchema.nullable(), nextAvailableAt }),
 });
 
 /** Every profile for the resident assistant's chat in the router's order, with its quota as reported. */
@@ -116,7 +118,7 @@ export const pickCandidatesRpc = defineRpc({
 export const pickDraftRpc = defineRpc({
   name: "pick.draft",
   input: z.object({ refresh }),
-  output: z.object({ launches: z.array(LaunchSchema), warnings: z.array(z.string()) }),
+  output: z.object({ launches: z.array(LaunchSchema), warnings: z.array(z.string()), nextAvailableAt }),
 });
 
 /** The usage of every provider, at most 10 s old. `refreshed` = the providers were asked anew for it; false after `refresh: true` = that failed, and these are Paseo's last figures. */
