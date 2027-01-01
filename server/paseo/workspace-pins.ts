@@ -5,6 +5,7 @@
 
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { createHostClient } from "@getpaseo/client/node";
 import { outside } from "../outside.ts";
 
 export type PinState = "pinned" | "unpinned" | "unknown";
@@ -46,4 +47,23 @@ export function pinState(live: LiveWorkspace | null, workspaceId: string): PinSt
   if (row?.pinned) return "pinned";
   if (!row || row.archived !== (live === null)) return "unknown";
   return live === null || live.pinnedAt === null ? "unpinned" : "unknown";
+}
+
+export type PinStream = Pick<ReturnType<typeof createHostClient>, "observeWorkspaces">;
+
+/**
+ * Says each time the daemon tells of a workspace that is pinned, so a pin that is soon taken back is known too, which a
+ * look at the state now and then misses. It tells nothing of archived or background workspaces. `started` = it tells from now on,
+ * after each connection: what changed before has to be looked up.
+ */
+export function followPins(daemon: PinStream, pinned: (workspaceId: string) => void, started: () => void): void {
+  daemon.observeWorkspaces({ page: { limit: 1 } }).subscribe({
+    snapshot: started,
+    update: (message) => {
+      if (message.type !== "workspace_update" || message.payload.kind !== "upsert") return;
+      const { id, pinnedAt } = message.payload.workspace;
+      if (pinnedAt != null) pinned(id);
+    },
+    error: (err) => console.error("[model-router] the daemon does not tell of pins, they are looked up every minute:", err),
+  });
 }

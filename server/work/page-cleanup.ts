@@ -3,8 +3,8 @@
 // the pin is not plainly known, a daemon or a database that does not answer, keeps its page and its mark as they are.
 // What the grace starts and ends by is `pinnedAt` alone (`paseo/workspace-pins.ts`).
 
-import { withDaemon } from "../paseo/daemon-client.ts";
-import { type PinSource, type PinState, pinState } from "../paseo/workspace-pins.ts";
+import { followDaemon, withDaemon } from "../paseo/daemon-client.ts";
+import { followPins, type PinSource, type PinState, type PinStream, pinState } from "../paseo/workspace-pins.ts";
 import { clearMark, expireWorkPage, markUnpinned, pagesAndMarks, readMark, readWorkPage } from "./work-pages.ts";
 
 export const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -27,7 +27,7 @@ function markedAt(mark: string): number {
   return Number.isFinite(time) && new Date(time).toISOString() === mark ? time : NaN;
 }
 
-/** Notices a repin between two sweeps. It can cancel an old grace, never delete a page or move a deadline earlier. */
+/** Looks for repins between two sweeps, also of archived and background workspaces. It can cancel an old grace, never delete a page or move a deadline earlier. */
 export async function cancelRepinned(connect: Connect = withDaemon): Promise<void> {
   const { marks } = await pagesAndMarks();
   if (!marks.length) return;
@@ -40,6 +40,18 @@ export async function cancelRepinned(connect: Connect = withDaemon): Promise<voi
       }
     }
   });
+}
+
+type Follow = (clientId: string, follow: (daemon: PinStream) => void, failed: (err: unknown) => void) => () => void;
+
+/** Cancels an old grace at the moment of a repin: a workspace unpinned again a second later gets seven new days. Returns stop(). */
+export function cancelOnRepin(follow: Follow = followDaemon, connect: Connect = withDaemon): () => void {
+  const failed = (err: unknown) => console.error("[model-router] following the pins failed, they are looked up every minute:", err);
+  return follow(
+    "model-router-pin-stream",
+    (daemon) => followPins(daemon, (id) => void clearMark(id).catch(failed), () => void cancelRepinned(connect).catch(failed)),
+    failed,
+  );
 }
 
 /** One round. Throws when the daemon cannot be reached, having changed nothing but marks without a page. */

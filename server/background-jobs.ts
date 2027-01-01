@@ -3,7 +3,7 @@
 import { outside } from "./outside.ts";
 import { startRepeating } from "./repeating.ts";
 import { countMonths } from "./staff/month-record.ts";
-import { cancelRepinned, sweepWorkPages } from "./work/page-cleanup.ts";
+import { cancelOnRepin, cancelRepinned, sweepWorkPages } from "./work/page-cleanup.ts";
 
 export function startBackgroundJobs(): () => void {
   const { run, usageRecorder } = outside();
@@ -16,7 +16,8 @@ export function startBackgroundJobs(): () => void {
     firstDelayMs: 2 * 60 * 1000,
     intervalMs: 24 * 60 * 60 * 1000,
   });
-  // The daemon is reached only while a grace runs.
+  const stopPinStream = cancelOnRepin();
+  // For what the stream does not tell. The daemon is reached only while a grace runs.
   const stopRepinCheck = startRepeating("repin check", () => cancelRepinned(), { firstDelayMs: 60 * 1000, intervalMs: 60 * 1000 });
   const stopPageCleanup = startRepeating("work page cleanup", () => sweepWorkPages(), {
     firstDelayMs: 5 * 60 * 1000,
@@ -25,6 +26,7 @@ export function startBackgroundJobs(): () => void {
   return () => {
     stopUsageRecorder();
     stopMonthCount();
+    stopPinStream();
     stopRepinCheck();
     stopPageCleanup();
   };
