@@ -86,6 +86,8 @@ export async function check(places, before) {
 }
 
 const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+/** More files can hold fewer bytes than before. */
+const change = (bytes) => `${bytes < 0 ? "" : "+"}${mb(bytes)}`;
 const when = (ms) => ms ? new Date(ms).toLocaleString("sv-SE").slice(0, 16) : "no file";
 
 export function report({ now, changes, problems, skipped }, since, places) {
@@ -96,9 +98,9 @@ export function report({ now, changes, problems, skipped }, since, places) {
     if (skipped.includes(dir)) lines.push(`${dir}: not looked at, it cannot be read or is a link`);
     else if (here.length || held.length) lines.push(`${dir}: ${mb(held.reduce((sum, [bytes]) => sum + bytes, 0))} in all${here.length ? `, ${here.length} new or grown` : ""}`);
     for (const { path: at, isNew, bytes, files, newest, grown } of here.slice(0, LINES)) {
-      lines.push(`  ${isNew ? "new  " : "grown"} +${mb(grown)} (now ${mb(bytes)}, ${files} files, last change ${when(newest)}) ${at}`);
+      lines.push(`  ${isNew ? "new  " : "grown"} ${change(grown)} (now ${mb(bytes)}, ${files} files, last change ${when(newest)}) ${at}`);
     }
-    if (here.length > LINES) lines.push(`  and ${here.length - LINES} more, +${mb(here.slice(LINES).reduce((sum, { grown }) => sum + grown, 0))}`);
+    if (here.length > LINES) lines.push(`  and ${here.length - LINES} more, ${change(here.slice(LINES).reduce((sum, { grown }) => sum + grown, 0))}`);
   }
   if (problems.length) lines.push(`Could not be read: ${problems.length}, for example ${problems[0]}`);
   lines.push("Who wrote these files is not known: programs of the user write there too. Nothing was deleted.");
