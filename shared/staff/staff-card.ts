@@ -26,6 +26,7 @@ export interface StaffCard {
   restingPortrait: string | null;
   busyPortrait: string | null;
   urgentPortrait: string | null;
+  inactivePortrait: string | null;
 }
 
 export function staffCard(roster: Roster, key: string): StaffCard {
@@ -44,6 +45,7 @@ export function staffCard(roster: Roster, key: string): StaffCard {
     restingPortrait: member?.restingPortrait ?? null,
     busyPortrait: member?.busyPortrait ?? null,
     urgentPortrait: member?.urgentPortrait ?? null,
+    inactivePortrait: member?.inactivePortrait ?? null,
   };
 }
 
@@ -57,7 +59,7 @@ export function nameTaken(roster: Roster, models: readonly (string | null)[], ke
 export function staffKeys(roster: Roster, models: readonly (string | null)[]): string[] {
   const keys = models.map(staffKey).filter((key): key is string => key !== null);
   const described = Object.entries(roster.staff)
-    .filter(([, member]) => member.nickname || member.portrait || member.restingPortrait || member.busyPortrait || member.urgentPortrait || member.specialty)
+    .filter(([, member]) => member.nickname || member.portrait || member.restingPortrait || member.busyPortrait || member.urgentPortrait || member.inactivePortrait || member.specialty)
     .map(([key]) => key);
   return [...new Set([...keys, ...described])];
 }
