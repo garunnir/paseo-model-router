@@ -1,10 +1,10 @@
 // Clears away the work page of a workspace the user let go of: seven days after the workspace was first seen unpinned,
-// archived or not, its page is deleted, unless it was seen pinned again meanwhile. Never on a guess: a workspace the
-// snapshot does not plainly name, a file or a daemon that does not answer, keeps its page and its mark as they are.
-// What the grace starts and ends by is `pinnedAt` alone (`paseo/workspace-snapshot.ts`).
+// archived or not, its page is deleted, unless it was seen pinned again meanwhile. Never on a guess: a workspace of which
+// the pin is not plainly known, a daemon or a database that does not answer, keeps its page and its mark as they are.
+// What the grace starts and ends by is `pinnedAt` alone (`paseo/workspace-pins.ts`).
 
 import { withDaemon } from "../paseo/daemon-client.ts";
-import { type PinState, pinStateOf, readWorkspaceSnapshot, rowOf, type WorkspaceRow } from "../paseo/workspace-snapshot.ts";
+import { type PinSource, type PinState, pinState } from "../paseo/workspace-pins.ts";
 import { clearMark, expireWorkPage, markUnpinned, pagesAndMarks, readMark, readWorkPage } from "./work-pages.ts";
 
 export const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -19,27 +19,7 @@ function nextStep(seen: PinState, mark: number | null, now: number): Step {
   return now - mark >= GRACE_MS ? "expire" : "keep";
 }
 
-/** A workspace as the daemon answers for it: active ones alone, null for any other. */
-export interface LiveWorkspace {
-  pinnedAt?: string | null;
-}
-
-/**
- * What the daemon, asked first, and the snapshot, read after it, say together of a page whose grace is over: unknown
- * unless both plainly agree. The daemon has the last word on an active workspace being pinned; on an archived one it has
- * none, and the snapshot is all there is.
- */
-function confirmedPin(live: LiveWorkspace | null, row: WorkspaceRow | null): PinState {
-  // Either positive observation cancels the old grace, including a repin while the daemon was answering.
-  if (row?.pinned || live?.pinnedAt != null) return "pinned";
-  if (!row || row.archived !== (live === null)) return "unknown";
-  return live === null || live.pinnedAt === null ? "unpinned" : "unknown";
-}
-
-interface Daemon {
-  fetchWorkspace(workspaceId: string): Promise<LiveWorkspace | null>;
-}
-type Connect = <T>(clientId: string, use: (daemon: Daemon) => Promise<T>) => Promise<T>;
+type Connect = <T>(clientId: string, use: (daemon: PinSource) => Promise<T>) => Promise<T>;
 
 // Date.parse also accepts partial dates such as "0" (January 2000). Only accept what the writer emits.
 function markedAt(mark: string): number {
@@ -47,45 +27,43 @@ function markedAt(mark: string): number {
   return Number.isFinite(time) && new Date(time).toISOString() === mark ? time : NaN;
 }
 
-/** A file notification can cancel an old grace, never delete a page or move a deadline earlier. */
-export async function cancelRepinned(): Promise<void> {
+/** Notices a repin between two sweeps. It can cancel an old grace, never delete a page or move a deadline earlier. */
+export async function cancelRepinned(connect: Connect = withDaemon): Promise<void> {
   const { marks } = await pagesAndMarks();
   if (!marks.length) return;
-  const snapshot = await readWorkspaceSnapshot();
-  for (const id of marks) {
-    if (pinStateOf(snapshot, id) === "pinned") await clearMark(id);
-  }
+  await connect("model-router-pins", async (daemon) => {
+    for (const id of marks) {
+      try {
+        if (pinState(await daemon.fetchWorkspace(id), id) === "pinned") await clearMark(id);
+      } catch {
+        // The sweep meets the same failure and logs it, fifteen times less often.
+      }
+    }
+  });
 }
 
-/** One round. Throws when the snapshot cannot be read at its start, having changed nothing but marks without a page. */
+/** One round. Throws when the daemon cannot be reached, having changed nothing but marks without a page. */
 export async function sweepWorkPages(connect: Connect = withDaemon, now: () => number = Date.now): Promise<void> {
   const { pages, marks } = await pagesAndMarks();
   for (const id of marks.filter((id) => !pages.includes(id))) await clearMark(id);
   if (pages.length === 0) return;
-  const snapshot = await readWorkspaceSnapshot();
-  const due: { id: string; mark: string; revision: string }[] = [];
-  for (const id of pages) {
-    try {
-      const mark = await readMark(id);
-      const step = nextStep(pinStateOf(snapshot, id), mark === null ? null : markedAt(mark), now());
-      if (step === "start") await markUnpinned(id, new Date(now()).toISOString());
-      else if (step === "cancel") await clearMark(id);
-      else if (step === "expire" && mark !== null) due.push({ id, mark, revision: (await readWorkPage(id)).revision });
-    } catch (err) {
-      console.error(`[model-router] the work page of ${id} is left as it is:`, err);
-    }
-  }
-  if (due.length === 0) return;
   await connect("model-router-pages", async (daemon) => {
-    for (const { id, mark, revision } of due) {
+    for (const id of pages) {
       try {
-        // Keep the network outside the write queue. Read the snapshot last, inside it.
+        // Both read before the daemon is asked: a page that changes meanwhile is not the one this decides on.
+        const mark = await readMark(id);
+        const { revision } = await readWorkPage(id);
         const live = await daemon.fetchWorkspace(id);
-        const deleted = await expireWorkPage(id, mark, revision, async () =>
-          confirmedPin(live, rowOf(await readWorkspaceSnapshot(), id)));
-        if (deleted) console.log(`[model-router] the work page of ${id} is deleted: its workspace was unpinned since ${mark}`);
+        const step = nextStep(pinState(live, id), mark === null ? null : markedAt(mark), now());
+        if (step === "start") await markUnpinned(id, new Date(now()).toISOString());
+        else if (step === "cancel") await clearMark(id);
+        else if (step === "expire" && mark !== null) {
+          // The network stays outside the write queue. The row is read again, last, inside it.
+          const deleted = await expireWorkPage(id, mark, revision, async () => pinState(live, id));
+          if (deleted) console.log(`[model-router] the work page of ${id} is deleted: its workspace was unpinned since ${mark}`);
+        }
       } catch (err) {
-        console.error(`[model-router] expiry check failed for ${id}:`, err);
+        console.error(`[model-router] the work page of ${id} is left as it is:`, err);
       }
     }
   });
