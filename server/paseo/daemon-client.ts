@@ -41,7 +41,7 @@ async function clientOf(clientId: string, reconnect: boolean): Promise<HostClien
   });
 }
 
-/** A connection that stays and is made again when it is lost. `follow` gets it before it is connected, to subscribe. Returns stop(). */
+/** A connection that stays and is made again when it is lost. `follow` gets it once, when it is first connected, to subscribe: a subscription outlives the connection. Returns stop(). */
 export function followDaemon(clientId: string, follow: (daemon: HostClient) => void, failed: (err: unknown) => void): () => void {
   let stopped = false;
   let daemon: HostClient | undefined;
@@ -49,10 +49,14 @@ export function followDaemon(clientId: string, follow: (daemon: HostClient) => v
     const client = await clientOf(clientId, true);
     if (stopped) return;
     daemon = client;
-    follow(client);
-    await client.connect();
+    await client.connect(); // Waits for as long as it takes to reach the daemon.
+    if (!stopped) follow(client);
   };
-  start().catch((err) => stopped || failed(err));
+  start().catch((err) => {
+    if (stopped) return;
+    daemon?.close().catch(() => {});
+    failed(err);
+  });
   return () => {
     stopped = true;
     daemon?.close().catch(() => {});

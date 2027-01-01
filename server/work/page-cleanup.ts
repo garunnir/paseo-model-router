@@ -27,14 +27,15 @@ function markedAt(mark: string): number {
   return Number.isFinite(time) && new Date(time).toISOString() === mark ? time : NaN;
 }
 
-/** Looks for repins between two sweeps, also of archived and background workspaces. It can cancel an old grace, never delete a page or move a deadline earlier. */
+/** Looks for repins between two sweeps, also of archived workspaces. It can cancel an old grace, never delete a page or move a deadline earlier. */
 export async function cancelRepinned(connect: Connect = withDaemon): Promise<void> {
   const { marks } = await pagesAndMarks();
   if (!marks.length) return;
   await connect("model-router-pins", async (daemon) => {
     for (const id of marks) {
       try {
-        if (pinState(await daemon.fetchWorkspace(id), id) === "pinned") await clearMark(id);
+        const mark = await readMark(id);
+        if (pinState(await daemon.fetchWorkspace(id), id, mark) === "pinned") await clearMark(id);
       } catch {
         // The sweep meets the same failure and logs it, fifteen times less often.
       }
@@ -66,12 +67,12 @@ export async function sweepWorkPages(connect: Connect = withDaemon, now: () => n
         const mark = await readMark(id);
         const { revision } = await readWorkPage(id);
         const live = await daemon.fetchWorkspace(id);
-        const step = nextStep(pinState(live, id), mark === null ? null : markedAt(mark), now());
+        const step = nextStep(pinState(live, id, mark), mark === null ? null : markedAt(mark), now());
         if (step === "start") await markUnpinned(id, new Date(now()).toISOString());
         else if (step === "cancel") await clearMark(id);
         else if (step === "expire" && mark !== null) {
           // The network stays outside the write queue. The row is read again, last, inside it.
-          const deleted = await expireWorkPage(id, mark, revision, async () => pinState(live, id));
+          const deleted = await expireWorkPage(id, mark, revision, async () => pinState(live, id, mark));
           if (deleted) console.log(`[model-router] the work page of ${id} is deleted: its workspace was unpinned since ${mark}`);
         }
       } catch (err) {

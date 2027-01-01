@@ -19,15 +19,16 @@ interface Row {
   workspaceId: string;
   archivedAt: string | null;
   pinnedAt?: string | null;
+  updatedAt?: string;
 }
 let saved: Row[] = [];
 /** The table as Paseo 0.23.2 has it, in what the code reads of it. */
 const save = (...rows: Row[]) => {
   saved = rows;
   const db = new DatabaseSync(paseoDatabase());
-  db.exec("CREATE TABLE IF NOT EXISTS workspaces (workspace_id TEXT PRIMARY KEY, archived_at TEXT, record_json TEXT NOT NULL); DELETE FROM workspaces");
-  const insert = db.prepare("INSERT INTO workspaces VALUES (?, ?, ?)");
-  for (const row of rows) insert.run(row.workspaceId, row.archivedAt, JSON.stringify(row));
+  db.exec("CREATE TABLE IF NOT EXISTS workspaces (workspace_id TEXT PRIMARY KEY, updated_at TEXT, archived_at TEXT, record_json TEXT NOT NULL); DELETE FROM workspaces");
+  const insert = db.prepare("INSERT INTO workspaces VALUES (?, ?, ?, ?)");
+  for (const row of rows) insert.run(row.workspaceId, row.updatedAt ?? row.archivedAt ?? stamp, row.archivedAt, JSON.stringify(row));
   db.close();
 };
 /** Answers from the rows, as the daemon does: for active workspaces alone. */
@@ -124,8 +125,8 @@ test("expiry rechecks the daemon, the row, the revision and the mark after waits
   assert.ok(!workIsOpen(id));
 });
 
-test("a pin taken back before anybody looked cancels the grace, and the next unpin seen starts seven new days", async () => {
-  const workspaceId = "wks_briefly";
+for (const background of [false, true]) test(`a pin taken back before anybody looked cancels the grace, and the next unpin seen starts seven new days (${background ? "background" : "foreground"})`, async () => {
+  const workspaceId = `wks_briefly_${background}`;
   const page = { ...active, workspaceId };
   await writeWorkPage(workspaceId, "overview");
   save(page);
@@ -133,9 +134,15 @@ test("a pin taken back before anybody looked cancels the grace, and the next unp
   type Observer = Parameters<ReturnType<PinStream["observeWorkspaces"]>["subscribe"]>[0];
   let observer: Observer | undefined;
   let stopped = false;
-  const stream = { observeWorkspaces: () => ({ subscribe: (given: Observer) => { observer = given; } }) } as unknown as PinStream;
+  let asked: Parameters<PinStream["observeWorkspaces"]>[0];
+  const observeWorkspaces = (options: typeof asked) => {
+    asked = options;
+    return { subscribe: (given: Observer) => { observer = given; } };
+  };
+  const stream = { observeWorkspaces } as unknown as PinStream;
   const stop = cancelOnRepin((_, follow) => { follow(stream); return () => { stopped = true; }; }, through(daemon));
-  const tell = (payload: object) => observer?.update({ type: "workspace_update", payload } as Parameters<Observer["update"]>[0]);
+  // As the daemon does: of a background workspace only to who asked for them.
+  const tell = (payload: object) => (!background || asked?.filter?.includeBackground) && observer?.update({ type: "workspace_update", payload } as Parameters<Observer["update"]>[0]);
   const settle = () => clearMark("wks_other"); // Changes of marks are made one after the other.
 
   // What does not say pinned leaves the mark.
@@ -162,6 +169,37 @@ test("a pin taken back before anybody looked cancels the grace, and the next unp
   assert.ok(!workIsOpen(workspaceId));
   stop();
   assert.ok(stopped);
+});
+
+test("a pin taken back in the archive, of which nobody is told, cancels the grace too", async () => {
+  const workspaceId = "wks_archive";
+  const at = (days: number) => new Date(start + days * GRACE_MS / 7).toISOString();
+  const row = { ...active, workspaceId };
+  await writeWorkPage(workspaceId, "overview");
+  save(row);
+  await sweep(0);
+  // The archive itself, and a change before the unpin was seen, say nothing of a pin.
+  save({ ...row, archivedAt: at(1), updatedAt: at(1) });
+  await cancelRepinned(through(daemon));
+  await sweep(2);
+  assert.equal(await readMark(workspaceId), stamp);
+  save({ ...row, archivedAt: at(1), updatedAt: at(6.999) });
+  await sweep(7);
+  assert.ok(workIsOpen(workspaceId));
+  await sweep(7.01);
+  assert.equal(await readMark(workspaceId), at(7.01));
+  await cancelRepinned(through(daemon));
+  await sweep(14);
+  assert.equal(await readMark(workspaceId), at(7.01), "the same change cancels only once");
+  // Between the decision and the deletion.
+  await sweep(14.01, async () => {
+    save({ ...row, archivedAt: at(1), updatedAt: at(14.009) });
+    return null;
+  });
+  assert.ok(workIsOpen(workspaceId));
+  await sweep(14.02);
+  await sweep(21.02);
+  assert.ok(!workIsOpen(workspaceId));
 });
 
 test("the page of a named work is no workspace's: the sweep neither marks it, nor speaks of it, nor deletes it", async (t) => {
