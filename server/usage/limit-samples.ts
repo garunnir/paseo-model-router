@@ -3,7 +3,7 @@
 export interface LimitSample {
   message: string;
   code?: string;
-  /** spent = the quota is used up; busy = refused for some seconds only; other = no limit at all. */
+  /** spent = the quota is used up; busy = refused for a moment only; other = no limit at all. */
   kind: "spent" | "busy" | "other";
   /** The span the message names until there is quota again. */
   resetMs?: number;
@@ -36,6 +36,16 @@ export const LIMIT_SAMPLES: readonly LimitSample[] = [
   { kind: "busy", message: "You've reached your requests per minute limit." },
   { kind: "busy", message: "429 Too Many Requests: we are experiencing high demand, try again in a few seconds" },
   { kind: "busy", message: "RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Generate Content API requests per minute'" },
+  { kind: "busy", message: "429 Too Many Requests. Rate limit resets in 15s", resetMs: 15 * SECOND },
+  { kind: "busy", message: "429 Too Many Requests. Rate limit resets in 1m30s", resetMs: 90 * SECOND },
+  // The pace counts on either side of the word for the limit.
+  { kind: "busy", message: "429 Requests per minute quota exceeded. Try again in 15 seconds", resetMs: 15 * SECOND },
+  { kind: "busy", message: "429 Quota exceeded: 10 requests per second" },
+  { kind: "busy", message: "You've reached your request limit per minute." },
+  { kind: "busy", message: "Rate limit exceeded: 60 requests/min" },
+  { kind: "spent", message: "Quota exceeded for requests per day and requests per minute. Please retry in 15s", resetMs: 15 * SECOND },
+  { kind: "spent", message: "Requests per minute: 0 left. Please try again in 20s", code: "insufficient_quota", resetMs: 20 * SECOND },
+  { kind: "spent", message: "429 Too Many Requests: retry after 7200 seconds", resetMs: 2 * HOUR },
   { kind: "spent", message: "You've hit your usage limit. We are experiencing high demand. Try again in 15 seconds.", resetMs: 15 * SECOND },
   { kind: "spent", message: "You've hit your rate limit. Try again in 2 hours.", resetMs: 2 * HOUR },
   { kind: "other", message: "API Error: 529 Overloaded" },
