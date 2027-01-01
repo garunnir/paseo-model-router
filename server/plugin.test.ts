@@ -34,14 +34,16 @@ const PROFILES = [
   { id: "astra", name: "Astra", provider: "codex", model: "gpt-6.3-astra", modeId: "full-access" },
 ];
 
-const report = (providerId: string, windowId: string, remainingPct: number) => ({
-  providerId, status: "available", fetchedAt: new Date().toISOString(), windows: [{ id: windowId, label: windowId, remainingPct }],
+const report = (providerId: string, windowId: string, remainingPct: number, msAgo = 0) => ({
+  providerId, status: "available", fetchedAt: new Date(Date.now() - msAgo).toISOString(), windows: [{ id: windowId, label: windowId, remainingPct }],
 });
 
 interface World {
   policy?: Partial<RouterSettings> | "unreadable";
   staff?: Record<string, { nickname: string }>;
   left?: { claude?: number; gemini?: number; codex?: number };
+  /** How old the reading of the usage is. */
+  readMsAgo?: number;
   /** The chat's record; "unreadable" = the daemon neither gives nor changes it. */
   agent?: Record<string, unknown> | "unreadable";
   /** The chat's messages, as [clientMessageId, text], oldest first; "unreadable" = the daemon does not give them. */
@@ -89,7 +91,7 @@ function start(world: World) {
         whileUsageIsRead = undefined;
         return {
           providers: [
-            report("claude", "weekly", world.left?.claude ?? 80),
+            report("claude", "weekly", world.left?.claude ?? 80, world.readMsAgo),
             report("antigravity", "gemini-weekly", world.left?.gemini ?? 80),
             report("codex", "weekly", world.left?.codex ?? 80),
           ],
@@ -276,6 +278,13 @@ describe("pick_model", () => {
     const result = await start({ left: { claude: 1 } }).pick({});
     assert.deepEqual(Object.keys(result.structuredContent), ["category", "role", "picks", "warnings", "labels"]);
     assert.doesNotMatch(JSON.stringify(result), /opus/i);
+  });
+  it("a model passed over for a reading older than a minute has the providers asked anew, and goes by the old one when they do not say", async () => {
+    for (const [readMsAgo, asks] of [[30_000, 0], [61_000, 1]] as const) {
+      const before = asked.length;
+      const result = await start({ left: { claude: 1 }, readMsAgo }).pick({});
+      assert.deepEqual([result.structuredContent.picks[0].profileId, asked.length - before], ["neon", asks]);
+    }
   });
   it("who rests by schedule is passed over, works when named, and when all rest the answer says until when", async () => {
     const at = (ms: number) => new Date(ms).toISOString();

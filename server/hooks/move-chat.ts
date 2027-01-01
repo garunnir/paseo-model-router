@@ -13,14 +13,14 @@ import { type DaemonState, fetchDaemonState } from "../paseo/daemon-state.ts";
 import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { sendWithProfile } from "../paseo/switch-provider.ts";
 import { isQuotaCause, planReroute, type RerouteCause } from "../routing/reroute.ts";
-import { isLimitError } from "../usage/limit-error.ts";
+import { isLimitError, resetSpanMs } from "../usage/limit-error.ts";
 import { endWhenSpent } from "../urgent/mobilize.ts";
 import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { projectId } from "../work/work-pages.ts";
 import { isHeld } from "./hold-orchestrator.ts";
 
 const USAGE_REFRESH_MIN_MS = 5 * 60 * 1000;
-/** A pool that refused a chat does not get it back this long, whatever its usage says, or two such pools would pass it to and fro. */
+/** A pool that refused a chat does not get it back this long, or as long as the refusal named, whatever its usage says, or two such pools would pass it to and fro. */
 const REFUSED_MS = 60 * 60 * 1000;
 
 type ChatRecord = NonNullable<Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>>>["agent"];
@@ -28,9 +28,9 @@ type ChatRecord = NonNullable<Awaited<ReturnType<ReturnType<PaseoApi["agents"]["
 export type ChatToMove = Pick<PluginHookAgent, "id" | "provider" | "workspaceId" | "cwd" | "background">;
 /**
  * `turn-end`: a floor counts too. `limit-hit`: so does the turn itself, which the provider refused for want of quota.
- * `waiting`: only a model nobody may work with, and only while the chat waits for its agents.
+ * `waiting`: only a model nobody may work with, and only while the chat waits for its agents. `refusedMs` = how long, as the refusal says.
  */
-export type MoveChat = (paseo: PaseoApi, agent: ChatToMove, when: "turn-end" | "limit-hit" | "waiting") => Promise<void>;
+export type MoveChat = (paseo: PaseoApi, agent: ChatToMove, when: "turn-end" | "limit-hit" | "waiting", refusedMs?: number | null) => Promise<void>;
 
 /** Whether a chat only waits for agents it handed work to. Work of its own would end with the session it is moved from. */
 export const onlyWaits = (chat: ChatRecord): boolean =>
@@ -54,11 +54,11 @@ export function createChatMove(
 ): MoveChat {
   const handingOver = new Set<string>();
   const noTargetNotified = new Set<string>();
-  /** Per chat, the pools that refused it since its last turn that did not fail for that, and when. */
+  /** Per chat, the pools that refused it since its last turn that did not fail for that, and until when. */
   const refusedBy = new Map<string, Map<string, number>>();
   let lastUsageRefreshMs = 0;
 
-  return async (paseo, agent, when) => {
+  return async (paseo, agent, when, refusedMs) => {
     // The notice of a move opens the chat in its workspace.
     if (!agent.workspaceId) return;
     if (handingOver.has(agent.id)) return;
@@ -88,8 +88,8 @@ export function createChatMove(
 
       if (when === "turn-end") refusedBy.delete(agent.id);
       if (when === "limit-hit") {
-        const recent = [...(refusedBy.get(agent.id) ?? [])].filter(([, at]) => Date.now() - at < REFUSED_MS);
-        refusedBy.set(agent.id, new Map(recent).set(quotaPoolKey(agent.provider, model), Date.now()));
+        const recent = [...(refusedBy.get(agent.id) ?? [])].filter(([, until]) => Date.now() < until);
+        refusedBy.set(agent.id, new Map(recent).set(quotaPoolKey(agent.provider, model), Date.now() + (refusedMs ?? REFUSED_MS)));
       }
       const refusedPools = new Set(refusedBy.get(agent.id)?.keys());
 
@@ -205,5 +205,6 @@ export function createChatMove(
 export const addChatMove = (server: PluginServerContext, moveChat: MoveChat): (() => void) =>
   server.addHook("agent.turn.after", async ({ agent, outcome }, { paseo }) => {
     if (outcome.kind === "canceled") return;
-    await moveChat(paseo, agent, outcome.kind === "failed" && isLimitError(outcome.error) ? "limit-hit" : "turn-end");
+    if (outcome.kind === "failed" && isLimitError(outcome.error)) await moveChat(paseo, agent, "limit-hit", resetSpanMs(outcome.error.message));
+    else await moveChat(paseo, agent, "turn-end");
   });

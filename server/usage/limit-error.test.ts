@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { isLimitError } from "./limit-error.ts";
+import { isBusyError, isLimitError, resetSpanMs } from "./limit-error.ts";
+import { LIMIT_SAMPLES } from "./limit-samples.ts";
 
 it("tells a spent quota from every other failure of a turn", () => {
   for (const message of [
@@ -30,4 +31,12 @@ it("tells a spent quota from every other failure of a turn", () => {
     "Process exited with code 1",
   ])
     assert.equal(isLimitError({ message }), false, message);
+});
+
+it("tells a provider that is busy for a moment from a spent quota, and reads how long a limit lasts", () => {
+  for (const { message, code, kind, resetMs } of LIMIT_SAMPLES) {
+    const error = { message, code };
+    assert.deepEqual([isLimitError(error), isBusyError(error), resetSpanMs(message)], [kind === "spent", kind === "busy", resetMs ?? null], message);
+  }
+  for (const message of ["resets in 3 months", "try again in 0s", "Resets in 45ms", "resets 3pm"]) assert.equal(resetSpanMs(message), null, message);
 });

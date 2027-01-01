@@ -122,12 +122,12 @@ export function selectWindowsForPool(
   }
 
   if (pool === "claude") {
-    const mod = (model ?? "").toLowerCase();
-    const allowedIds = new Set<string>(["five_hour", "weekly"]);
-    if (/fable/.test(mod)) allowedIds.add("weekly_model_fable");
-    if (/sonnet/.test(mod)) allowedIds.add("weekly_model_sonnet");
-    if (/opus/.test(mod)) allowedIds.add("weekly_model_opus");
-    const matched = windows.filter((w) => allowedIds.has(w.id.toLowerCase()));
+    const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const matched = windows.filter(({ id }) => {
+      // One per model family that Claude limits apart, whichever it is.
+      const family = /^weekly_model_(.+)$/i.exec(id)?.[1];
+      return family ? words(model ?? "").includes(words(family)) : /^(?:five_hour|weekly)$/i.test(id);
+    });
     return matched.length > 0 ? matched : [...windows];
   }
 

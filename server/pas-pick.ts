@@ -8,6 +8,7 @@ import { labeledReadOnly, sessionCategory } from "../shared/session-category.ts"
 import type { NormalizedUsageProvider, NormalizedUsageWindow } from "../shared/usage.ts";
 import { isResting } from "../shared/verdict.ts";
 import { loadSettings } from "./paseo/policy-file.ts";
+import { isHeldByOldReading } from "./routing/held-back.ts";
 import { evaluateProfiles } from "./routing/profile-rows.ts";
 import { modelFamily } from "./routing/provider-traits.ts";
 import { selectModels } from "./routing/select-models.ts";
@@ -15,19 +16,27 @@ import { loadUrgent } from "./urgent/urgent-store.ts";
 import { normalizeUsageReports } from "./usage/normalize.ts";
 import { matchQuotaPool } from "./usage/remaining.ts";
 
-/** `usage` = reports the caller has or is reading, in any shape `normalizeUsageReports` takes; else those at hand. */
-interface Asked { usage?: unknown }
+/**
+ * `usage` = reports the caller has or is reading, in any shape `normalizeUsageReports` takes; else those at hand. `heldBack` has
+ * the providers asked anew, when an old reading keeps somebody from work.
+ */
+interface Asked { usage?: unknown; heldBack?: () => Promise<NormalizedUsageProvider[] | null> }
 
 /** What every pick here is chosen from. The policy is read after the waits, so the answer is of the one saved then. */
-async function routerState(paseo: PaseoApi, home: string, { usage }: Asked = {}) {
+async function routerState(paseo: PaseoApi, home: string, { usage, heldBack }: Asked = {}) {
   const [{config}, reports, urgent] = await Promise.all([paseo.config.get(), usage ?? paseo.providers.listUsage(), loadUrgent(home)]);
-  const { settings } = loadSettings(home);
-  if (!settings) throw new Error("Router policy unavailable");
+  const saved = () => {
+    const { settings } = loadSettings(home);
+    if (!settings) throw new Error("Router policy unavailable");
+    return settings;
+  };
   const disabledProviders = Object.entries(config.providers ?? {}).filter(([,v]) => v?.enabled === false).map(([k]) => k.toLowerCase());
   const profiles = (config.agentProfiles ?? []).map(p => ({...p,model:p.model ?? null, modeId:p.modeId ?? null, thinkingOptionId:p.thinkingOptionId ?? null}));
   /** The provider a user-made one is built on; null for Paseo's own. */
   const baseOf = (provider: string) => (config.providers?.[provider] as { extends?: string } | undefined)?.extends ?? null;
-  return { profiles, disabledProviders, usage: normalizeUsageReports(reports), settings, urgentPool: urgent.activePoolKey, baseOf };
+  const state = { profiles, disabledProviders, usage: normalizeUsageReports(reports), urgentPool: urgent.activePoolKey, baseOf };
+  if (heldBack && isHeldByOldReading(state, saved())) state.usage = (await heldBack()) ?? state.usage;
+  return { ...state, settings: saved() };
 }
 
 export async function pickAssistant(paseo: PaseoApi, home: string) {

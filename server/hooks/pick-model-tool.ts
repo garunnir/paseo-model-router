@@ -13,6 +13,8 @@ import type { SettingsCache } from "../paseo/settings-cache.ts";
 import { modelFamily } from "../routing/provider-traits.ts";
 import { selectModels } from "../routing/select-models.ts";
 import { selectStaff } from "../staff/select-staff.ts";
+import { isHeldByOldReading } from "../routing/held-back.ts";
+import type { SharedUsage } from "../usage/shared-usage.ts";
 import { endWhenSpent } from "../urgent/mobilize.ts";
 import type { UrgentStore } from "../urgent/urgent-store.ts";
 import { modeToCreate } from "../work/hold.ts";
@@ -59,7 +61,7 @@ function createAgentInput({ provider, model, modeId, thinkingOptionId, options =
   return { provider: `${provider}/${model}`, ...(Object.keys(settings).length > 0 ? { settings } : {}), labels };
 }
 
-export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>, urgent: UrgentStore) {
+export function createPickModelTool(policy: SettingsCache<RouterSettings>, roster: SettingsCache<Roster>, urgent: UrgentStore, shared: SharedUsage) {
   return defineAgentTool({
     name: "pick_model",
     title: "Pick model",
@@ -113,7 +115,8 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
     async execute(input, context) {
       // Fail closed: the defaults know neither the OFF switches nor which profile is for the user's chat only.
       const unreadable = { text: "Model Router could not read its policy, so it picks nobody. Tell the user.", isError: true };
-      if (!(await policy.read())) return unreadable;
+      const before = await policy.read();
+      if (!before) return unreadable;
       const author = input.reviewOf === undefined ? undefined : parseAuthor(input.reviewOf);
       if (author === null || (author && input.role !== "advisor")) {
         return {
@@ -129,6 +132,7 @@ export function createPickModelTool(policy: SettingsCache<RouterSettings>, roste
           .refresh()
           .catch(() => null),
       ]);
+      if (!input.refreshUsage && isHeldByOldReading(state, before)) state.usage = (await shared.forHeldBack(context.paseo)) ?? state.usage;
       const caller = callerRefetch && { ...callerRefetch.agent, background: context.agent.background };
       // An orchestrator builds nothing itself, but whoever hands over is to know of a passed kill line.
       const readsOnly = input.category === "orche" || Boolean(input.readOnly) || input.role === "reader";

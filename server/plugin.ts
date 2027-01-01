@@ -84,7 +84,7 @@ export function startPlugin(server: PluginServerContext) {
 
   const moveChat = createChatMove(server, policy, urgent);
   const stops = [
-    addSessionOpening(server, policy, roster, urgent),
+    addSessionOpening(server, policy, roster, urgent, usage),
     // The order of these four counts: a reroute may have changed the model, the provider, its mode and its options.
     addCreateGuard(server, policy, urgent),
     server.addHook("agent.create.before", async ({ request }) => {

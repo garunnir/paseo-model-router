@@ -5,6 +5,7 @@ import {
   type LimitingWindows,
   type MatchedQuotaWindow,
   type NormalizedUsageProvider,
+  type NormalizedUsageWindow,
   type QuotaRemaining,
   type QuotaWindowKind,
   quotaWindowKind,
@@ -25,6 +26,12 @@ const NO_REMAINING: QuotaRemaining = { fiveHour: null, weekly: null };
 const NO_WINDOWS: LimitingWindows = { fiveHour: null, weekly: null };
 
 const STALE_MS = 30 * 60 * 1000;
+
+/** A window that started again since it was read is full, until the next reading says what was used of it. */
+function asOf(window: NormalizedUsageWindow, nowMs: number): NormalizedUsageWindow {
+  const hasReset = window.remainingPct !== null && window.resetsAt !== null && Date.parse(window.resetsAt) <= nowMs;
+  return hasReset ? { ...window, remainingPct: 100, usedPct: 0, resetsAt: null } : window;
+}
 
 export function matchQuotaPool(
   poolKey: string,
@@ -65,7 +72,7 @@ export function matchQuotaPool(
   for (const report of available) {
     const selected = selectWindowsForPool(poolKey, report.windows, model);
     const matched: MatchedQuotaWindow[] = [];
-    for (const w of selected) {
+    for (const w of selected.map((window) => asOf(window, nowMs))) {
       if (w.remainingPct === null) continue;
       const rounded = Math.round(w.remainingPct * 10) / 10;
       matched.push({
