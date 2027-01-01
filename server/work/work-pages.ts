@@ -14,7 +14,7 @@ import path from "node:path";
 import { buffer } from "node:stream/consumers";
 import { pageWorkspace, type SessionFacts, sessionWork } from "../../shared/session-category.ts";
 import { projectKey } from "./project-key.ts";
-import type { PinState } from "../paseo/workspace-snapshot.ts";
+import type { PinState } from "../paseo/workspace-pins.ts";
 import { outside } from "../outside.ts";
 import { replaceFile } from "../replace-file.ts";
 

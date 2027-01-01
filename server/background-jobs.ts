@@ -3,7 +3,6 @@
 import { outside } from "./outside.ts";
 import { startRepeating } from "./repeating.ts";
 import { countMonths } from "./staff/month-record.ts";
-import { watchWorkspacePins } from "./paseo/workspace-snapshot.ts";
 import { cancelRepinned, sweepWorkPages } from "./work/page-cleanup.ts";
 
 export function startBackgroundJobs(): () => void {
@@ -17,8 +16,8 @@ export function startBackgroundJobs(): () => void {
     firstDelayMs: 2 * 60 * 1000,
     intervalMs: 24 * 60 * 60 * 1000,
   });
-  const stopPinWatch = watchWorkspacePins(cancelRepinned);
-  // The daemon is reached only for a page whose grace is over.
+  // The daemon is reached only while a grace runs.
+  const stopRepinCheck = startRepeating("repin check", () => cancelRepinned(), { firstDelayMs: 60 * 1000, intervalMs: 60 * 1000 });
   const stopPageCleanup = startRepeating("work page cleanup", () => sweepWorkPages(), {
     firstDelayMs: 5 * 60 * 1000,
     intervalMs: 15 * 60 * 1000,
@@ -26,7 +25,7 @@ export function startBackgroundJobs(): () => void {
   return () => {
     stopUsageRecorder();
     stopMonthCount();
-    stopPinWatch();
+    stopRepinCheck();
     stopPageCleanup();
   };
 }
