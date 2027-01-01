@@ -22,8 +22,8 @@ import { SurplusChip } from "./urgent-bar.tsx";
 
 const MAX_WORK_LINES = 4;
 
-const SLOT_LABEL: Record<PortraitSlot, string> = { portrait: "기본", restingPortrait: "쉬는 중", busyPortrait: "일하는 중", urgentPortrait: "긴급" };
-const STATE_LABEL: Record<StaffState["kind"], string> = { urgent: "긴급 · 비상 투입", working: "일하는 중", resting: "쉬는 중", plain: "기본" };
+const SLOT_LABEL: Record<PortraitSlot, string> = { portrait: "기본", restingPortrait: "쉬는 중", busyPortrait: "일하는 중", urgentPortrait: "긴급", inactivePortrait: "비활성화" };
+const STATE_LABEL: Record<StaffState["kind"], string> = { urgent: "긴급 · 비상 투입", working: "일하는 중", inactive: "비활성화", resting: "쉬는 중", plain: "기본" };
 
 export function StaffCardView({ card, state, nowMs, theme, compact, editing, months, award, rows, spend, roles, work, onUpdate, onOpenAgent }: {
   card: StaffCard;
@@ -55,7 +55,7 @@ export function StaffCardView({ card, state, nowMs, theme, compact, editing, mon
   const slot = (editing ? viewed : null) ?? slotFor(card, state.kind);
   const urgent = state.kind === "urgent";
   const rest = restOf(rows);
-  const stateColor = { urgent: theme.colors.statusDanger, working: theme.colors.foreground, resting: theme.colors.statusSuccess, plain: theme.colors.foregroundMuted }[state.kind];
+  const stateColor = { urgent: theme.colors.statusDanger, working: theme.colors.foreground, inactive: theme.colors.foregroundMuted, resting: theme.colors.statusSuccess, plain: theme.colors.foregroundMuted }[state.kind];
   const muted = { color: theme.colors.foregroundMuted, fontSize: 12 } as const;
   /** Lines the plain texts up with the text inside the fields. */
   const inset = { paddingHorizontal: editing ? 8 : 0 };
@@ -121,7 +121,7 @@ export function StaffCardView({ card, state, nowMs, theme, compact, editing, mon
         {rest ? <RestBadge state={rest} theme={theme} /> : null}
       </View>
       {editing ? (
-        <View accessibilityRole="radiogroup" accessibilityLabel={`${card.name} 사진`} style={{ flexDirection: "row", borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, overflow: "hidden" }}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={`${card.name} 사진`} style={{ flexDirection: "row", flexWrap: "wrap", borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, overflow: "hidden" }}>
           {[null, ...PORTRAIT_SLOTS].map((option) => (
             <Pressable
               key={option ?? "auto"}
