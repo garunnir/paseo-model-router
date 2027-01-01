@@ -3,6 +3,7 @@ import { NOBODY_URGENT } from "../routing/test-fixtures.ts";
 import { describe, it } from "node:test";
 import { DEFAULT_ROUTER_SETTINGS, ruleLists, type RouterSettings } from "../../shared/policy.ts";
 import { testOutside } from "../test-folder.ts";
+import { LIMIT_SAMPLES } from "../usage/limit-samples.ts";
 import { addChatMove, createChatMove } from "./move-chat.ts";
 
 /** A forced reading of the usage is refused here, and what the daemon has at hand is taken. */
@@ -96,7 +97,8 @@ describe("a turn that failed at the provider's limit", () => {
   });
   it("stays for any other failure", async () => {
     const chat = startAbove(NEON, PROFILES.slice(0, 2), above);
-    for (const message of ["read ECONNRESET", "SyntaxError: Unexpected token at line 429", "Context limit reached"]) await chat.fails(message);
+    const busy = LIMIT_SAMPLES.filter(({ kind }) => kind === "busy").map(({ message }) => message);
+    for (const message of ["read ECONNRESET", "SyntaxError: Unexpected token at line 429", "Context limit reached", ...busy]) await chat.fails(message);
     assert.deepEqual([chat.sent, chat.notes], [[], []]);
   });
   it("says once that nobody can take over", async () => {
@@ -113,6 +115,17 @@ describe("a turn that failed at the provider's limit", () => {
     await chat.fails(LIMIT);
     assert.deepEqual(chat.sent.map(({ profile }) => profile.provider), ["claude", "antigravity"]);
   });
+});
+
+it("a pool that said when it has quota again takes the chat back then, not after an hour nor before", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-31T09:00:00Z") });
+  for (const [said, wait, goesBack] of [["45s", 46_000, true], ["45s", 44_000, false], ["1d2h", 25 * 3_600_000, false], ["1d2h", 27 * 3_600_000, true]] as const) {
+    const chat = startAbove({ provider: "antigravity", model: "gemini-4-neon" }, PROFILES.slice(0, 2), [usage("claude", "weekly", 80), usage("antigravity", "gemini-weekly", 60)]);
+    await chat.fails(`Quota reached. Resets in ${said}`);
+    t.mock.timers.tick(wait);
+    await chat.fails(LIMIT);
+    assert.deepEqual(chat.sent.map(({ profile }) => profile.provider), goesBack ? ["claude", "antigravity"] : ["claude"], `${said}, ${wait}`);
+  }
 });
 
 describe("moving a chat", () => {

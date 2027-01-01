@@ -104,6 +104,23 @@ describe("the usage they share", () => {
     await one.call("usage.read", { refresh: true });
     assert.deepEqual([asked.length, one.world.reads], [2, 1]);
   });
+  it("a pick that an old reading keeps somebody from has the providers asked anew, once a minute at most", async () => {
+    let now = 0;
+    const { call, world } = start(["direct_claude"], () => now);
+    const spent = (ageMs: number) => async () => ({ providers: [{ providerId: "claude", fetchedAt: new Date(Date.now() - ageMs).toISOString(), ...left(0) }] });
+    const launch = async () => Boolean((await call("pick.fallback", { labels: { mr: "dev:delegated" }, spent: [] })).launch);
+    world.usage = spent(30_000);
+    assert.deepEqual([await launch(), asked], [false, []]);
+    world.usage = spent(61_000);
+    now = 20_000;
+    // Who reads the candidates decides by itself when to ask anew.
+    await call("pick.candidates");
+    assert.deepEqual(asked, []);
+    assert.deepEqual([await launch(), await launch(), asked], [true, true, [REFRESH]]);
+    refreshed = async () => { throw new Error("timed out"); };
+    now = 90_000;
+    assert.deepEqual([await launch(), await launch(), asked.length], [false, false, 2]);
+  });
   it("a refresh that fails is answered with Paseo's last figures and says so", async () => {
     refreshed = async () => { throw new Error("timed out"); };
     const { call, world } = start(["direct_claude"]);
